@@ -99,7 +99,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Version lesen
-        run: echo "VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> "$GITHUB_ENV"
+        run: |
+          echo "VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
