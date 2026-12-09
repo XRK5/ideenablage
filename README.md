@@ -5,16 +5,29 @@ abonnierten Kalendern (z. B. Google) und Erinnerungen. Läuft unter Linux (Arch)
 
 ## Installieren
 
-Jeder Push baut die App automatisch (GitHub → **Actions** → letzter Lauf → **Artifacts**).
+Die fertigen Dateien gibt es unter **Releases** (rechts auf der Repository-Startseite).
 
-- **Android:** `Ideenablage-Android` herunterladen, entpacken, `Ideenablage.apk` aufs Handy kopieren und öffnen.
-  Beim ersten Mal „Installation aus unbekannten Quellen“ erlauben.
-- **Linux:** `Ideenablage-Linux` herunterladen, entpacken, dann
-  ```sh
-  tar xzf Ideenablage-linux-x64.tar.gz
-  ./ideenablage/install.sh
-  ```
-  Unter Arch werden dafür `gtk3` und `libnotify` gebraucht (sind meist schon installiert).
+### Android
+1. `Ideenablage.apk` aus dem neuesten Release auf dem Handy herunterladen und öffnen.
+2. Beim ersten Mal „Installation aus unbekannten Quellen“ für den Browser bzw. Dateimanager erlauben.
+3. **Update:** neue APK genauso öffnen, sie installiert sich über die alte. Die Daten bleiben erhalten.
+
+### Linux (Arch)
+Variante A, einfach (ohne root):
+```sh
+tar xzf Ideenablage-linux-x64.tar.gz
+./ideenablage/install.sh      # zum Aktualisieren mit der neuen Version einfach erneut ausführen
+./ideenablage/uninstall.sh    # entfernt die App, deine Daten bleiben
+```
+
+Variante B, als pacman-Paket: `packaging/arch/PKGBUILD` und `Ideenablage-linux-x64.tar.gz` in einen Ordner legen,
+dann `makepkg -si`. Für ein Update `pkgver` in der PKGBUILD anpassen und erneut `makepkg -si`.
+
+Benötigt `gtk3` und `libnotify` (meist schon installiert).
+
+### Neue Version veröffentlichen
+Version in `pubspec.yaml` erhöhen (z. B. `1.2.0+3`, die Zahl hinter dem `+` muss immer steigen),
+dann einen Tag wie `v1.2.0` pushen. GitHub baut alles und legt ein Release an.
 
 ## Funktionen
 
