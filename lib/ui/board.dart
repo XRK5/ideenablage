@@ -8,14 +8,16 @@ import '../models.dart';
 import '../store.dart';
 import 'entry_page.dart';
 import 'shell.dart';
+import 'sync_widgets.dart';
 import 'theme.dart';
 
 /// Pinnwand: Karten aller Ideen, gefiltert nach Kategorie und Suche.
 class BoardPage extends StatefulWidget {
-  const BoardPage({super.key, required this.categoryId, required this.onCategory, required this.showCategoryChips});
+  const BoardPage({super.key, required this.categoryId, required this.onCategory, required this.showCategoryChips, required this.openSettings});
   final String? categoryId;
   final ValueChanged<String?> onCategory;
   final bool showCategoryChips;
+  final VoidCallback openSettings;
 
   @override
   State<BoardPage> createState() => _BoardPageState();
@@ -75,7 +77,7 @@ class _BoardPageState extends State<BoardPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox(
-                        width: narrow ? MediaQuery.sizeOf(context).width - 32 : 280,
+                        width: narrow ? MediaQuery.sizeOf(context).width - 84 : 280,
                         height: 44,
                         child: TextField(
                           onChanged: (v) => setState(() => query = v),
@@ -86,6 +88,10 @@ class _BoardPageState extends State<BoardPage> {
                           ),
                         ),
                       ),
+                      if (widget.showCategoryChips) ...[
+                        const SizedBox(width: 4),
+                        SyncIconButton(openSettings: widget.openSettings),
+                      ],
                       if (!narrow) ...[
                         const SizedBox(width: 12),
                         FilledButton.icon(onPressed: _newEntry, icon: const Icon(Icons.add, size: 18), label: const Text('Neue Idee')),

@@ -36,7 +36,7 @@ entries/<id>/files/…
 events/<id>.json
 ```
 
-So lässt sich später jeder Eintrag einzeln mit Dropbox abgleichen.
+Der Dropbox-Abgleich (Sync-Button) gleicht jede Datei einzeln ab: Die neuere Version gewinnt, Löschungen werden übertragen.
 
 ## Entwicklung
 
@@ -45,3 +45,11 @@ flutter pub get
 flutter test
 flutter run -d linux
 ```
+
+## Dropbox einrichten (einmalig)
+
+1. Auf <https://www.dropbox.com/developers/apps> **Create app** wählen: „Scoped access“, „App folder“, Name z. B. `Ideenablage-Rick`.
+2. Im Reiter **Permissions** `files.content.write` und `files.content.read` anhaken, unten **Submit**.
+3. Im Reiter **Settings** den **App key** kopieren.
+4. In der App unter Einstellungen → Dropbox-Abgleich den App key einfügen, **Mit Dropbox verbinden**, im Browser erlauben und den angezeigten Code eintragen.
+5. Auf jedem weiteren Gerät denselben App key verwenden und genauso verbinden.

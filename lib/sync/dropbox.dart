@@ -1,0 +1,157 @@
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+
+import 'sync_engine.dart';
+
+class DropboxException implements Exception {
+  DropboxException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Anmeldung per OAuth mit PKCE: Die App bekommt nie dein Passwort, nur einen widerrufbaren Zugang
+/// zu ihrem eigenen Ordner (`Dropbox/Apps/<App-Name>`).
+class DropboxAuth {
+  DropboxAuth(this.appKey);
+  final String appKey;
+  String? _verifier;
+
+  Uri authorizeUrl() {
+    final rnd = Random.secure();
+    _verifier = base64UrlEncode(List.generate(48, (_) => rnd.nextInt(256))).replaceAll('=', '');
+    final challenge = base64UrlEncode(sha256.convert(ascii.encode(_verifier!)).bytes).replaceAll('=', '');
+    return Uri.https('www.dropbox.com', '/oauth2/authorize', {
+      'client_id': appKey,
+      'response_type': 'code',
+      'code_challenge': challenge,
+      'code_challenge_method': 'S256',
+      'token_access_type': 'offline',
+    });
+  }
+
+  /// Tauscht den angezeigten Code gegen einen dauerhaften Zugang (Refresh-Token).
+  Future<String> finish(String code) async {
+    if (_verifier == null) throw DropboxException('Bitte zuerst die Anmeldung starten.');
+    final res = await http.post(Uri.parse('https://api.dropboxapi.com/oauth2/token'), body: {
+      'code': code.trim(),
+      'grant_type': 'authorization_code',
+      'code_verifier': _verifier!,
+      'client_id': appKey,
+    });
+    if (res.statusCode != 200) throw DropboxException('Anmeldung fehlgeschlagen: ${res.body}');
+    final token = (jsonDecode(res.body) as Map<String, dynamic>)['refresh_token'] as String?;
+    if (token == null) throw DropboxException('Dropbox hat keinen dauerhaften Zugang geliefert.');
+    return token;
+  }
+}
+
+class DropboxRemote implements Remote {
+  DropboxRemote({required this.appKey, required this.refreshToken, http.Client? client})
+      : _http = client ?? http.Client();
+  final String appKey;
+  final String refreshToken;
+  final http.Client _http;
+  String? _access;
+  DateTime _expires = DateTime(2000);
+
+  Future<String> _token() async {
+    if (_access != null && DateTime.now().isBefore(_expires)) return _access!;
+    final res = await _http.post(Uri.parse('https://api.dropboxapi.com/oauth2/token'), body: {
+      'grant_type': 'refresh_token',
+      'refresh_token': refreshToken,
+      'client_id': appKey,
+    });
+    if (res.statusCode != 200) {
+      throw DropboxException('Dropbox-Zugang ungültig, bitte in den Einstellungen neu verbinden.');
+    }
+    final j = jsonDecode(res.body) as Map<String, dynamic>;
+    _access = j['access_token'] as String;
+    _expires = DateTime.now().add(Duration(seconds: (j['expires_in'] as int? ?? 14400) - 120));
+    return _access!;
+  }
+
+  /// Dropbox verlangt im Header reines ASCII, Umlaute werden als \uXXXX geschrieben.
+  static String _headerJson(Map<String, dynamic> m) {
+    final s = jsonEncode(m);
+    final b = StringBuffer();
+    for (final c in s.codeUnits) {
+      if (c > 0x7e) {
+        b.write('\\u${c.toRadixString(16).padLeft(4, '0')}');
+      } else {
+        b.writeCharCode(c);
+      }
+    }
+    return b.toString();
+  }
+
+  Future<Map<String, dynamic>> _rpc(String endpoint, Map<String, dynamic> args) async {
+    final res = await _http.post(
+      Uri.parse('https://api.dropboxapi.com/2/$endpoint'),
+      headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
+      body: jsonEncode(args),
+    );
+    if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}');
+    return jsonDecode(res.body) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<List<RemoteFile>> listAll() async {
+    final out = <RemoteFile>[];
+    var j = await _rpc('files/list_folder', {'path': '', 'recursive': true, 'include_deleted': false});
+    while (true) {
+      for (final e in (j['entries'] as List).cast<Map<String, dynamic>>()) {
+        if (e['.tag'] != 'file') continue;
+        out.add(RemoteFile(
+          e['path_display'] as String,
+          e['content_hash'] as String,
+          DateTime.parse(e['server_modified'] as String).toLocal(),
+        ));
+      }
+      if (j['has_more'] != true) break;
+      j = await _rpc('files/list_folder/continue', {'cursor': j['cursor']});
+    }
+    return out;
+  }
+
+  @override
+  Future<List<int>> download(String path) async {
+    final res = await _http.post(
+      Uri.parse('https://content.dropboxapi.com/2/files/download'),
+      headers: {'Authorization': 'Bearer ${await _token()}', 'Dropbox-API-Arg': _headerJson({'path': path})},
+    );
+    if (res.statusCode != 200) throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}');
+    return res.bodyBytes;
+  }
+
+  @override
+  Future<String> upload(String path, List<int> bytes) async {
+    final res = await _http.post(
+      Uri.parse('https://content.dropboxapi.com/2/files/upload'),
+      headers: {
+        'Authorization': 'Bearer ${await _token()}',
+        'Content-Type': 'application/octet-stream',
+        'Dropbox-API-Arg': _headerJson({'path': path, 'mode': 'overwrite', 'mute': true}),
+      },
+      body: bytes,
+    );
+    if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen ($path): ${res.statusCode} ${res.body}');
+    return (jsonDecode(res.body) as Map<String, dynamic>)['content_hash'] as String;
+  }
+
+  @override
+  Future<void> delete(String path) async {
+    final res = await _http.post(
+      Uri.parse('https://api.dropboxapi.com/2/files/delete_v2'),
+      headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
+      body: jsonEncode({'path': path}),
+    );
+    // 409 = schon weg, das ist in Ordnung
+    if (res.statusCode != 200 && res.statusCode != 409) {
+      throw DropboxException('Löschen fehlgeschlagen ($path): ${res.statusCode}');
+    }
+  }
+}

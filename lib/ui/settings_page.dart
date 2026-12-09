@@ -5,6 +5,8 @@ import '../holidays.dart';
 import '../main.dart';
 import '../models.dart';
 import '../store.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'sync_widgets.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -126,6 +128,7 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ),
               ]),
+              section('Dropbox-Abgleich', [const DropboxSection()]),
               section('Daten', [
                 Text('Alle Ideen und Dateien liegen in diesem Ordner:', style: TextStyle(fontSize: 13, color: p.muted)),
                 const SizedBox(height: 6),
@@ -139,8 +142,6 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Text('Der Abgleich mit Dropbox folgt im nächsten Schritt.', style: TextStyle(fontSize: 13, color: p.muted)),
               ]),
             ],
           ),
@@ -216,6 +217,158 @@ class SettingsPage extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+class DropboxSection extends StatefulWidget {
+  const DropboxSection({super.key});
+
+  @override
+  State<DropboxSection> createState() => _DropboxSectionState();
+}
+
+class _DropboxSectionState extends State<DropboxSection> {
+  final key = TextEditingController();
+  bool busy = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (key.text.isEmpty) key.text = AppScope.of(context).sync.appKey;
+  }
+
+  @override
+  void dispose() {
+    key.dispose();
+    super.dispose();
+  }
+
+  Future<void> _connect() async {
+    final sync = AppScope.of(context).sync;
+    if (key.text.trim().isEmpty) return;
+    final url = sync.startConnect(key.text);
+    final opened = await launchUrl(url, mode: LaunchMode.externalApplication);
+    if (!mounted) return;
+    final code = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Code von Dropbox eintragen'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(opened
+                  ? 'Im Browser hat sich Dropbox geöffnet. Melde dich an, erlaube den Zugriff und kopiere den angezeigten Code hierher.'
+                  : 'Öffne diese Adresse im Browser, erlaube den Zugriff und kopiere den Code hierher:'),
+              if (!opened) SelectableText(url.toString(), style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 12),
+              TextField(controller: code, autofocus: true, decoration: const InputDecoration(labelText: 'Code')),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Verbinden')),
+        ],
+      ),
+    );
+    if (ok != true || code.text.trim().isEmpty) return;
+    setState(() => busy = true);
+    try {
+      await sync.finishConnect(code.text);
+      await sync.sync();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sync.lastError ?? 'Dropbox verbunden. ${sync.lastResult ?? ''}')));
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = AppScope.of(context).sync;
+    final p = Palette.of(context);
+    final muted = TextStyle(fontSize: 13, color: p.muted, height: 1.45);
+
+    if (sync.connected) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Verbunden. ${syncStatusText(context)}.', style: TextStyle(fontSize: 14, color: p.ink)),
+          if (sync.lastError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(sync.lastError!, style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.error)),
+            ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Beim Start automatisch abgleichen'),
+            value: sync.autoSync,
+            onChanged: (v) => sync.autoSync = v,
+          ),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: sync.syncing ? null : () => runSync(context, () {}),
+                icon: const Icon(Icons.sync, size: 18),
+                label: const Text('Jetzt synchronisieren'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (c) => AlertDialog(
+                      title: const Text('Verbindung trennen?'),
+                      content: const Text('Deine Daten bleiben auf diesem Gerät und in Dropbox erhalten.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+                        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Trennen')),
+                      ],
+                    ),
+                  );
+                  if (ok == true) await sync.disconnect();
+                },
+                child: const Text('Verbindung trennen'),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Einmalig nötig: Lege auf dropbox.com/developers/apps eine eigene kleine Dropbox-App an '
+          '(„Scoped access“, „App folder“, beliebiger Name). Hake unter „Permissions“ files.content.read und '
+          'files.content.write an und speichere. Kopiere dann den „App key“ hierher. '
+          'Die Daten landen in Dropbox im Ordner Apps/<App-Name>.',
+          style: muted,
+        ),
+        const SizedBox(height: 12),
+        TextField(controller: key, decoration: const InputDecoration(labelText: 'App key')),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.icon(
+            onPressed: busy ? null : _connect,
+            icon: busy
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.link, size: 18),
+            label: const Text('Mit Dropbox verbinden'),
+          ),
+        ),
+      ],
     );
   }
 }

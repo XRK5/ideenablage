@@ -6,6 +6,7 @@ import '../store.dart';
 import 'board.dart';
 import 'calendar.dart';
 import 'settings_page.dart';
+import 'sync_widgets.dart';
 import 'theme.dart';
 
 enum Section { board, calendar, settings }
@@ -35,6 +36,7 @@ class _ShellState extends State<Shell> {
           categoryId: categoryId,
           onCategory: _pickCategory,
           showCategoryChips: !wide,
+          openSettings: () => setState(() => section = Section.settings),
         ),
       Section.calendar => const CalendarPage(),
       Section.settings => const SettingsPage(),
@@ -163,6 +165,7 @@ class _Sidebar extends StatelessWidget {
               ],
             ),
           ),
+          SyncCard(openSettings: () => onSection(Section.settings)),
           _NavTile(
             icon: Icons.settings_outlined,
             label: 'Einstellungen',

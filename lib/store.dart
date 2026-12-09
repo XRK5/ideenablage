@@ -13,6 +13,7 @@ import 'package:uuid/uuid.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
+import 'sync/sync_service.dart';
 
 const _uuid = Uuid();
 
@@ -42,6 +43,7 @@ class AppStore extends ChangeNotifier {
   late Directory root;
   late Directory cacheDir;
   late SharedPreferences prefs;
+  late final SyncService sync;
 
   final Map<String, IdeaCategory> _categories = {};
   final Map<String, Entry> _entries = {};
@@ -90,6 +92,8 @@ class AppStore extends ChangeNotifier {
     }
     await _loadFeedsFromCache();
     unawaited(refreshFeeds());
+    sync = SyncService(this)..addListener(notifyListeners);
+    if (sync.connected && sync.autoSync) unawaited(sync.sync());
   }
 
   /// Dokumente-Ordner; unter Linux ohne xdg-user-dirs fällt er auf ~/Documents zurück.
