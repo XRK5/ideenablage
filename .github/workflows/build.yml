@@ -56,6 +56,10 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: flutter build apk --release
       - run: mv build/app/outputs/flutter-apk/app-release.apk Ideenablage.apk
+      - name: Signatur prüfen
+        run: |
+          OWNER=$(keytool -printcert -jarfile Ideenablage.apk | grep -m1 "Owner:" | sed 's/^.*Owner: //')
+          echo "::notice::APK signiert von: $OWNER"
       - uses: actions/upload-artifact@v4
         with:
           name: Ideenablage-Android
