@@ -26,8 +26,8 @@ dann `makepkg -si`. Für ein Update `pkgver` in der PKGBUILD anpassen und erneut
 Benötigt `gtk3` und `libnotify` (meist schon installiert).
 
 ### Neue Version veröffentlichen
-Version in `pubspec.yaml` erhöhen (z. B. `1.2.0+3`, die Zahl hinter dem `+` muss immer steigen),
-dann einen Tag wie `v1.2.0` pushen. GitHub baut alles und legt ein Release an.
+Version in `pubspec.yaml` erhöhen (z. B. `1.2.0+3`, die Zahl hinter dem `+` muss immer steigen)
+und auf `main` pushen. GitHub baut alles und legt das Release `v1.2.0` an.
 
 ## Funktionen
 
