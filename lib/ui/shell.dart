@@ -1,0 +1,344 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../main.dart';
+import '../models.dart';
+import '../store.dart';
+import 'board.dart';
+import 'calendar.dart';
+import 'settings_page.dart';
+import 'theme.dart';
+
+enum Section { board, calendar, settings }
+
+/// Grundgerüst: Seitenleiste am PC, untere Navigationsleiste am Handy.
+class Shell extends StatefulWidget {
+  const Shell({super.key});
+
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  Section section = Section.board;
+  String? categoryId; // null = alle Ideen
+
+  void _pickCategory(String? id) => setState(() {
+        categoryId = id;
+        section = Section.board;
+      });
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 860;
+    final body = switch (section) {
+      Section.board => BoardPage(
+          categoryId: categoryId,
+          onCategory: _pickCategory,
+          showCategoryChips: !wide,
+        ),
+      Section.calendar => const CalendarPage(),
+      Section.settings => const SettingsPage(),
+    };
+
+    if (wide) {
+      return Scaffold(
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: 248,
+              child: _Sidebar(
+                section: section,
+                categoryId: categoryId,
+                onSection: (s) => setState(() => section = s),
+                onCategory: _pickCategory,
+              ),
+            ),
+            Expanded(child: SafeArea(child: body)),
+          ],
+        ),
+      );
+    }
+    return Scaffold(
+      body: SafeArea(child: body),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: section.index,
+        onDestinationSelected: (i) => setState(() => section = Section.values[i]),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Pinnwand'),
+          NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Kalender'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Einstellungen'),
+        ],
+      ),
+    );
+  }
+}
+
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({required this.section, required this.categoryId, required this.onSection, required this.onCategory});
+  final Section section;
+  final String? categoryId;
+  final ValueChanged<Section> onSection;
+  final ValueChanged<String?> onCategory;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final entries = store.entries;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    return Container(
+      decoration: BoxDecoration(color: p.card, border: Border(right: BorderSide(color: p.line))),
+      padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(9)),
+                child: const Icon(Icons.lightbulb_outline, color: Colors.white, size: 18),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('Ideenablage', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: p.ink)),
+              ),
+              IconButton(
+                tooltip: dark ? 'Hellen Modus einschalten' : 'Dunklen Modus einschalten',
+                onPressed: () => store.themeMode = dark ? ThemeModeSetting.light : ThemeModeSetting.dark,
+                icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          _NavTile(
+            icon: Icons.dashboard_outlined,
+            label: 'Pinnwand',
+            selected: section == Section.board && categoryId == null,
+            onTap: () => onCategory(null),
+            trailing: '${entries.length}',
+          ),
+          _NavTile(
+            icon: Icons.calendar_month_outlined,
+            label: 'Kalender',
+            selected: section == Section.calendar,
+            onTap: () => onSection(Section.calendar),
+          ),
+          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: Text('KATEGORIEN',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: .8, color: p.muted)),
+          ),
+          Expanded(
+            child: ListView(
+              children: [
+                for (final c in store.categories)
+                  _NavTile(
+                    dot: p.category(c.color),
+                    label: c.name,
+                    selected: section == Section.board && categoryId == c.id,
+                    onTap: () => onCategory(c.id),
+                    onEdit: () => showCategoryDialog(context, existing: c),
+                    trailing: '${entries.where((e) => e.categoryId == c.id).length}',
+                  ),
+                const SizedBox(height: 4),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    alignment: Alignment.centerLeft,
+                    foregroundColor: p.muted,
+                    minimumSize: const Size(44, 40),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: () async {
+                    final c = await showCategoryDialog(context);
+                    if (c != null) onCategory(c.id);
+                  },
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Neue Kategorie'),
+                ),
+              ],
+            ),
+          ),
+          _NavTile(
+            icon: Icons.settings_outlined,
+            label: 'Einstellungen',
+            selected: section == Section.settings,
+            onTap: () => onSection(Section.settings),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NavTile extends StatelessWidget {
+  const _NavTile({
+    this.icon,
+    this.dot,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.onEdit,
+    this.trailing,
+  });
+  final IconData? icon;
+  final Color? dot;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onEdit;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final fg = selected ? p.accentText : p.ink;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? p.hover : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          onLongPress: onEdit,
+          onSecondaryTap: onEdit,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  if (icon != null) Icon(icon, size: 18, color: fg),
+                  if (dot != null)
+                    Container(width: 10, height: 10, decoration: BoxDecoration(color: dot, borderRadius: BorderRadius.circular(3))),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(label,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, fontWeight: selected ? FontWeight.w600 : FontWeight.w500, color: fg)),
+                  ),
+                  if (trailing != null) Text(trailing!, style: TextStyle(fontSize: 12, color: p.muted)),
+                  if (onEdit != null)
+                    SizedBox(
+                      width: 28,
+                      child: IconButton(
+                        tooltip: 'Kategorie bearbeiten',
+                        padding: EdgeInsets.zero,
+                        iconSize: 16,
+                        onPressed: onEdit,
+                        icon: Icon(Icons.more_horiz, color: p.muted),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dialog zum Anlegen oder Bearbeiten einer Kategorie.
+Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? existing}) {
+  final store = AppScope.of(context);
+  final name = TextEditingController(text: existing?.name ?? '');
+  var color = existing?.color ?? categoryColors[store.categories.length % categoryColors.length];
+
+  return showDialog<IdeaCategory>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final p = Palette.of(ctx);
+        Future<void> save() async {
+          final n = name.text.trim();
+          if (n.isEmpty) return;
+          if (existing != null) {
+            existing.name = n;
+            existing.color = color;
+            await store.saveCategory(existing);
+            if (ctx.mounted) Navigator.pop(ctx, existing);
+          } else {
+            final c = await store.addCategory(n, color);
+            if (ctx.mounted) Navigator.pop(ctx, c);
+          }
+        }
+
+        return AlertDialog(
+          title: Text(existing == null ? 'Neue Kategorie' : 'Kategorie bearbeiten'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: name,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Name'),
+                  onSubmitted: (_) => save(),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final c in categoryColors)
+                      Semantics(
+                        label: 'Farbe',
+                        selected: c == color,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(22),
+                          onTap: () => setState(() => color = c),
+                          child: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                              color: p.category(c),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: c == color ? p.ink : Colors.transparent, width: 3),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (existing != null && store.categories.length > 1)
+              TextButton(
+                onPressed: () async {
+                  final others = store.categories.where((c) => c.id != existing.id).toList();
+                  final ok = await showDialog<bool>(
+                    context: ctx,
+                    builder: (c2) => AlertDialog(
+                      title: const Text('Kategorie löschen?'),
+                      content: Text('Die Einträge werden nach „${others.first.name}“ verschoben.'),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('Abbrechen')),
+                        FilledButton(onPressed: () => Navigator.pop(c2, true), child: const Text('Löschen')),
+                      ],
+                    ),
+                  );
+                  if (ok == true) {
+                    await store.deleteCategory(existing, others.first);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  }
+                },
+                child: const Text('Löschen'),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+            FilledButton(onPressed: save, child: const Text('Speichern')),
+          ],
+        );
+      },
+    ),
+  );
+}

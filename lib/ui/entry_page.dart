@@ -1,0 +1,368 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:open_filex/open_filex.dart';
+
+import '../main.dart';
+import '../models.dart';
+import '../store.dart';
+import 'board.dart';
+import 'theme.dart';
+
+/// Ansicht und Bearbeitung eines Eintrags. Änderungen werden automatisch gespeichert.
+class EntryPage extends StatefulWidget {
+  const EntryPage({super.key, required this.entryId, this.isNew = false});
+  final String entryId;
+  final bool isNew;
+
+  @override
+  State<EntryPage> createState() => _EntryPageState();
+}
+
+class _EntryPageState extends State<EntryPage> {
+  late final TextEditingController title;
+  late final TextEditingController text;
+  Timer? _debounce;
+  late AppStore store;
+  bool _init = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    store = AppScope.of(context);
+    if (!_init) {
+      final e = store.entry(widget.entryId)!;
+      title = TextEditingController(text: e.title);
+      text = TextEditingController(text: e.text);
+      _init = true;
+    }
+  }
+
+  Entry? get entry => store.entry(widget.entryId);
+
+  void _changed() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 600), _save);
+  }
+
+  Future<void> _save() async {
+    final e = entry;
+    if (e == null || e.deleted) return;
+    if (e.title == title.text && e.text == text.text) return;
+    e.title = title.text;
+    e.text = text.text;
+    await store.saveEntry(e);
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _save();
+    title.dispose();
+    text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _addFiles() async {
+    final picked = await FilePicker.pickFiles(dialogTitle: 'Dateien hinzufügen');
+    if (picked.isEmpty || entry == null) return;
+    await store.addFiles(entry!, picked);
+  }
+
+  Future<void> _pickReminder() async {
+    final e = entry!;
+    final now = DateTime.now();
+    final initial = e.reminderAt ?? DateTime(now.year, now.month, now.day + 1, 18);
+    final d = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 10),
+      helpText: 'Erinnerung am',
+    );
+    if (d == null || !mounted) return;
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial), helpText: 'Uhrzeit');
+    if (t == null) return;
+    e.reminderAt = DateTime(d.year, d.month, d.day, t.hour, t.minute);
+    await store.saveEntry(e);
+  }
+
+  Future<void> _delete() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Eintrag löschen?'),
+        content: const Text('Der Eintrag und alle angehängten Dateien werden entfernt.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _debounce?.cancel();
+    await store.deleteEntry(entry!);
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final e = entry;
+    if (e == null) return const Scaffold();
+    final cat = store.category(e.categoryId);
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+
+    final article = Card(
+      child: Padding(
+        padding: EdgeInsets.all(wide ? 28 : 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButton<String>(
+              value: cat?.id,
+              hint: const Text('Kategorie wählen'),
+              underline: const SizedBox(),
+              borderRadius: BorderRadius.circular(10),
+              items: [
+                for (final c in store.categories)
+                  DropdownMenuItem(value: c.id, child: CategoryChip(name: c.name, color: p.category(c.color))),
+              ],
+              onChanged: (id) {
+                if (id == null) return;
+                e.categoryId = id;
+                store.saveEntry(e);
+              },
+            ),
+            TextField(
+              controller: title,
+              autofocus: widget.isNew,
+              onChanged: (_) => _changed(),
+              style: TextStyle(fontSize: wide ? 28 : 22, fontWeight: FontWeight.w700, color: p.ink),
+              decoration: const InputDecoration(
+                hintText: 'Titel',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                contentPadding: EdgeInsets.symmetric(vertical: 8),
+              ),
+            ),
+            Text(
+              'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr · erscheint im Kalender an diesem Tag',
+              style: TextStyle(fontSize: 13, color: p.muted),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: text,
+              onChanged: (_) => _changed(),
+              maxLines: null,
+              minLines: 10,
+              keyboardType: TextInputType.multiline,
+              style: TextStyle(fontSize: 15, height: 1.6, color: p.ink),
+              decoration: const InputDecoration(
+                hintText: 'Notizen, Gedanken, Links …',
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final side = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Dateiablage', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+                const SizedBox(height: 12),
+                _FilesView(entry: e),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _addFiles,
+                  icon: const Icon(Icons.upload_file, size: 18),
+                  label: const Text('Dateien hinzufügen'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Erinnerung', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+                const SizedBox(height: 6),
+                Text('Erscheint im Kalender und als Benachrichtigung.',
+                    style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
+                const SizedBox(height: 12),
+                if (e.reminderAt == null)
+                  OutlinedButton.icon(
+                    onPressed: _pickReminder,
+                    icon: const Icon(Icons.notifications_none, size: 18),
+                    label: const Text('Erinnerung setzen'),
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(foregroundColor: p.reminder, side: BorderSide(color: p.reminder)),
+                          onPressed: _pickReminder,
+                          icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                          label: Text(DateFormat('d. MMM yyyy, HH:mm').format(e.reminderAt!)),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Erinnerung entfernen',
+                        onPressed: () {
+                          e.reminderAt = null;
+                          store.saveEntry(e);
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Zurück zur Pinnwand', style: TextStyle(fontSize: 15)),
+        actions: [
+          IconButton(tooltip: 'Eintrag löschen', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 8, wide ? 32 : 12, 32),
+        child: wide
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 2, child: article),
+                  const SizedBox(width: 24),
+                  Expanded(child: side),
+                ],
+              )
+            : Column(children: [article, const SizedBox(height: 16), side]),
+      ),
+    );
+  }
+}
+
+class _FilesView extends StatelessWidget {
+  const _FilesView({required this.entry});
+  final Entry entry;
+
+  Future<void> _open(BuildContext context, String path) async {
+    final res = await OpenFilex.open(path);
+    if (res.type != ResultType.done && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Konnte Datei nicht öffnen: ${res.message}')));
+    }
+  }
+
+  Future<void> _remove(BuildContext context, String name) async {
+    final store = AppScope.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Datei entfernen?'),
+        content: Text(name),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entfernen')),
+        ],
+      ),
+    );
+    if (ok == true) await store.removeFile(entry, name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final images = entry.files.where(isImageFile).toList();
+    final docs = entry.files.where((f) => !isImageFile(f)).toList();
+    if (entry.files.isEmpty) {
+      return Text('Noch keine Dateien.', style: TextStyle(fontSize: 13, color: p.muted));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (images.isNotEmpty)
+          GridView.count(
+            crossAxisCount: 2,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: 4 / 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              for (final img in images)
+                Tooltip(
+                  message: img,
+                  child: Material(
+                    clipBehavior: Clip.antiAlias,
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      onTap: () => _open(context, store.filePath(entry, img)),
+                      onLongPress: () => _remove(context, img),
+                      onSecondaryTap: () => _remove(context, img),
+                      child: Ink.image(
+                        image: ResizeImage(FileImage(File(store.filePath(entry, img))), width: 500),
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        if (images.isNotEmpty && docs.isNotEmpty) const SizedBox(height: 8),
+        for (final d in docs)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Material(
+              color: Colors.transparent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: p.line)),
+              child: ListTile(
+                dense: true,
+                leading: Icon(Icons.description_outlined, color: p.holiday),
+                title: Text(d, overflow: TextOverflow.ellipsis),
+                onTap: () => _open(context, store.filePath(entry, d)),
+                trailing: IconButton(
+                  tooltip: 'Datei entfernen',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: () => _remove(context, d),
+                ),
+              ),
+            ),
+          ),
+        if (images.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('Bild antippen zum Öffnen, lange drücken zum Entfernen.',
+                style: TextStyle(fontSize: 11, color: p.muted)),
+          ),
+      ],
+    );
+  }
+}

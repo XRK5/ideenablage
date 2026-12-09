@@ -1,0 +1,136 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
+
+import 'store.dart';
+
+/// Erinnerungen als Push-Benachrichtigung.
+///
+/// Android: Das System plant die Benachrichtigungen, sie kommen auch bei geschlossener App.
+/// Linux: Solange die App läuft, prüft sie alle 30 Sekunden, ob etwas fällig ist.
+class Reminders {
+  Reminders(this.store);
+  final AppStore store;
+  final _plugin = FlutterLocalNotificationsPlugin();
+  Timer? _timer;
+  bool _ready = false;
+
+  static const _details = NotificationDetails(
+    android: AndroidNotificationDetails(
+      'erinnerungen',
+      'Erinnerungen',
+      channelDescription: 'Erinnerungen an Termine und Ideen',
+      importance: Importance.high,
+      priority: Priority.high,
+    ),
+    linux: LinuxNotificationDetails(),
+  );
+
+  Future<void> init() async {
+    try {
+      tzdata.initializeTimeZones();
+      try {
+        tz.setLocalLocation(tz.getLocation('Europe/Berlin'));
+      } catch (_) {}
+      _ready = await _plugin.initialize(
+            settings: const InitializationSettings(
+              android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+              linux: LinuxInitializationSettings(defaultActionName: 'Öffnen'),
+            ),
+          ) ??
+          false;
+      if (Platform.isAndroid) {
+        await _plugin
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+      }
+    } catch (e) {
+      debugPrint('Benachrichtigungen nicht verfügbar: $e');
+      _ready = false;
+    }
+    store.addListener(_scheduleSoon);
+    await reschedule();
+    if (!Platform.isAndroid) {
+      _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDue());
+      _checkDue();
+    }
+  }
+
+  Timer? _debounce;
+  void _scheduleSoon() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(seconds: 2), reschedule);
+  }
+
+  /// Alle anstehenden Erinnerungen (Zeitpunkt, Titel, Text).
+  List<(DateTime, String, String)> _upcoming() {
+    final list = <(DateTime, String, String)>[];
+    for (final e in store.entries) {
+      if (e.reminderAt != null) list.add((e.reminderAt!, e.title.isEmpty ? 'Erinnerung' : e.title, 'Erinnerung an deine Idee'));
+    }
+    for (final ev in store.events) {
+      final r = ev.reminderAt;
+      if (r != null) {
+        final when = ev.allDay ? 'heute' : 'um ${ev.start.hour.toString().padLeft(2, '0')}:${ev.start.minute.toString().padLeft(2, '0')} Uhr';
+        list.add((r, ev.title, 'Termin $when'));
+      }
+    }
+    list.sort((a, b) => a.$1.compareTo(b.$1));
+    return list;
+  }
+
+  Future<void> reschedule() async {
+    if (!_ready || !Platform.isAndroid) return;
+    try {
+      await _plugin.cancelAll();
+      final now = DateTime.now();
+      var id = 1;
+      for (final r in _upcoming().where((r) => r.$1.isAfter(now)).take(60)) {
+        await _plugin.zonedSchedule(
+          id: id++,
+          title: r.$2,
+          body: r.$3,
+          scheduledDate: tz.TZDateTime.from(r.$1, tz.local),
+          notificationDetails: _details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        );
+      }
+    } catch (e) {
+      debugPrint('Planen fehlgeschlagen: $e');
+    }
+  }
+
+  Future<void> _checkDue() async {
+    final now = DateTime.now();
+    final lastMs = store.prefs.getInt('lastReminderCheck');
+    // Nach längerer Pause höchstens 12 Stunden nachholen.
+    var last = lastMs == null ? now : DateTime.fromMillisecondsSinceEpoch(lastMs);
+    final floor = now.subtract(const Duration(hours: 12));
+    if (last.isBefore(floor)) last = floor;
+    var id = 1000;
+    for (final r in _upcoming()) {
+      if (r.$1.isAfter(last) && !r.$1.isAfter(now)) {
+        await showNow(r.$2, r.$3, id: id++);
+      }
+    }
+    await store.prefs.setInt('lastReminderCheck', now.millisecondsSinceEpoch);
+  }
+
+  Future<void> showNow(String title, String body, {int id = 999}) async {
+    if (!_ready) return;
+    try {
+      await _plugin.show(id: id, title: title, body: body, notificationDetails: _details);
+    } catch (e) {
+      debugPrint('Anzeigen fehlgeschlagen: $e');
+    }
+  }
+
+  void dispose() {
+    _timer?.cancel();
+    store.removeListener(_scheduleSoon);
+  }
+}

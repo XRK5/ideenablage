@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ideenablage
+Comment=Ideen sammeln und Kalender
+Exec=ideenablage
+Icon=ideenablage
+Categories=Office;Calendar;
+StartupWMClass=de.ideenablage.ideenablage
