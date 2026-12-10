@@ -109,7 +109,11 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> init() async {
+  /// Läuft als Mini-Kalender auf dem Desktop: nur lesen, kein Dropbox-Abgleich (das macht die große App).
+  bool widgetMode = false;
+
+  Future<void> init({bool widgetMode = false}) async {
+    this.widgetMode = widgetMode;
     prefs = await SharedPreferences.getInstance();
     root = Directory(p.join(await _documentsPath(), 'Ideenablage'));
     cacheDir = Directory(p.join((await getApplicationSupportDirectory()).path, 'ics_cache'));
@@ -118,13 +122,14 @@ class AppStore extends ChangeNotifier {
     }
     await cacheDir.create(recursive: true);
     await reload();
-    if (_categories.isEmpty) {
+    if (_categories.isEmpty && !widgetMode) {
       await saveCategory(IdeaCategory(id: defaultWorldbuildingId, name: 'Worldbuilding', color: categoryColors[0], order: 0));
       await saveCategory(IdeaCategory(id: defaultInspirationId, name: 'Inspiration', color: categoryColors[3], order: 1));
     }
     await _loadFeedsFromCache();
     unawaited(refreshFeeds());
     sync = SyncService(this)..addListener(notifyListeners);
+    if (widgetMode) return;
     _syncReady = true;
     if (sync.connected && sync.autoSync) unawaited(sync.sync());
   }
@@ -476,6 +481,15 @@ class AppStore extends ChangeNotifier {
 
   // ---- Kalender-Abos (iCal) ----
   String _cacheFile(IcsFeed f) => p.join(cacheDir.path, '${f.url.hashCode.toUnsigned(32)}.ics');
+
+  /// Liest Einstellungen, Daten und abonnierte Kalender neu von der Platte (Mini-Kalender:
+  /// die große App ändert sie nebenher).
+  Future<void> reloadAll() async {
+    await prefs.reload();
+    _holidayCache.clear();
+    await reload();
+    await _loadFeedsFromCache();
+  }
 
   Future<void> _loadFeedsFromCache() async {
     final list = <ExternalEvent>[];

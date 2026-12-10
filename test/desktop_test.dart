@@ -1,0 +1,65 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ideenablage/linux_desktop.dart';
+import 'package:ideenablage/sync/dropbox.dart';
+import 'package:ideenablage/ui/settings_page.dart' show formatBytes, formatPercent;
+
+void main() {
+  group('KDE-Fensterregel', () {
+    test('wird in leere Datei geschrieben', () {
+      final out = applyKwinRule('', LinuxDesktop.pinRule);
+      expect(out, contains('[General]\ncount=1\nrules=ideenablage-minikalender\n'));
+      expect(out, contains('[ideenablage-minikalender]\n'));
+      expect(out, contains('wmclass=de.ideenablage.widget\n'));
+      expect(out, contains(r'desktops=\0'));
+    });
+
+    test('andere Regeln bleiben erhalten, erneutes Festmachen doppelt nichts', () {
+      const existing = '[General]\ncount=1\nrules=abc\n\n[abc]\nDescription=Firefox\nwmclass=firefox\n';
+      final once = applyKwinRule(existing, LinuxDesktop.pinRule);
+      final twice = applyKwinRule(once, LinuxDesktop.pinRule);
+      expect(twice, once);
+      expect(once, contains('count=2\nrules=abc,ideenablage-minikalender'));
+      expect(once, contains('[abc]\nDescription=Firefox\nwmclass=firefox'));
+    });
+
+    test('Lösen entfernt nur unsere Regel', () {
+      const existing = '[General]\ncount=1\nrules=abc\n\n[abc]\nwmclass=firefox\n';
+      final pinned = applyKwinRule(existing, LinuxDesktop.pinRule);
+      final removed = applyKwinRule(pinned, null);
+      expect(removed, isNot(contains('ideenablage')));
+      expect(removed, contains('count=1\nrules=abc'));
+      expect(removed, contains('[abc]\nwmclass=firefox'));
+    });
+  });
+
+  group('Dropbox-Speicher', () {
+    test('Einzelkonto', () {
+      final s = SpaceUsage.fromApi({
+        'used': 1073741824,
+        'allocation': {'.tag': 'individual', 'allocated': 2147483648},
+      });
+      expect(s.freePercent, 50);
+      expect(s.free, 1073741824);
+    });
+
+    test('Team-Konto nutzt Team-Werte', () {
+      final s = SpaceUsage.fromApi({
+        'used': 10,
+        'allocation': {'.tag': 'team', 'used': 750, 'allocated': 1000},
+      });
+      expect(s.freePercent, 25);
+    });
+
+    test('ohne Größe kein Prozentwert', () {
+      expect(SpaceUsage.fromApi({'used': 5, 'allocation': {'.tag': 'other'}}).freePercent, isNull);
+    });
+
+    test('Anzeige', () {
+      expect(formatPercent(62.4), '62 %');
+      expect(formatPercent(3.44), '3,4 %');
+      expect(formatBytes(2147483648), '2 GB');
+      expect(formatBytes(1288490189), '1,2 GB');
+      expect(formatBytes(500), '500 Byte');
+    });
+  });
+}

@@ -34,6 +34,34 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Zuletzt bekannter Dropbox-Speicherplatz (wird bei jedem Abgleich aktualisiert).
+  SpaceUsage? get space {
+    final used = store.prefs.getInt('dropboxSpaceUsed');
+    final all = store.prefs.getInt('dropboxSpaceAllocated');
+    return used == null || all == null ? null : SpaceUsage(used, all);
+  }
+
+  /// Warum der Speicherplatz nicht abgefragt werden konnte (z. B. fehlende Berechtigung).
+  String? spaceError;
+
+  /// Fragt den freien Dropbox-Speicher ab. Fehler stören den Abgleich nicht.
+  Future<void> refreshSpace([DropboxRemote? remote]) async {
+    if (!connected) return;
+    try {
+      final s = await (remote ?? DropboxRemote(appKey: appKey, refreshToken: _refreshToken!)).spaceUsage();
+      await store.prefs.setInt('dropboxSpaceUsed', s.used);
+      await store.prefs.setInt('dropboxSpaceAllocated', s.allocated);
+      spaceError = null;
+    } catch (e) {
+      final text = e.toString();
+      spaceError = text.contains('missing_scope') || text.contains('account_info.read')
+          ? 'Für die Speicheranzeige fehlt der Dropbox-Zugriff „account_info.read“.'
+          : 'Speicherplatz konnte nicht abgefragt werden.';
+      debugPrint('Speicherplatz-Fehler: $e');
+    }
+    notifyListeners();
+  }
+
   DateTime? get lastSync {
     final ms = store.prefs.getInt('dropboxLastSync');
     return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
@@ -59,6 +87,9 @@ class SyncService extends ChangeNotifier {
   Future<void> disconnect() async {
     await store.prefs.remove('dropboxRefreshToken');
     await store.prefs.remove('dropboxLastSync');
+    await store.prefs.remove('dropboxSpaceUsed');
+    await store.prefs.remove('dropboxSpaceAllocated');
+    spaceError = null;
     final state = await _stateFile();
     if (await state.exists()) await state.delete();
     notifyListeners();
@@ -117,15 +148,13 @@ class SyncService extends ChangeNotifier {
     lastError = null;
     notifyListeners();
     try {
-      final engine = SyncEngine(
-        root: store.root,
-        stateFile: await _stateFile(),
-        remote: DropboxRemote(appKey: appKey, refreshToken: _refreshToken!),
-      );
+      final remote = DropboxRemote(appKey: appKey, refreshToken: _refreshToken!);
+      final engine = SyncEngine(root: store.root, stateFile: await _stateFile(), remote: remote);
       final result = await engine.run();
       lastResult = result.toString();
       await store.prefs.setInt('dropboxLastSync', DateTime.now().millisecondsSinceEpoch);
       if (!result.nothingChanged) await store.reload();
+      await refreshSpace(remote);
     } on SocketException {
       lastError = 'Keine Internetverbindung.';
       _pending = true;

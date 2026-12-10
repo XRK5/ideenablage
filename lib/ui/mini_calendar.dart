@@ -1,0 +1,432 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../linux_desktop.dart';
+import '../main.dart';
+import '../notifications.dart';
+import '../store.dart';
+import 'theme.dart';
+
+/// Kleiner Kalender für den Linux-Desktop: Monatsübersicht und die nächsten Termine.
+/// Läuft als eigenes Fenster (`ideenablage --widget`) und liest nur; Änderungen macht die große App.
+class MiniCalendarApp extends StatelessWidget {
+  const MiniCalendarApp({super.key, required this.store});
+  final AppStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppScope(
+      store: store,
+      reminders: Reminders(store),
+      child: ListenableBuilder(
+        listenable: store,
+        builder: (context, _) => MaterialApp(
+          title: 'Ideenablage Mini-Kalender',
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(Palette.light),
+          darkTheme: buildTheme(Palette.darkPalette),
+          themeMode: switch (store.themeMode) {
+            ThemeModeSetting.system => ThemeMode.system,
+            ThemeModeSetting.light => ThemeMode.light,
+            ThemeModeSetting.dark => ThemeMode.dark,
+          },
+          locale: const Locale('de', 'DE'),
+          supportedLocales: const [Locale('de', 'DE')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: const MiniCalendar(),
+        ),
+      ),
+    );
+  }
+}
+
+class MiniCalendar extends StatefulWidget {
+  const MiniCalendar({super.key});
+
+  @override
+  State<MiniCalendar> createState() => _MiniCalendarState();
+}
+
+class _MiniCalendarState extends State<MiniCalendar> {
+  late DateTime month;
+  late DateTime selected;
+  late DateTime today;
+  Timer? _reloadTimer;
+  Timer? _feedTimer;
+  bool pinned = false;
+  bool autostart = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _setToday(jump: true);
+    if (LinuxDesktop.isLinux) {
+      pinned = LinuxDesktop.pinned;
+      autostart = LinuxDesktop.autostart;
+    }
+    // Die große App ändert die Daten nebenher: regelmäßig neu einlesen, dabei auch den Tageswechsel bemerken.
+    _reloadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _reload());
+    // Abonnierte Kalender (z. B. Google) ab und zu selbst aktualisieren, falls die große App nicht läuft.
+    _feedTimer = Timer.periodic(const Duration(minutes: 30), (_) => AppScope.of(context).refreshFeeds());
+  }
+
+  @override
+  void dispose() {
+    _reloadTimer?.cancel();
+    _feedTimer?.cancel();
+    super.dispose();
+  }
+
+  void _setToday({bool jump = false}) {
+    final now = DateTime.now();
+    final t = DateTime(now.year, now.month, now.day);
+    final dayChanged = jump || t != today;
+    if (!dayChanged) return;
+    // Wer nicht gerade woanders hinschaut, springt beim Tageswechsel mit.
+    final follow = jump || (selected == today && month == DateTime(today.year, today.month));
+    today = t;
+    if (follow) {
+      month = DateTime(t.year, t.month);
+      selected = t;
+    }
+  }
+
+  Future<void> _reload() async {
+    await AppScope.of(context).reloadAll();
+    if (mounted) setState(_setToday);
+  }
+
+  void _shift(int delta) => setState(() => month = DateTime(month.year, month.month + delta));
+
+  Future<void> _togglePinned() async {
+    await LinuxDesktop.setPinned(!pinned);
+    // Neu starten, damit KDE die Regel sicher auf das Fenster anwendet.
+    await LinuxDesktop.openMiniCalendar();
+    exit(0);
+  }
+
+  Future<void> _toggleAutostart() async {
+    await LinuxDesktop.setAutostart(!autostart);
+    setState(() => autostart = LinuxDesktop.autostart);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final upcoming = upcomingItems(store, today, days: 14);
+    final selectedItems = store.itemsOn(selected);
+
+    final header = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onPanStart: (_) => LinuxDesktop.startMove(),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 4, 4),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(DateFormat('MMMM yyyy').format(month),
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.ink)),
+            ),
+            _iconButton(Icons.chevron_left, 'Vorheriger Monat', () => _shift(-1)),
+            _iconButton(Icons.today_outlined, 'Heute', () => setState(() => _setToday(jump: true))),
+            _iconButton(Icons.chevron_right, 'Nächster Monat', () => _shift(1)),
+            _menu(p),
+          ],
+        ),
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: p.ground,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 12),
+              children: [
+                _MiniMonthGrid(
+                  month: month,
+                  selected: selected,
+                  today: today,
+                  onPick: (d) => setState(() => selected = d),
+                ),
+                const SizedBox(height: 10),
+                if (selected != today) ...[
+                  _heading(p, DateFormat('EEEE, d. MMMM').format(selected)),
+                  if (selectedItems.isEmpty) _empty(p, 'Nichts an diesem Tag.'),
+                  for (final it in selectedItems) _ItemRow(item: it),
+                  const SizedBox(height: 10),
+                ],
+                _heading(p, 'Demnächst'),
+                if (upcoming.isEmpty) _empty(p, 'Keine Termine in den nächsten zwei Wochen.'),
+                for (final u in upcoming) _ItemRow(item: u.item, day: u.day, today: today),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _iconButton(IconData icon, String tip, VoidCallback onTap) => IconButton(
+        tooltip: tip,
+        visualDensity: VisualDensity.compact,
+        iconSize: 20,
+        onPressed: onTap,
+        icon: Icon(icon),
+      );
+
+  Widget _menu(Palette p) => PopupMenuButton<String>(
+        tooltip: 'Menü',
+        icon: const Icon(Icons.more_vert, size: 20),
+        onSelected: (v) {
+          switch (v) {
+            case 'open':
+              LinuxDesktop.openMainApp();
+            case 'pin':
+              _togglePinned();
+            case 'autostart':
+              _toggleAutostart();
+            case 'close':
+              exit(0);
+          }
+        },
+        itemBuilder: (context) => [
+          const PopupMenuItem(value: 'open', child: Text('Große App öffnen')),
+          const PopupMenuDivider(),
+          if (LinuxDesktop.isKde)
+            PopupMenuItem(
+              value: 'pin',
+              child: Text(pinned ? 'Vom Desktop lösen (mit Rahmen)' : 'Auf dem Desktop festmachen'),
+            ),
+          PopupMenuItem(
+            value: 'autostart',
+            child: Row(
+              children: [
+                Expanded(child: const Text('Beim Anmelden starten')),
+                Icon(autostart ? Icons.check_box : Icons.check_box_outline_blank, size: 20, color: p.accent),
+              ],
+            ),
+          ),
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'close', child: Text('Mini-Kalender schließen')),
+        ],
+      );
+
+  Widget _heading(Palette p, String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+        child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.muted)),
+      );
+
+  Widget _empty(Palette p, String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 2, 4, 6),
+        child: Text(text, style: TextStyle(fontSize: 13, color: p.muted)),
+      );
+}
+
+/// Ein Eintrag für „Demnächst“: Tag + Termin.
+class UpcomingItem {
+  UpcomingItem(this.day, this.item);
+  final DateTime day;
+  final DayItem item;
+}
+
+/// Termine, Abo-Termine, Erinnerungen und Feiertage ab heute (ohne angelegte Ideen).
+List<UpcomingItem> upcomingItems(AppStore store, DateTime from, {int days = 14, int max = 12}) {
+  final out = <UpcomingItem>[];
+  final now = DateTime.now();
+  for (var i = 0; i < days && out.length < max; i++) {
+    final d = DateTime(from.year, from.month, from.day + i);
+    final items = store.itemsOn(d).where((it) => it.kind != DayItemKind.idea).toList()
+      ..sort((a, b) {
+        // Ganztägiges zuerst, dann nach Uhrzeit.
+        if (a.time == null && b.time == null) return 0;
+        if (a.time == null) return -1;
+        if (b.time == null) return 1;
+        return a.time!.compareTo(b.time!);
+      });
+    for (final it in items) {
+      // Heute schon Vorbeigegangenes (mit Uhrzeit) weglassen.
+      if (i == 0 && it.time != null && it.time!.isBefore(now.subtract(const Duration(minutes: 30)))) continue;
+      out.add(UpcomingItem(d, it));
+      if (out.length >= max) break;
+    }
+  }
+  return out;
+}
+
+class _ItemRow extends StatelessWidget {
+  const _ItemRow({required this.item, this.day, this.today});
+  final DayItem item;
+  final DateTime? day;
+  final DateTime? today;
+
+  String _when() {
+    final parts = <String>[];
+    if (day != null && today != null) {
+      final diff = day!.difference(today!).inDays;
+      parts.add(switch (diff) {
+        0 => 'Heute',
+        1 => 'Morgen',
+        _ => DateFormat('EE d. MMM').format(day!),
+      });
+    }
+    if (item.time != null) parts.add('${DateFormat('HH:mm').format(item.time!)} Uhr');
+    if (item.kind == DayItemKind.holiday) parts.add(item.official ? 'Feiertag' : 'Gedenktag');
+    if (item.kind == DayItemKind.reminder) parts.add('Erinnerung');
+    if (item.kind == DayItemKind.external) parts.add(item.external!.feed.name);
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final color = item.kind == DayItemKind.external ? p.category(item.external!.feed.color) : p.kind(item.kind);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: LinuxDesktop.openMainApp,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Row(
+          children: [
+            Container(
+              width: 4,
+              height: 32,
+              decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.ink)),
+                  Text(_when(), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: p.muted)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniMonthGrid extends StatelessWidget {
+  const _MiniMonthGrid({required this.month, required this.selected, required this.today, required this.onPick});
+  final DateTime month, selected, today;
+  final ValueChanged<DateTime> onPick;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final first = DateTime(month.year, month.month, 1);
+    final start = DateTime(first.year, first.month, 1 - (first.weekday - 1));
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final weeks = ((first.weekday - 1 + daysInMonth) / 7).ceil();
+    const wd = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            for (final w in wd)
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(w, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.muted)),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        for (var w = 0; w < weeks; w++)
+          Row(
+            children: [
+              for (var i = 0; i < 7; i++)
+                Expanded(
+                  child: Builder(builder: (context) {
+                    final d = DateTime(start.year, start.month, start.day + w * 7 + i);
+                    final inMonth = d.month == month.month;
+                    final items = store.itemsOn(d);
+                    final isHoliday = items.any((x) => x.kind == DayItemKind.holiday && x.official);
+                    final dots = items.where((x) => x.kind != DayItemKind.holiday).take(4).toList();
+                    final isToday = d == today;
+                    final isSel = d == selected;
+                    return Padding(
+                      padding: const EdgeInsets.all(1.5),
+                      child: Material(
+                        color: !inMonth ? p.out : (isHoliday ? p.holidayBg : p.card),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8),
+                          side: BorderSide(color: isSel ? p.accent : p.line, width: isSel ? 2 : 1),
+                        ),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => onPick(d),
+                          child: SizedBox(
+                            height: 42,
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: 22,
+                                  height: 22,
+                                  alignment: Alignment.center,
+                                  decoration: isToday ? BoxDecoration(color: p.accent, shape: BoxShape.circle) : null,
+                                  child: Text('${d.day}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: isToday
+                                            ? Colors.white
+                                            : isHoliday
+                                                ? p.holiday
+                                                : (inMonth ? p.ink : p.muted.withValues(alpha: .6)),
+                                      )),
+                                ),
+                                const SizedBox(height: 3),
+                                SizedBox(
+                                  height: 5,
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      for (final it in dots)
+                                        Container(
+                                          width: 5,
+                                          height: 5,
+                                          margin: const EdgeInsets.symmetric(horizontal: 1),
+                                          decoration: BoxDecoration(
+                                            color: it.kind == DayItemKind.external
+                                                ? p.category(it.external!.feed.color)
+                                                : p.kind(it.kind),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}

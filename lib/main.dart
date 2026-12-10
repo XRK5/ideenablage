@@ -5,13 +5,21 @@ import 'package:material_ui/material_ui.dart';
 import 'intake.dart';
 import 'notifications.dart';
 import 'store.dart';
+import 'ui/mini_calendar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   Intl.defaultLocale = 'de_DE';
   await initializeDateFormatting('de_DE');
+  if (args.contains('--widget')) {
+    // Kleiner Kalender für den Linux-Desktop (eigenes Fenster, siehe ui/mini_calendar.dart).
+    final store = AppStore();
+    await store.init(widgetMode: true);
+    runApp(MiniCalendarApp(store: store));
+    return;
+  }
   final store = AppStore();
   await store.init();
   final reminders = Reminders(store);

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ideenablage Mini-Kalender
+Comment=Kalenderübersicht, die auf dem Desktop offen bleibt
+Exec=ideenablage --widget
+Icon=ideenablage
+Categories=Office;Calendar;
+StartupWMClass=de.ideenablage.widget
