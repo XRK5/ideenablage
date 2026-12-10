@@ -250,6 +250,7 @@ class EntryCard extends StatelessWidget {
     final color = cat == null ? p.muted : p.category(cat.color);
     final image = entry.files.where(isImageFile).firstOrNull;
     final n = entry.files.length;
+    final links = store.linkedEntries(entry).length;
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -336,6 +337,11 @@ class EntryCard extends StatelessWidget {
                       children: [
                         Text(relativeDate(entry.createdAt), style: TextStyle(fontSize: 12, color: p.muted)),
                         const Spacer(),
+                        if (links > 0) ...[
+                          Icon(Icons.link, size: 14, color: p.muted),
+                          Text(' $links', style: TextStyle(fontSize: 12, color: p.muted)),
+                          const SizedBox(width: 8),
+                        ],
                         if (entry.reminderAt != null) ...[
                           Icon(Icons.notifications_active_outlined, size: 14, color: p.reminder),
                           const SizedBox(width: 8),

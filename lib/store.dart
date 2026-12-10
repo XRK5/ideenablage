@@ -260,6 +260,32 @@ class AppStore extends ChangeNotifier {
     await saveEntry(e);
   }
 
+  // ---- Verknüpfungen ----
+  /// Alle Ideen, die mit [e] verknüpft sind, egal in welcher der beiden Ideen die Verknüpfung gespeichert ist.
+  List<Entry> linkedEntries(Entry e) {
+    final list = entries.where((x) => x.id != e.id && (e.links.contains(x.id) || x.links.contains(e.id))).toList();
+    list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    return list;
+  }
+
+  Future<void> addLink(Entry from, Entry to) async {
+    if (from.id == to.id || linkedEntries(from).any((x) => x.id == to.id)) return;
+    from.links = [...from.links, to.id];
+    await saveEntry(from);
+  }
+
+  /// Entfernt die Verknüpfung, egal auf welcher Seite sie gespeichert ist.
+  Future<void> removeLink(Entry a, Entry b) async {
+    if (a.links.contains(b.id)) {
+      a.links = a.links.where((x) => x != b.id).toList();
+      await saveEntry(a);
+    }
+    if (b.links.contains(a.id)) {
+      b.links = b.links.where((x) => x != a.id).toList();
+      await saveEntry(b);
+    }
+  }
+
   // ---- Tags ----
   /// Alle benutzten Tags mit Anzahl der Ideen, alphabetisch.
   Map<String, int> get tagCounts {
