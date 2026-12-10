@@ -38,6 +38,7 @@ class _EntryPageState extends State<EntryPage> {
       title = TextEditingController(text: e.title);
       text = TextEditingController(text: e.text);
       _init = true;
+      store.sync.editorOpened();
     }
   }
 
@@ -60,7 +61,8 @@ class _EntryPageState extends State<EntryPage> {
   @override
   void dispose() {
     _debounce?.cancel();
-    _save();
+    // Erst nach dem letzten Speichern abgleichen lassen.
+    _save().whenComplete(store.sync.editorClosed);
     title.dispose();
     text.dispose();
     super.dispose();

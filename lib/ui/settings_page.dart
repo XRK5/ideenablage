@@ -331,7 +331,8 @@ class _DropboxSectionState extends State<DropboxSection> {
             ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Beim Start automatisch abgleichen'),
+            title: const Text('Automatisch abgleichen'),
+            subtitle: const Text('Beim Start und kurz nach dem Schließen einer Idee oder eines Termins'),
             value: sync.autoSync,
             onChanged: (v) => sync.autoSync = v,
           ),

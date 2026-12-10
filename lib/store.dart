@@ -46,6 +46,12 @@ class AppStore extends ChangeNotifier {
   late Directory cacheDir;
   late SharedPreferences prefs;
   late final SyncService sync;
+  bool _syncReady = false;
+
+  /// Meldet eine gespeicherte Änderung für den automatischen Abgleich.
+  void _changed() {
+    if (_syncReady) sync.markChanged();
+  }
 
   final Map<String, IdeaCategory> _categories = {};
   final Map<String, Entry> _entries = {};
@@ -119,6 +125,7 @@ class AppStore extends ChangeNotifier {
     await _loadFeedsFromCache();
     unawaited(refreshFeeds());
     sync = SyncService(this)..addListener(notifyListeners);
+    _syncReady = true;
     if (sync.connected && sync.autoSync) unawaited(sync.sync());
   }
 
@@ -221,6 +228,7 @@ class AppStore extends ChangeNotifier {
     c.updatedAt = DateTime.now();
     _categories[c.id] = c;
     await _writeJson(p.join(root.path, 'categories', '${c.id}.json'), c.toJson());
+    _changed();
     notifyListeners();
   }
 
@@ -250,6 +258,7 @@ class AppStore extends ChangeNotifier {
     e.updatedAt = DateTime.now();
     _entries[e.id] = e;
     await _writeJson(p.join(root.path, 'entries', e.id, 'entry.json'), e.toJson());
+    _changed();
     notifyListeners();
   }
 
@@ -405,6 +414,7 @@ class AppStore extends ChangeNotifier {
     ev.updatedAt = DateTime.now();
     _events[ev.id] = ev;
     await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
+    _changed();
     notifyListeners();
   }
 
