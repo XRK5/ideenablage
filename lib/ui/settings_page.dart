@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -57,6 +59,7 @@ class SettingsPage extends StatelessWidget {
                   onSelectionChanged: (s) => store.themeMode = s.first,
                 ),
               ]),
+              section('Tags', [const _TagSettings()]),
               section('Feiertage', [
                 DropdownButtonFormField<String>(
                   initialValue: store.bundesland,
@@ -128,6 +131,25 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ),
               ]),
+              if (Platform.isAndroid)
+                section('Schnell-Notiz', [
+                  Text(
+                    'Neue Ideen aus dem Startbildschirm-Widget „Neue Idee“ und aus „Teilen mit → Ideenablage“ landen in dieser Kategorie. '
+                    'Das Widget fügst du hinzu, indem du lange auf eine freie Stelle des Startbildschirms drückst und „Widgets“ wählst.',
+                    style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButton<String>(
+                    value: store.quickNoteCategoryId,
+                    isExpanded: true,
+                    items: [
+                      for (final c in store.categories) DropdownMenuItem(value: c.id, child: Text(c.name)),
+                    ],
+                    onChanged: (id) {
+                      if (id != null) store.quickNoteCategoryId = id;
+                    },
+                  ),
+                ]),
               section('Dropbox-Abgleich', [const DropboxSection()]),
               section('Daten', [
                 Text('Alle Ideen und Dateien liegen in diesem Ordner:', style: TextStyle(fontSize: 13, color: p.muted)),
@@ -368,6 +390,83 @@ class _DropboxSectionState extends State<DropboxSection> {
             label: const Text('Mit Dropbox verbinden'),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Liste aller Tags mit Umbenennen und Löschen (wirkt auf alle Ideen).
+class _TagSettings extends StatelessWidget {
+  const _TagSettings();
+
+  Future<void> _rename(BuildContext context, String tag) async {
+    final store = AppScope.of(context);
+    final ctrl = TextEditingController(text: tag);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Tag umbenennen'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Neuer Name'),
+          onSubmitted: (v) => Navigator.pop(c, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Umbenennen')),
+        ],
+      ),
+    );
+    if (name != null) await store.renameTag(tag, name);
+  }
+
+  Future<void> _delete(BuildContext context, String tag, int count) async {
+    final store = AppScope.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('Tag #$tag löschen?'),
+        content: Text('Der Tag wird aus ${count == 1 ? 'einer Idee' : '$count Ideen'} entfernt. Die Ideen selbst bleiben erhalten.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+        ],
+      ),
+    );
+    if (ok == true) await store.deleteTag(tag);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final tags = store.tagCounts;
+    if (tags.isEmpty) {
+      return Text('Noch keine Tags. Du vergibst sie in einer Idee unter dem Titel.',
+          style: TextStyle(fontSize: 13, color: p.muted));
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Umbenennen oder Löschen wirkt auf alle Ideen mit diesem Tag.', style: TextStyle(fontSize: 13, color: p.muted)),
+        const SizedBox(height: 8),
+        for (final t in tags.entries)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.sell_outlined, size: 18, color: p.muted),
+            title: Text('#${t.key}'),
+            subtitle: Text(t.value == 1 ? '1 Idee' : '${t.value} Ideen'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(tooltip: 'Umbenennen', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _rename(context, t.key)),
+                IconButton(
+                    tooltip: 'Löschen', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => _delete(context, t.key, t.value)),
+              ],
+            ),
+          ),
       ],
     );
   }

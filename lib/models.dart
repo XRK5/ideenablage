@@ -1,5 +1,18 @@
 // Datenmodelle der App. Jedes Objekt wird als eigene JSON-Datei gespeichert,
 // damit der Dropbox-Abgleich pro Eintrag funktioniert.
+//
+// Felder, die diese Version nicht kennt (z. B. von einer neueren App-Version), werden in
+// `extra` aufbewahrt und beim Speichern wieder mitgeschrieben, damit nichts verloren geht.
+
+Map<String, dynamic> _unknown(Map<String, dynamic> j, Set<String> known) =>
+    {for (final e in j.entries) if (!known.contains(e.key)) e.key: e.value};
+
+/// Bereinigt ein Schlagwort: ohne #, ohne doppelte Leerzeichen, klein geschrieben.
+String normalizeTag(String t) =>
+    t.trim().replaceFirst(RegExp(r'^#+'), '').replaceAll(RegExp(r'\s+'), ' ').trim().toLowerCase();
+
+List<String> _stringList(dynamic v) =>
+    v is List ? v.whereType<String>().where((s) => s.isNotEmpty).toList() : <String>[];
 
 class IdeaCategory {
   IdeaCategory({
@@ -9,7 +22,12 @@ class IdeaCategory {
     this.order = 0,
     DateTime? updatedAt,
     this.deleted = false,
-  }) : updatedAt = updatedAt ?? DateTime.now();
+    Map<String, dynamic>? extra,
+  })  : updatedAt = updatedAt ?? DateTime.now(),
+        extra = extra ?? {};
+
+  static const _known = {'id', 'name', 'color', 'order', 'updatedAt', 'deleted'};
+  final Map<String, dynamic> extra;
 
   final String id;
   String name;
@@ -19,6 +37,7 @@ class IdeaCategory {
   bool deleted;
 
   Map<String, dynamic> toJson() => {
+        ...extra,
         'id': id,
         'name': name,
         'color': color,
@@ -34,6 +53,7 @@ class IdeaCategory {
         order: j['order'] as int? ?? 0,
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
+        extra: _unknown(j, _known),
       );
 }
 
@@ -47,8 +67,29 @@ class Entry {
     DateTime? updatedAt,
     this.reminderAt,
     this.deleted = false,
+    List<String>? tags,
+    List<String>? links,
+    this.pinned = false,
+    Map<String, dynamic>? extra,
   })  : createdAt = createdAt ?? DateTime.now(),
-        updatedAt = updatedAt ?? DateTime.now();
+        updatedAt = updatedAt ?? DateTime.now(),
+        tags = tags ?? [],
+        links = links ?? [],
+        extra = extra ?? {};
+
+  static const _known = {
+    'id', 'categoryId', 'title', 'text', 'createdAt', 'updatedAt', 'reminderAt', 'deleted', 'tags', 'links', 'pinned'
+  };
+  final Map<String, dynamic> extra;
+
+  /// Schlagwörter (klein geschrieben, siehe [normalizeTag]).
+  List<String> tags;
+
+  /// IDs verknüpfter Ideen. Die Verknüpfung wird nur hier gespeichert, angezeigt wird sie in beiden Ideen.
+  List<String> links;
+
+  /// Angeheftete Ideen stehen auf der Pinnwand oben.
+  bool pinned;
 
   final String id;
   String categoryId;
@@ -65,6 +106,7 @@ class Entry {
   bool get isEmpty => title.trim().isEmpty && text.trim().isEmpty && files.isEmpty;
 
   Map<String, dynamic> toJson() => {
+        ...extra,
         'id': id,
         'categoryId': categoryId,
         'title': title,
@@ -73,6 +115,9 @@ class Entry {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'reminderAt': reminderAt?.toUtc().toIso8601String(),
         'deleted': deleted,
+        'tags': tags,
+        'links': links,
+        'pinned': pinned,
       };
 
   factory Entry.fromJson(Map<String, dynamic> j) => Entry(
@@ -84,6 +129,10 @@ class Entry {
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         reminderAt: DateTime.tryParse(j['reminderAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
+        tags: _stringList(j['tags']).map(normalizeTag).where((t) => t.isNotEmpty).toSet().toList(),
+        links: _stringList(j['links']).toSet().toList(),
+        pinned: j['pinned'] as bool? ?? false,
+        extra: _unknown(j, _known),
       );
 }
 
@@ -98,7 +147,12 @@ class CalEvent {
     this.reminderMinutes,
     DateTime? updatedAt,
     this.deleted = false,
-  }) : updatedAt = updatedAt ?? DateTime.now();
+    Map<String, dynamic>? extra,
+  })  : updatedAt = updatedAt ?? DateTime.now(),
+        extra = extra ?? {};
+
+  static const _known = {'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted'};
+  final Map<String, dynamic> extra;
 
   final String id;
   String title;
@@ -118,6 +172,7 @@ class CalEvent {
   }
 
   Map<String, dynamic> toJson() => {
+        ...extra,
         'id': id,
         'title': title,
         'start': start.toUtc().toIso8601String(),
@@ -137,6 +192,7 @@ class CalEvent {
         reminderMinutes: j['reminderMinutes'] as int?,
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
+        extra: _unknown(j, _known),
       );
 }
 

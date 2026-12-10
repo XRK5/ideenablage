@@ -155,7 +155,9 @@ class _EntryPageState extends State<EntryPage> {
               'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr · erscheint im Kalender an diesem Tag',
               style: TextStyle(fontSize: 13, color: p.muted),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            _TagEditor(entry: e),
+            const SizedBox(height: 8),
             TextField(
               controller: text,
               onChanged: (_) => _changed(),
@@ -179,6 +181,8 @@ class _EntryPageState extends State<EntryPage> {
     final side = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _LinksCard(entry: e),
+        const SizedBox(height: 16),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -248,6 +252,11 @@ class _EntryPageState extends State<EntryPage> {
       appBar: AppBar(
         title: const Text('Zurück zur Pinnwand', style: TextStyle(fontSize: 15)),
         actions: [
+          IconButton(
+            tooltip: e.pinned ? 'Nicht mehr anheften' : 'Anheften (steht dann oben)',
+            onPressed: () => store.togglePinned(e),
+            icon: Icon(e.pinned ? Icons.push_pin : Icons.push_pin_outlined),
+          ),
           IconButton(tooltip: 'Eintrag löschen', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
           const SizedBox(width: 8),
         ],
@@ -265,6 +274,242 @@ class _EntryPageState extends State<EntryPage> {
               )
             : Column(children: [article, const SizedBox(height: 16), side]),
       ),
+    );
+  }
+}
+
+/// Verknüpfte Ideen: in beiden Ideen sichtbar, ein Tipp öffnet die andere Idee.
+class _LinksCard extends StatelessWidget {
+  const _LinksCard({required this.entry});
+  final Entry entry;
+
+  Future<void> _add(BuildContext context) async {
+    final store = AppScope.of(context);
+    final picked = await showDialog<Entry>(context: context, builder: (_) => _LinkPicker(entry: entry));
+    if (picked != null) await store.addLink(entry, picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final linked = store.linkedEntries(entry);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Verknüpfte Ideen', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+            const SizedBox(height: 8),
+            if (linked.isEmpty)
+              Text('Noch keine. Verknüpfte Ideen siehst du in beiden Ideen.',
+                  style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
+            for (final l in linked)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: Colors.transparent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: p.line)),
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.link, color: _catColor(context, l)),
+                    title: Text(l.title.isEmpty ? 'Ohne Titel' : l.title, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(store.category(l.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
+                    onTap: () => openEntry(context, l),
+                    trailing: IconButton(
+                      tooltip: 'Verknüpfung entfernen',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => store.removeLink(entry, l),
+                    ),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: () => _add(context),
+              icon: const Icon(Icons.add_link, size: 18),
+              label: const Text('Idee verknüpfen'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Color _catColor(BuildContext context, Entry e) {
+  final p = Palette.of(context);
+  final c = AppScope.of(context).category(e.categoryId);
+  return c == null ? p.muted : p.category(c.color);
+}
+
+/// Auswahl einer Idee zum Verknüpfen, mit Suche nach Titel und Text.
+class _LinkPicker extends StatefulWidget {
+  const _LinkPicker({required this.entry});
+  final Entry entry;
+
+  @override
+  State<_LinkPicker> createState() => _LinkPickerState();
+}
+
+class _LinkPickerState extends State<_LinkPicker> {
+  String query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final taken = {widget.entry.id, ...store.linkedEntries(widget.entry).map((e) => e.id)};
+    final q = query.trim().toLowerCase();
+    final options = store.entries
+        .where((e) => !taken.contains(e.id) && !e.isEmpty)
+        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q))
+        .toList();
+    return AlertDialog(
+      title: const Text('Idee verknüpfen'),
+      content: SizedBox(
+        width: 460,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              autofocus: true,
+              onChanged: (v) => setState(() => query = v),
+              decoration: const InputDecoration(hintText: 'Idee suchen …', prefixIcon: Icon(Icons.search, size: 20)),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: options.isEmpty
+                  ? Center(child: Text('Keine passende Idee.', style: TextStyle(color: p.muted)))
+                  : ListView(
+                      children: [
+                        for (final e in options)
+                          ListTile(
+                            dense: true,
+                            leading: CircleAvatar(radius: 5, backgroundColor: _catColor(context, e)),
+                            title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                            subtitle: Text(
+                              e.text.replaceAll('\n', ' '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () => Navigator.pop(context, e),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+    );
+  }
+}
+
+/// Tags einer Idee: vorhandene als Etiketten, darunter ein Eingabefeld mit Vorschlägen.
+class _TagEditor extends StatefulWidget {
+  const _TagEditor({required this.entry});
+  final Entry entry;
+
+  @override
+  State<_TagEditor> createState() => _TagEditorState();
+}
+
+class _TagEditorState extends State<_TagEditor> {
+  final input = TextEditingController();
+  final focus = FocusNode();
+
+  @override
+  void dispose() {
+    input.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add(String raw) async {
+    final store = AppScope.of(context);
+    for (final part in raw.split(',')) {
+      await store.addTag(widget.entry, part);
+    }
+    input.clear();
+    setState(() {});
+    focus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final e = widget.entry;
+    final typed = normalizeTag(input.text);
+    final suggestions = typed.isEmpty
+        ? <String>[]
+        : store.tagCounts.keys.where((t) => t.contains(typed) && !e.tags.contains(t)).take(6).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Icon(Icons.sell_outlined, size: 18, color: p.muted),
+            for (final t in e.tags)
+              InputChip(
+                label: Text('#$t'),
+                visualDensity: VisualDensity.compact,
+                onDeleted: () => store.removeTag(e, t),
+                deleteButtonTooltipMessage: 'Tag entfernen',
+              ),
+            SizedBox(
+              width: 180,
+              child: TextField(
+                controller: input,
+                focusNode: focus,
+                onChanged: (v) {
+                  if (v.contains(',')) {
+                    _add(v);
+                  } else {
+                    setState(() {});
+                  }
+                },
+                onSubmitted: _add,
+                style: TextStyle(fontSize: 14, color: p.ink),
+                decoration: const InputDecoration(
+                  hintText: 'Tag hinzufügen …',
+                  isDense: true,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  filled: false,
+                  contentPadding: EdgeInsets.symmetric(vertical: 8),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (suggestions.isNotEmpty || typed.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in suggestions)
+                  ActionChip(label: Text('#$t'), visualDensity: VisualDensity.compact, onPressed: () => _add(t)),
+                if (typed.isNotEmpty && !suggestions.contains(typed) && !e.tags.contains(typed))
+                  ActionChip(
+                    avatar: const Icon(Icons.add, size: 16),
+                    label: Text('Neu: #$typed'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _add(typed),
+                  ),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }

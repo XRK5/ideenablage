@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'category_merge.dart';
+import 'entry_filter.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
@@ -60,6 +61,19 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Kategorie für Schnell-Notizen und geteilte Inhalte (pro Gerät). Standard: Inspiration.
+  String get quickNoteCategoryId {
+    final id = prefs.getString('quickNoteCategory');
+    if (id != null && category(id) != null) return id;
+    if (category(defaultInspirationId) != null) return defaultInspirationId;
+    return categories.first.id;
+  }
+
+  set quickNoteCategoryId(String id) {
+    prefs.setString('quickNoteCategory', id);
+    notifyListeners();
+  }
+
   String get bundesland => prefs.getString('bundesland') ?? 'NW';
   set bundesland(String s) {
     prefs.setString('bundesland', s);
@@ -75,6 +89,17 @@ class AppStore extends ChangeNotifier {
 
   set feeds(List<IcsFeed> f) {
     prefs.setString('feeds', jsonEncode(f.map((e) => e.toJson()).toList()));
+    notifyListeners();
+  }
+
+  /// Filter der Pinnwand. Die Sortierung merkt sich jedes Gerät, die übrigen Filter gelten bis zum Neustart.
+  late final EntryFilter filter = EntryFilter(
+    sort: EntrySort.values.asNameMap()[prefs.getString('entrySort')] ?? EntrySort.newest,
+  );
+
+  void updateFilter(void Function(EntryFilter f) change) {
+    change(filter);
+    prefs.setString('entrySort', filter.sort.name);
     notifyListeners();
   }
 
@@ -236,17 +261,117 @@ class AppStore extends ChangeNotifier {
     e.title = '';
     e.text = '';
     e.reminderAt = null;
+    e.tags = [];
+    e.links = [];
+    e.pinned = false;
     e.deleted = true;
     await saveEntry(e);
   }
 
+  Future<void> togglePinned(Entry e) async {
+    e.pinned = !e.pinned;
+    await saveEntry(e);
+  }
+
+  // ---- Verknüpfungen ----
+  /// Alle Ideen, die mit [e] verknüpft sind, egal in welcher der beiden Ideen die Verknüpfung gespeichert ist.
+  List<Entry> linkedEntries(Entry e) {
+    final list = entries.where((x) => x.id != e.id && (e.links.contains(x.id) || x.links.contains(e.id))).toList();
+    list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+    return list;
+  }
+
+  Future<void> addLink(Entry from, Entry to) async {
+    if (from.id == to.id || linkedEntries(from).any((x) => x.id == to.id)) return;
+    from.links = [...from.links, to.id];
+    await saveEntry(from);
+  }
+
+  /// Entfernt die Verknüpfung, egal auf welcher Seite sie gespeichert ist.
+  Future<void> removeLink(Entry a, Entry b) async {
+    if (a.links.contains(b.id)) {
+      a.links = a.links.where((x) => x != b.id).toList();
+      await saveEntry(a);
+    }
+    if (b.links.contains(a.id)) {
+      b.links = b.links.where((x) => x != a.id).toList();
+      await saveEntry(b);
+    }
+  }
+
+  // ---- Tags ----
+  /// Alle benutzten Tags mit Anzahl der Ideen, alphabetisch.
+  Map<String, int> get tagCounts {
+    final counts = <String, int>{};
+    for (final e in entries) {
+      for (final t in e.tags) {
+        counts[t] = (counts[t] ?? 0) + 1;
+      }
+    }
+    final keys = counts.keys.toList()..sort();
+    return {for (final k in keys) k: counts[k]!};
+  }
+
+  Future<void> addTag(Entry e, String raw) async {
+    final t = normalizeTag(raw);
+    if (t.isEmpty || e.tags.contains(t)) return;
+    e.tags = [...e.tags, t];
+    await saveEntry(e);
+  }
+
+  Future<void> removeTag(Entry e, String tag) async {
+    e.tags = e.tags.where((t) => t != tag).toList();
+    await saveEntry(e);
+  }
+
+  /// Benennt einen Tag in allen Ideen um. Gibt es den neuen Namen schon, werden beide zusammengelegt.
+  Future<void> renameTag(String from, String to) async {
+    final t = normalizeTag(to);
+    if (t.isEmpty || t == from) return;
+    for (final e in entries.where((e) => e.tags.contains(from)).toList()) {
+      e.tags = {for (final x in e.tags) x == from ? t : x}.toList();
+      await saveEntry(e);
+    }
+    if (filter.tags.remove(from)) filter.tags.add(t);
+    notifyListeners();
+  }
+
+  /// Entfernt einen Tag aus allen Ideen.
+  Future<void> deleteTag(String tag) async {
+    for (final e in entries.where((e) => e.tags.contains(tag)).toList()) {
+      await removeTag(e, tag);
+    }
+    filter.tags.remove(tag);
+    notifyListeners();
+  }
+
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
 
-  Future<void> addFiles(Entry e, List<PlatformFile> picked) async {
+  Future<void> addFiles(Entry e, List<PlatformFile> picked) => _addFiles(e, [
+        for (final f in picked)
+          (
+            f.name,
+            (File target) async {
+              final src = f.path;
+              if (src != null) {
+                await File(src).copy(target.path);
+              } else {
+                await target.writeAsBytes(await f.readAsBytes());
+              }
+            }
+          ),
+      ]);
+
+  /// Übernimmt Dateien von der Platte (z. B. aus „Teilen mit“) in die Dateiablage.
+  Future<void> addFilePaths(Entry e, List<String> paths) => _addFiles(e, [
+        for (final path in paths) (p.basename(path), (File target) => File(path).copy(target.path)),
+      ]);
+
+  Future<void> _addFiles(Entry e, List<(String, Future<void> Function(File target))> items) async {
     final dir = Directory(p.join(root.path, 'entries', e.id, 'files'));
     await dir.create(recursive: true);
-    for (final f in picked) {
-      var name = f.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    for (final (rawName, write) in items) {
+      var name = rawName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final base = p.basenameWithoutExtension(name);
       final ext = p.extension(name);
       var i = 2;
@@ -254,13 +379,7 @@ class AppStore extends ChangeNotifier {
         name = '$base ($i)$ext';
         i++;
       }
-      final target = File(p.join(dir.path, name));
-      final src = f.path;
-      if (src != null) {
-        await File(src).copy(target.path);
-      } else {
-        await target.writeAsBytes(await f.readAsBytes());
-      }
+      await write(File(p.join(dir.path, name)));
       e.files = [...e.files, name]..sort();
     }
     await saveEntry(e);
