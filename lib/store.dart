@@ -61,6 +61,19 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Kategorie für Schnell-Notizen und geteilte Inhalte (pro Gerät). Standard: Inspiration.
+  String get quickNoteCategoryId {
+    final id = prefs.getString('quickNoteCategory');
+    if (id != null && category(id) != null) return id;
+    if (category(defaultInspirationId) != null) return defaultInspirationId;
+    return categories.first.id;
+  }
+
+  set quickNoteCategoryId(String id) {
+    prefs.setString('quickNoteCategory', id);
+    notifyListeners();
+  }
+
   String get bundesland => prefs.getString('bundesland') ?? 'NW';
   set bundesland(String s) {
     prefs.setString('bundesland', s);
@@ -334,11 +347,31 @@ class AppStore extends ChangeNotifier {
 
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
 
-  Future<void> addFiles(Entry e, List<PlatformFile> picked) async {
+  Future<void> addFiles(Entry e, List<PlatformFile> picked) => _addFiles(e, [
+        for (final f in picked)
+          (
+            f.name,
+            (File target) async {
+              final src = f.path;
+              if (src != null) {
+                await File(src).copy(target.path);
+              } else {
+                await target.writeAsBytes(await f.readAsBytes());
+              }
+            }
+          ),
+      ]);
+
+  /// Übernimmt Dateien von der Platte (z. B. aus „Teilen mit“) in die Dateiablage.
+  Future<void> addFilePaths(Entry e, List<String> paths) => _addFiles(e, [
+        for (final path in paths) (p.basename(path), (File target) => File(path).copy(target.path)),
+      ]);
+
+  Future<void> _addFiles(Entry e, List<(String, Future<void> Function(File target))> items) async {
     final dir = Directory(p.join(root.path, 'entries', e.id, 'files'));
     await dir.create(recursive: true);
-    for (final f in picked) {
-      var name = f.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    for (final (rawName, write) in items) {
+      var name = rawName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final base = p.basenameWithoutExtension(name);
       final ext = p.extension(name);
       var i = 2;
@@ -346,13 +379,7 @@ class AppStore extends ChangeNotifier {
         name = '$base ($i)$ext';
         i++;
       }
-      final target = File(p.join(dir.path, name));
-      final src = f.path;
-      if (src != null) {
-        await File(src).copy(target.path);
-      } else {
-        await target.writeAsBytes(await f.readAsBytes());
-      }
+      await write(File(p.join(dir.path, name)));
       e.files = [...e.files, name]..sort();
     }
     await saveEntry(e);

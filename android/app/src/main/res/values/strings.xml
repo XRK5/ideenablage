@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_note_widget_description">Neue Idee mit einem Tipp anlegen</string>
+    <string name="quick_note_widget_label">Neue Idee</string>
+</resources>

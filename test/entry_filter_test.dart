@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ideenablage/entry_filter.dart';
+import 'package:ideenablage/intake.dart';
 import 'package:ideenablage/models.dart';
 
 Entry _e(String id, {String title = '', List<String> tags = const [], bool pinned = false, int day = 1, List<String> files = const []}) =>
@@ -54,5 +55,12 @@ void main() {
     expect(f.apply(list).map((e) => e.id), ['2']);
     f.clear();
     expect(f.apply(list, query: 'DRACHEN').map((e) => e.id), ['2']);
+  });
+
+  test('Geteilter Text wird zu Titel und Text', () {
+    expect(sharedToEntry(text: 'https://example.org/x'), (title: '', text: 'https://example.org/x'));
+    expect(sharedToEntry(text: 'Notiz', subject: 'Artikel'), (title: 'Artikel', text: 'Notiz'));
+    expect(sharedToEntry(text: 'Überschrift\nZeile 2\nZeile 3'), (title: 'Überschrift', text: 'Zeile 2\nZeile 3'));
+    expect(sharedToEntry(text: 'Ein Satz'), (title: '', text: 'Ein Satz'));
   });
 }

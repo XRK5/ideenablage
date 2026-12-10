@@ -2,6 +2,7 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'intake.dart';
 import 'notifications.dart';
 import 'store.dart';
 import 'ui/shell.dart';
@@ -16,7 +17,10 @@ Future<void> main() async {
   final reminders = Reminders(store);
   await reminders.init();
   runApp(App(store: store, reminders: reminders));
+  WidgetsBinding.instance.addPostFrameCallback((_) => Intake(store, navigatorKey).start());
 }
+
+final navigatorKey = GlobalKey<NavigatorState>();
 
 /// Macht Datenhaltung und Erinnerungen überall im Widget-Baum verfügbar.
 class AppScope extends InheritedNotifier<AppStore> {
@@ -55,6 +59,7 @@ class App extends StatelessWidget {
           locale: const Locale('de', 'DE'),
           supportedLocales: const [Locale('de', 'DE')],
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          navigatorKey: navigatorKey,
           home: const Shell(),
         ),
       ),

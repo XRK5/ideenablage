@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -129,6 +131,25 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ),
               ]),
+              if (Platform.isAndroid)
+                section('Schnell-Notiz', [
+                  Text(
+                    'Neue Ideen aus dem Startbildschirm-Widget „Neue Idee“ und aus „Teilen mit → Ideenablage“ landen in dieser Kategorie. '
+                    'Das Widget fügst du hinzu, indem du lange auf eine freie Stelle des Startbildschirms drückst und „Widgets“ wählst.',
+                    style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
+                  ),
+                  const SizedBox(height: 8),
+                  DropdownButton<String>(
+                    value: store.quickNoteCategoryId,
+                    isExpanded: true,
+                    items: [
+                      for (final c in store.categories) DropdownMenuItem(value: c.id, child: Text(c.name)),
+                    ],
+                    onChanged: (id) {
+                      if (id != null) store.quickNoteCategoryId = id;
+                    },
+                  ),
+                ]),
               section('Dropbox-Abgleich', [const DropboxSection()]),
               section('Daten', [
                 Text('Alle Ideen und Dateien liegen in diesem Ordner:', style: TextStyle(fontSize: 13, color: p.muted)),
