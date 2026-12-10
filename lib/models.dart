@@ -70,15 +70,17 @@ class Entry {
     List<String>? tags,
     List<String>? links,
     this.pinned = false,
+    List<CalendarLink>? calendarLinks,
     Map<String, dynamic>? extra,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now(),
         tags = tags ?? [],
         links = links ?? [],
+        calendarLinks = calendarLinks ?? [],
         extra = extra ?? {};
 
   static const _known = {
-    'id', 'categoryId', 'title', 'text', 'createdAt', 'updatedAt', 'reminderAt', 'deleted', 'tags', 'links', 'pinned'
+    'id', 'categoryId', 'title', 'text', 'createdAt', 'updatedAt', 'reminderAt', 'deleted', 'tags', 'links', 'pinned', 'calendarLinks'
   };
   final Map<String, dynamic> extra;
 
@@ -87,6 +89,9 @@ class Entry {
 
   /// IDs verknüpfter Ideen. Die Verknüpfung wird nur hier gespeichert, angezeigt wird sie in beiden Ideen.
   List<String> links;
+
+  /// Verknüpfte Termine aus Kalender-Abos (Google). Eigene Termine speichern ihre Ideen selbst.
+  List<CalendarLink> calendarLinks;
 
   /// Angeheftete Ideen stehen auf der Pinnwand oben.
   bool pinned;
@@ -118,6 +123,7 @@ class Entry {
         'tags': tags,
         'links': links,
         'pinned': pinned,
+        'calendarLinks': [for (final l in calendarLinks) l.toJson()],
       };
 
   factory Entry.fromJson(Map<String, dynamic> j) => Entry(
@@ -132,6 +138,10 @@ class Entry {
         tags: _stringList(j['tags']).map(normalizeTag).where((t) => t.isNotEmpty).toSet().toList(),
         links: _stringList(j['links']).toSet().toList(),
         pinned: j['pinned'] as bool? ?? false,
+        calendarLinks: [
+          if (j['calendarLinks'] is List)
+            for (final l in j['calendarLinks'] as List) ?CalendarLink.fromJson(l),
+        ],
         extra: _unknown(j, _known),
       );
 }
@@ -147,11 +157,13 @@ class CalEvent {
     this.reminderMinutes,
     DateTime? updatedAt,
     this.deleted = false,
+    List<String>? entryIds,
     Map<String, dynamic>? extra,
   })  : updatedAt = updatedAt ?? DateTime.now(),
+        entryIds = entryIds ?? [],
         extra = extra ?? {};
 
-  static const _known = {'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted'};
+  static const _known = {'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted', 'entryIds'};
   final Map<String, dynamic> extra;
 
   final String id;
@@ -164,6 +176,9 @@ class CalEvent {
   int? reminderMinutes;
   DateTime updatedAt;
   bool deleted;
+
+  /// Verknüpfte Ideen (IDs).
+  List<String> entryIds;
 
   DateTime? get reminderAt {
     if (reminderMinutes == null) return null;
@@ -181,6 +196,7 @@ class CalEvent {
         'reminderMinutes': reminderMinutes,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'deleted': deleted,
+        'entryIds': entryIds,
       };
 
   factory CalEvent.fromJson(Map<String, dynamic> j) => CalEvent(
@@ -192,6 +208,7 @@ class CalEvent {
         reminderMinutes: j['reminderMinutes'] as int?,
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
+        entryIds: _stringList(j['entryIds']).toSet().toList(),
         extra: _unknown(j, _known),
       );
 }
@@ -213,10 +230,34 @@ class IcsFeed {
 
 /// Termin aus einem abonnierten Kalender (nur lesend).
 class ExternalEvent {
-  ExternalEvent({required this.title, required this.start, this.end, required this.allDay, required this.feed});
+  ExternalEvent({required this.title, required this.start, this.end, required this.allDay, required this.feed, this.key = ''});
   final String title;
+  final String key;
   final DateTime start;
   final DateTime? end;
   final bool allDay;
   final IcsFeed feed;
+}
+
+/// Verknüpfung einer Idee mit einem Termin aus einem Kalender-Abo (z. B. Google).
+/// Titel und Datum werden mitgespeichert, damit sie auch ohne geladenes Abo sichtbar bleiben.
+class CalendarLink {
+  CalendarLink({required this.key, required this.title, required this.start, this.allDay = true});
+  final String key;
+  final String title;
+  final DateTime start;
+  final bool allDay;
+
+  Map<String, dynamic> toJson() =>
+      {'key': key, 'title': title, 'start': start.toUtc().toIso8601String(), 'allDay': allDay};
+
+  static CalendarLink? fromJson(dynamic j) {
+    if (j is! Map || j['key'] is! String) return null;
+    return CalendarLink(
+      key: j['key'] as String,
+      title: j['title'] as String? ?? '',
+      start: DateTime.tryParse(j['start'] as String? ?? '')?.toLocal() ?? DateTime.now(),
+      allDay: j['allDay'] as bool? ?? true,
+    );
+  }
 }

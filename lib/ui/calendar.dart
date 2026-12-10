@@ -5,6 +5,7 @@ import '../main.dart';
 import '../models.dart';
 import '../store.dart';
 import 'board.dart';
+import 'entry_page.dart';
 import 'theme.dart';
 
 /// Monatskalender mit Ideen, eigenen Terminen, Abos, Feiertagen und Erinnerungen.
@@ -307,6 +308,13 @@ class _DayCell extends StatelessWidget {
   }
 }
 
+/// Mit einem Kalender-Eintrag (eigener oder Abo-Termin) verknüpfte Ideen.
+List<Entry> linkedIdeas(AppStore store, DayItem it) {
+  if (it.event != null) return store.entriesOfEvent(it.event!);
+  if (it.external != null) return store.entriesOfExternal(it.external!);
+  return const [];
+}
+
 class _DayPanel extends StatelessWidget {
   const _DayPanel({required this.day});
   final DateTime day;
@@ -342,6 +350,8 @@ class _DayPanel extends StatelessWidget {
                     openEntry(context, it.entry!);
                   } else if (it.event != null) {
                     showEventDialog(context, existing: it.event);
+                  } else if (it.external != null && it.external!.key.isNotEmpty) {
+                    showExternalEventDialog(context, it.external!);
                   }
                 },
                 child: Padding(
@@ -362,7 +372,24 @@ class _DayPanel extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(it.label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+                            Row(
+                              children: [
+                                Flexible(
+                                  child: Text(it.label,
+                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+                                ),
+                                if (linkedIdeas(store, it).isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 6),
+                                    child: Tooltip(
+                                      message: linkedIdeas(store, it)
+                                          .map((e) => e.title.isEmpty ? 'Ohne Titel' : e.title)
+                                          .join(', '),
+                                      child: Icon(Icons.lightbulb_outline, size: 16, color: p.kind(DayItemKind.idea)),
+                                    ),
+                                  ),
+                              ],
+                            ),
                             Text(
                               [
                                 if (it.time != null) '${DateFormat('HH:mm').format(it.time!)} Uhr',
@@ -400,9 +427,75 @@ const reminderOptions = <int?, String>{
   1440: '1 Tag vorher',
 };
 
-/// Dialog für einen eigenen Termin (neu oder bearbeiten).
-Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? existing}) {
+/// Datum eines Termins als Text, z. B. „Fr., 12. Dez. 2026, 10:00 Uhr“.
+String eventDateLabel(CalEvent ev) => dateLabel(ev.start, ev.allDay);
+
+String dateLabel(DateTime start, bool allDay) =>
+    allDay ? DateFormat('EE, d. MMM yyyy').format(start) : '${DateFormat('EE, d. MMM yyyy, HH:mm').format(start)} Uhr';
+
+/// Ein Termin aus einem Abo (z. B. Google): nur ansehen und mit Ideen verknüpfen.
+/// Die Verknüpfung wird in der Idee gespeichert.
+Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
+  return showDialog(
+    context: context,
+    builder: (ctx) {
+      final store = AppScope.of(ctx);
+      final p = Palette.of(ctx);
+      final linked = store.entriesOfExternal(x);
+      return AlertDialog(
+        title: Text(x.title),
+        content: SizedBox(
+          width: 380,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('${dateLabel(x.start, x.allDay)} · ${x.feed.name}', style: TextStyle(fontSize: 14, color: p.muted)),
+                const SizedBox(height: 16),
+                Text('Verknüpfte Ideen', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+                const SizedBox(height: 4),
+                if (linked.isEmpty) Text('Noch keine.', style: TextStyle(fontSize: 13, color: p.muted)),
+                for (final e in linked)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.lightbulb_outline, size: 20, color: p.kind(DayItemKind.idea)),
+                    title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(store.category(e.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
+                    onTap: () => openEntry(ctx, e),
+                    trailing: IconButton(
+                      tooltip: 'Verknüpfung entfernen',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => store.unlinkExternal(x.key, e),
+                    ),
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.add_link, size: 18),
+                    label: const Text('Idee verknüpfen'),
+                    onPressed: () async {
+                      final e = await showDialog<Entry>(
+                          context: ctx, builder: (_) => EntryPicker(exclude: linked.map((e) => e.id).toSet()));
+                      if (e != null) await store.linkExternal(x, e);
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Schließen'))],
+      );
+    },
+  );
+}
+
+/// Dialog für einen eigenen Termin (neu oder bearbeiten). [linkTo]: neue Termine gleich mit dieser Idee verknüpfen.
+Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? existing, Entry? linkTo}) {
   final store = AppScope.of(context);
+  var linked = [...?existing?.entryIds, if (existing == null && linkTo != null) linkTo.id];
   final title = TextEditingController(text: existing?.title ?? '');
   final note = TextEditingController(text: existing?.note ?? '');
   var date = existing?.start ?? day ?? DateTime.now();
@@ -423,10 +516,12 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
               ..start = start
               ..allDay = allDay
               ..note = note.text
-              ..reminderMinutes = reminder;
+              ..reminderMinutes = reminder
+              ..entryIds = linked;
             await store.saveEvent(existing);
           } else {
-            await store.createEvent(title.text.trim(), start, allDay: allDay, reminderMinutes: reminder, note: note.text);
+            await store.createEvent(title.text.trim(), start,
+                allDay: allDay, reminderMinutes: reminder, note: note.text, entryIds: linked);
           }
           if (ctx.mounted) Navigator.pop(ctx);
         }
@@ -483,6 +578,37 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
                     ),
                   const SizedBox(height: 12),
                   TextField(controller: note, maxLines: 3, decoration: const InputDecoration(labelText: 'Notiz (optional)')),
+                  const SizedBox(height: 16),
+                  Text('Verknüpfte Ideen',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.of(ctx).ink)),
+                  const SizedBox(height: 4),
+                  for (final id in linked)
+                    if (store.entry(id) case final e? when !e.deleted)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.lightbulb_outline, size: 20, color: Palette.of(ctx).kind(DayItemKind.idea)),
+                        title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(store.category(e.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
+                        onTap: () => openEntry(ctx, e),
+                        trailing: IconButton(
+                          tooltip: 'Verknüpfung entfernen',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() => linked = linked.where((x) => x != id).toList()),
+                        ),
+                      ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.add_link, size: 18),
+                      label: const Text('Idee verknüpfen'),
+                      onPressed: () async {
+                        final e = await showDialog<Entry>(
+                            context: ctx, builder: (_) => EntryPicker(exclude: linked.toSet()));
+                        if (e != null) setState(() => linked = [...linked, e.id]);
+                      },
+                    ),
+                  ),
                 ],
               ),
             ),

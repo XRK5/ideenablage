@@ -10,6 +10,7 @@ import '../main.dart';
 import '../models.dart';
 import '../store.dart';
 import 'board.dart';
+import 'calendar.dart';
 import 'theme.dart';
 
 /// Ansicht und Bearbeitung eines Eintrags. Änderungen werden automatisch gespeichert.
@@ -185,6 +186,8 @@ class _EntryPageState extends State<EntryPage> {
       children: [
         _LinksCard(entry: e),
         const SizedBox(height: 16),
+        _EventsCard(entry: e),
+        const SizedBox(height: 16),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -287,7 +290,8 @@ class _LinksCard extends StatelessWidget {
 
   Future<void> _add(BuildContext context) async {
     final store = AppScope.of(context);
-    final picked = await showDialog<Entry>(context: context, builder: (_) => _LinkPicker(entry: entry));
+    final exclude = {entry.id, ...store.linkedEntries(entry).map((e) => e.id)};
+    final picked = await showDialog<Entry>(context: context, builder: (_) => EntryPicker(exclude: exclude));
     if (picked != null) await store.addLink(entry, picked);
   }
 
@@ -340,29 +344,208 @@ class _LinksCard extends StatelessWidget {
   }
 }
 
-Color _catColor(BuildContext context, Entry e) {
-  final p = Palette.of(context);
-  final c = AppScope.of(context).category(e.categoryId);
-  return c == null ? p.muted : p.category(c.color);
-}
-
-/// Auswahl einer Idee zum Verknüpfen, mit Suche nach Titel und Text.
-class _LinkPicker extends StatefulWidget {
-  const _LinkPicker({required this.entry});
+/// Mit der Idee verknüpfte Termine; ein Tipp öffnet den Termin.
+class _EventsCard extends StatelessWidget {
+  const _EventsCard({required this.entry});
   final Entry entry;
 
+  Future<void> _add(BuildContext context) async {
+    final store = AppScope.of(context);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.add),
+              title: const Text('Neuen Termin anlegen'),
+              onTap: () => Navigator.pop(c, 'new'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.event),
+              title: const Text('Vorhandenen Termin aussuchen'),
+              onTap: () => Navigator.pop(c, 'pick'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (choice == 'new') {
+      await showEventDialog(context, day: DateTime.now(), linkTo: entry);
+    } else if (choice == 'pick') {
+      final exclude = {
+        ...store.eventsOfEntry(entry).map((e) => e.id),
+        ...entry.calendarLinks.map((l) => l.key),
+      };
+      final picked = await showDialog<Object>(context: context, builder: (_) => _EventPicker(exclude: exclude));
+      if (picked is CalEvent) await store.linkEvent(picked, entry);
+      if (picked is ExternalEvent) await store.linkExternal(picked, entry);
+    }
+  }
+
   @override
-  State<_LinkPicker> createState() => _LinkPickerState();
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final events = store.eventsOfEntry(entry);
+    final external = store.externalOfEntry(entry);
+    Widget tile({required Color color, required String title, required String subtitle, VoidCallback? onTap, required VoidCallback onRemove}) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Material(
+            color: Colors.transparent,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: p.line)),
+            child: ListTile(
+              dense: true,
+              leading: Icon(Icons.event, color: color),
+              title: Text(title, overflow: TextOverflow.ellipsis),
+              subtitle: Text(subtitle, overflow: TextOverflow.ellipsis),
+              onTap: onTap,
+              trailing: IconButton(
+                tooltip: 'Verknüpfung entfernen',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: onRemove,
+              ),
+            ),
+          ),
+        );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Termine', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+            const SizedBox(height: 8),
+            if (events.isEmpty && external.isEmpty)
+              Text('Noch keine. Verknüpfte Termine siehst du hier und im Kalender.',
+                  style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
+            for (final ev in events)
+              tile(
+                color: p.kind(DayItemKind.event),
+                title: ev.title,
+                subtitle: eventDateLabel(ev),
+                onTap: () => showEventDialog(context, existing: ev),
+                onRemove: () => store.unlinkEvent(ev, entry),
+              ),
+            for (final (link, live) in external)
+              tile(
+                color: live == null ? p.muted : p.category(live.feed.color),
+                title: live?.title ?? link.title,
+                subtitle: [
+                  dateLabel(live?.start ?? link.start, live?.allDay ?? link.allDay),
+                  live?.feed.name ?? 'nicht mehr im Abo',
+                ].join(' · '),
+                onTap: live == null ? null : () => showExternalEventDialog(context, live),
+                onRemove: () => store.unlinkExternal(link.key, entry),
+              ),
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: () => _add(context),
+              icon: const Icon(Icons.event_available, size: 18),
+              label: const Text('Termin verknüpfen'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _LinkPickerState extends State<_LinkPicker> {
+/// Auswahl eines Termins (eigene und aus Abos), kommende zuerst, mit Suche.
+class _EventPicker extends StatefulWidget {
+  const _EventPicker({required this.exclude});
+  final Set<String> exclude;
+
+  @override
+  State<_EventPicker> createState() => _EventPickerState();
+}
+
+class _EventPickerState extends State<_EventPicker> {
   String query = '';
 
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
-    final taken = {widget.entry.id, ...store.linkedEntries(widget.entry).map((e) => e.id)};
+    final q = query.trim().toLowerCase();
+    final today = DateTime.now();
+    final startOfToday = DateTime(today.year, today.month, today.day);
+    // Eigene Termine und Termine aus Abos (Google) gemeinsam
+    final all = <(Object, String, DateTime, bool, Color, String)>[
+      for (final e in store.events)
+        if (!widget.exclude.contains(e.id)) (e, e.title, e.start, e.allDay, p.kind(DayItemKind.event), 'Eigener Termin'),
+      for (final x in store.externalEvents)
+        if (x.key.isNotEmpty && !widget.exclude.contains(x.key))
+          (x, x.title, x.start, x.allDay, p.category(x.feed.color), x.feed.name),
+    ].where((o) => q.isEmpty || o.$2.toLowerCase().contains(q)).toList()
+      ..sort((a, b) => a.$3.compareTo(b.$3));
+    // Kommende Termine zuerst (nach Datum), danach vergangene (neueste zuerst)
+    final upcoming = all.where((o) => !o.$3.isBefore(startOfToday)).toList();
+    final past = all.where((o) => o.$3.isBefore(startOfToday)).toList().reversed;
+    final options = [...upcoming, ...past];
+    return AlertDialog(
+      title: const Text('Termin verknüpfen'),
+      content: SizedBox(
+        width: 460,
+        height: 420,
+        child: Column(
+          children: [
+            TextField(
+              autofocus: true,
+              onChanged: (v) => setState(() => query = v),
+              decoration: const InputDecoration(hintText: 'Termin suchen …', prefixIcon: Icon(Icons.search, size: 20)),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: options.isEmpty
+                  ? Center(child: Text('Kein passender Termin.', style: TextStyle(color: p.muted)))
+                  : ListView(
+                      children: [
+                        for (final (obj, title, start, allDay, color, source) in options)
+                          ListTile(
+                            dense: true,
+                            leading: Icon(Icons.event, size: 20, color: color),
+                            title: Text(title, overflow: TextOverflow.ellipsis),
+                            subtitle: Text('${dateLabel(start, allDay)} · $source', overflow: TextOverflow.ellipsis),
+                            onTap: () => Navigator.pop(context, obj),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+    );
+  }
+}
+
+Color _catColor(BuildContext context, Entry e) {
+  final p = Palette.of(context);
+  final c = AppScope.of(context).category(e.categoryId);
+  return c == null ? p.muted : p.category(c.color);
+}
+
+/// Auswahl einer Idee zum Verknüpfen, mit Suche nach Titel und Text. [exclude]: nicht anbieten.
+class EntryPicker extends StatefulWidget {
+  const EntryPicker({super.key, this.exclude = const {}});
+  final Set<String> exclude;
+
+  @override
+  State<EntryPicker> createState() => _EntryPickerState();
+}
+
+class _EntryPickerState extends State<EntryPicker> {
+  String query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final taken = widget.exclude;
     final q = query.trim().toLowerCase();
     final options = store.entries
         .where((e) => !taken.contains(e.id) && !e.isEmpty)

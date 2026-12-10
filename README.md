@@ -35,6 +35,8 @@ und auf `main` pushen. GitHub baut alles und legt das Release `v1.2.0` an.
 - Einträge mit Text und Dateiablage (Bilder, PDFs, beliebige Dateien)
 - Kalender: Anlagedatum der Ideen, eigene Termine, Feiertage je Bundesland (offline berechnet),
   Kalender-Abos per iCal-Link (z. B. Google Kalender, nur lesen)
+- Termine (eigene und aus Kalender-Abos) mit Ideen verknüpfen
+- Automatischer Dropbox-Abgleich beim Start und etwa 5 Sekunden nach dem Schließen einer Idee oder eines Termins
 - Erinnerungen als Benachrichtigung (Android auch bei geschlossener App, Linux während die App läuft)
 - Hell, dunkel oder wie das System
 
@@ -49,10 +51,12 @@ entries/<id>/files/…
 events/<id>.json
 ```
 
-Der Dropbox-Abgleich (Sync-Button) gleicht jede Datei einzeln ab: Die neuere Version gewinnt, Löschungen werden übertragen.
+Der Dropbox-Abgleich (Sync-Button oder automatisch) gleicht jede Datei einzeln ab: Die neuere Version gewinnt, Löschungen werden übertragen.
 
 Seit Version 1.2.0 enthält `entry.json` zusätzlich `tags` (Liste von Schlagwörtern), `links` (IDs verknüpfter Ideen)
 und `pinned` (angeheftet). Felder, die eine Version nicht kennt, bleiben beim Speichern erhalten.
+Seit Version 1.5.0 enthält `events/<id>.json` das Feld `entryIds` (verknüpfte Ideen) und `entry.json` das Feld
+`calendarLinks` (verknüpfte Abo-Termine mit Schlüssel aus der iCal-UID, bei Serien UID + Tag, sowie Titel und Datum).
 Versionen vor 1.2.0 verwerfen diese Felder, wenn sie eine Idee speichern: alle Geräte deshalb gemeinsam aktualisieren.
 
 ## Entwicklung

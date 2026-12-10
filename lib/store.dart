@@ -272,6 +272,7 @@ class AppStore extends ChangeNotifier {
     e.reminderAt = null;
     e.tags = [];
     e.links = [];
+    e.calendarLinks = [];
     e.pinned = false;
     e.deleted = true;
     await saveEntry(e);
@@ -404,8 +405,10 @@ class AppStore extends ChangeNotifier {
   // ---- Eigene Termine ----
   List<CalEvent> get events => _events.values.where((e) => !e.deleted).toList()..sort((a, b) => a.start.compareTo(b.start));
 
-  Future<CalEvent> createEvent(String title, DateTime start, {bool allDay = true, int? reminderMinutes, String note = ''}) async {
-    final ev = CalEvent(id: _uuid.v4(), title: title, start: start, allDay: allDay, reminderMinutes: reminderMinutes, note: note);
+  Future<CalEvent> createEvent(String title, DateTime start,
+      {bool allDay = true, int? reminderMinutes, String note = '', List<String>? entryIds}) async {
+    final ev = CalEvent(
+        id: _uuid.v4(), title: title, start: start, allDay: allDay, reminderMinutes: reminderMinutes, note: note, entryIds: entryIds);
     await saveEvent(ev);
     return ev;
   }
@@ -420,6 +423,50 @@ class AppStore extends ChangeNotifier {
 
   Future<void> deleteEvent(CalEvent ev) async {
     ev.deleted = true;
+    ev.entryIds = [];
+    await saveEvent(ev);
+  }
+
+  // ---- Termine mit Ideen verknüpfen ----
+  /// Ideen eines Termins (gelöschte Ideen fallen weg).
+  List<Entry> entriesOfEvent(CalEvent ev) => [
+        for (final id in ev.entryIds)
+          if (_entries[id] case final e? when !e.deleted) e,
+      ];
+
+  /// Termine, mit denen eine Idee verknüpft ist, nach Datum.
+  List<CalEvent> eventsOfEntry(Entry e) => events.where((ev) => ev.entryIds.contains(e.id)).toList();
+
+  Future<void> linkEvent(CalEvent ev, Entry e) async {
+    if (ev.entryIds.contains(e.id)) return;
+    ev.entryIds = [...ev.entryIds, e.id];
+    await saveEvent(ev);
+  }
+
+  /// Ideen, die mit einem Abo-Termin (Google) verknüpft sind.
+  List<Entry> entriesOfExternal(ExternalEvent x) =>
+      x.key.isEmpty ? [] : entries.where((e) => e.calendarLinks.any((l) => l.key == x.key)).toList();
+
+  /// Abo-Termine einer Idee: aktuelle Daten aus dem Abo, sonst die gespeicherten.
+  List<(CalendarLink, ExternalEvent?)> externalOfEntry(Entry e) => [
+        for (final l in e.calendarLinks) (l, externalEvents.where((x) => x.key == l.key).firstOrNull),
+      ]..sort((a, b) => (a.$2?.start ?? a.$1.start).compareTo(b.$2?.start ?? b.$1.start));
+
+  Future<void> linkExternal(ExternalEvent x, Entry e) async {
+    if (x.key.isEmpty || e.calendarLinks.any((l) => l.key == x.key)) return;
+    e.calendarLinks = [...e.calendarLinks, CalendarLink(key: x.key, title: x.title, start: x.start, allDay: x.allDay)];
+    await saveEntry(e);
+  }
+
+  Future<void> unlinkExternal(String key, Entry e) async {
+    if (!e.calendarLinks.any((l) => l.key == key)) return;
+    e.calendarLinks = e.calendarLinks.where((l) => l.key != key).toList();
+    await saveEntry(e);
+  }
+
+  Future<void> unlinkEvent(CalEvent ev, Entry e) async {
+    if (!ev.entryIds.contains(e.id)) return;
+    ev.entryIds = ev.entryIds.where((x) => x != e.id).toList();
     await saveEvent(ev);
   }
 
@@ -443,7 +490,7 @@ class AppStore extends ChangeNotifier {
   List<ExternalEvent> _parseFeed(IcsFeed f, String raw) {
     final now = DateTime.now();
     return parseIcs(raw, from: DateTime(now.year - 1), to: DateTime(now.year + 2))
-        .map((e) => ExternalEvent(title: e.title, start: e.start, end: e.end, allDay: e.allDay, feed: f))
+        .map((e) => ExternalEvent(title: e.title, start: e.start, end: e.end, allDay: e.allDay, feed: f, key: e.key))
         .toList();
   }
 
