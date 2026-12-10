@@ -8,6 +8,7 @@ import '../main.dart';
 import '../models.dart';
 import '../store.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../linux_desktop.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
 
@@ -150,6 +151,7 @@ class SettingsPage extends StatelessWidget {
                     },
                   ),
                 ]),
+              if (Platform.isLinux) section('Mini-Kalender auf dem Desktop', [const _MiniCalendarSettings()]),
               section('Dropbox-Abgleich', [const DropboxSection()]),
               section('Daten', [
                 Text('Alle Ideen und Dateien liegen in diesem Ordner:', style: TextStyle(fontSize: 13, color: p.muted)),
@@ -324,6 +326,8 @@ class _DropboxSectionState extends State<DropboxSection> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Verbunden. ${syncStatusText(context)}.', style: TextStyle(fontSize: 14, color: p.ink)),
+          const SizedBox(height: 10),
+          const DropboxSpaceBar(),
           if (sync.lastError != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -394,6 +398,141 @@ class _DropboxSectionState extends State<DropboxSection> {
       ],
     );
   }
+}
+
+/// Mini-Kalender (Linux): öffnen und beim Anmelden automatisch starten.
+class _MiniCalendarSettings extends StatefulWidget {
+  const _MiniCalendarSettings();
+
+  @override
+  State<_MiniCalendarSettings> createState() => _MiniCalendarSettingsState();
+}
+
+class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
+  bool autostart = LinuxDesktop.autostart;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Ein kleines Fenster mit Monatsübersicht und deinen nächsten Terminen, das auf dem Desktop offen bleibt. '
+          'Über das Menü (⋮) im Mini-Kalender machst du ihn auf dem Desktop fest: ohne Rahmen, hinter allen Fenstern '
+          'und auf allen Arbeitsflächen. Verschieben: an der Monatszeile ziehen.',
+          style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Beim Anmelden starten'),
+          value: autostart,
+          onChanged: (v) async {
+            await LinuxDesktop.setAutostart(v);
+            setState(() => autostart = LinuxDesktop.autostart);
+          },
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: LinuxDesktop.openMiniCalendar,
+            icon: const Icon(Icons.calendar_view_month_outlined, size: 18),
+            label: const Text('Mini-Kalender öffnen'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Zeigt, wie viel Dropbox-Speicher noch frei ist.
+class DropboxSpaceBar extends StatefulWidget {
+  const DropboxSpaceBar({super.key});
+
+  @override
+  State<DropboxSpaceBar> createState() => _DropboxSpaceBarState();
+}
+
+class _DropboxSpaceBarState extends State<DropboxSpaceBar> {
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Noch nie abgefragt (z. B. erster Start nach dem Update): einmal nachholen.
+    final sync = AppScope.of(context).sync;
+    if (!_asked && sync.space == null && sync.spaceError == null) {
+      _asked = true;
+      sync.refreshSpace();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = AppScope.of(context).sync;
+    final p = Palette.of(context);
+    final s = sync.space;
+    if (sync.spaceError != null) {
+      return Text(
+        '${sync.spaceError} Hake ihn auf dropbox.com/developers/apps bei deiner App unter „Permissions“ an, '
+        'trenne dann hier die Verbindung und verbinde neu.',
+        style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.error, height: 1.45),
+      );
+    }
+    final percent = s?.freePercent;
+    if (s == null || percent == null) {
+      return Text('Dropbox-Speicher wird abgefragt…', style: TextStyle(fontSize: 13, color: p.muted));
+    }
+    final usedShare = (s.used / s.allocated).clamp(0.0, 1.0);
+    final color = percent < 5
+        ? Theme.of(context).colorScheme.error
+        : percent < 15
+            ? Colors.orange
+            : p.accent;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.cloud_outlined, size: 16, color: p.muted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Dropbox: ${formatPercent(percent)} frei',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
+              ),
+            ),
+            Text('${formatBytes(s.used)} von ${formatBytes(s.allocated)} belegt',
+                style: TextStyle(fontSize: 13, color: p.muted)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(value: usedShare, minHeight: 8, color: color, backgroundColor: p.line),
+        ),
+      ],
+    );
+  }
+}
+
+/// „62 %“, bei weniger als 10 % mit einer Nachkommastelle („3,4 %“).
+String formatPercent(double v) {
+  final digits = v < 10 ? 1 : 0;
+  return '${v.toStringAsFixed(digits).replaceAll('.', ',')} %';
+}
+
+/// Dateigröße lesbar in KB/MB/GB/TB (Basis 1024, wie Dropbox sie anzeigt).
+String formatBytes(int bytes) {
+  const units = ['Byte', 'KB', 'MB', 'GB', 'TB'];
+  var v = bytes.toDouble();
+  var i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  final text = i == 0 || v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
+  return '${text.replaceAll('.', ',').replaceAll(RegExp(r',0$'), '')} ${units[i]}';
 }
 
 /// Liste aller Tags mit Umbenennen und Löschen (wirkt auf alle Ideen).

@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import 'settings_page.dart' show formatPercent;
 import 'theme.dart';
 
 String syncStatusText(BuildContext context) {
@@ -54,6 +55,14 @@ class SyncCard extends StatelessWidget {
               Expanded(child: Text(syncStatusText(context), style: TextStyle(fontSize: 13, color: p.muted))),
             ],
           ),
+          if (sync.connected && sync.space?.freePercent != null) ...[
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.only(left: 24),
+              child: Text('${formatPercent(sync.space!.freePercent!)} Speicher frei',
+                  style: TextStyle(fontSize: 12, color: p.muted)),
+            ),
+          ],
           const SizedBox(height: 10),
           FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: p.ink, foregroundColor: p.ground),

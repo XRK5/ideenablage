@@ -13,6 +13,26 @@ class DropboxException implements Exception {
   String toString() => message;
 }
 
+/// Speicherplatz des Dropbox-Kontos in Byte.
+class SpaceUsage {
+  const SpaceUsage(this.used, this.allocated);
+  final int used;
+  final int allocated;
+
+  /// Liest die Antwort von `users/get_space_usage` (Einzelkonto oder Team).
+  factory SpaceUsage.fromApi(Map<String, dynamic> j) {
+    final a = (j['allocation'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final allocated = (a['allocated'] as num?)?.toInt() ?? 0;
+    if (a['.tag'] == 'team') return SpaceUsage((a['used'] as num?)?.toInt() ?? 0, allocated);
+    return SpaceUsage((j['used'] as num?)?.toInt() ?? 0, allocated);
+  }
+
+  int get free => max(0, allocated - used);
+
+  /// Freier Anteil in Prozent (0–100), null wenn Dropbox keine Größe nennt.
+  double? get freePercent => allocated <= 0 ? null : free * 100 / allocated;
+}
+
 /// Anmeldung per OAuth mit PKCE: Die App bekommt nie dein Passwort, nur einen widerrufbaren Zugang
 /// zu ihrem eigenen Ordner (`Dropbox/Apps/<App-Name>`).
 class DropboxAuth {
@@ -88,7 +108,7 @@ class DropboxRemote implements Remote {
     return b.toString();
   }
 
-  Future<Map<String, dynamic>> _rpc(String endpoint, Map<String, dynamic> args) async {
+  Future<Map<String, dynamic>> _rpc(String endpoint, Map<String, dynamic>? args) async {
     final res = await _http.post(
       Uri.parse('https://api.dropboxapi.com/2/$endpoint'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
@@ -97,6 +117,9 @@ class DropboxRemote implements Remote {
     if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}');
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
+
+  /// Belegter und gesamter Speicherplatz des Dropbox-Kontos (braucht die Berechtigung account_info.read).
+  Future<SpaceUsage> spaceUsage() async => SpaceUsage.fromApi(await _rpc('users/get_space_usage', null));
 
   @override
   Future<List<RemoteFile>> listAll() async {
