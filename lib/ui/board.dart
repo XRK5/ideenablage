@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../entry_filter.dart';
 import '../main.dart';
 import '../models.dart';
 import '../store.dart';
@@ -40,10 +41,8 @@ class _BoardPageState extends State<BoardPage> {
     final p = Palette.of(context);
     final cat = widget.categoryId == null ? null : store.category(widget.categoryId!);
     final q = query.trim().toLowerCase();
-    final list = store.entries
-        .where((e) => cat == null || e.categoryId == cat.id)
-        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.files.join(' ')}'.toLowerCase().contains(q))
-        .toList();
+    final filter = store.filter;
+    final list = filter.apply(store.entries, categoryId: cat?.id, query: q);
     final narrow = MediaQuery.sizeOf(context).width < 600;
 
     return Scaffold(
@@ -77,7 +76,7 @@ class _BoardPageState extends State<BoardPage> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox(
-                        width: narrow ? MediaQuery.sizeOf(context).width - 84 : 280,
+                        width: narrow ? MediaQuery.sizeOf(context).width - 132 : 280,
                         height: 44,
                         child: TextField(
                           onChanged: (v) => setState(() => query = v),
@@ -88,8 +87,17 @@ class _BoardPageState extends State<BoardPage> {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Sortieren und Filtern',
+                        onPressed: () => showFilterSheet(context),
+                        icon: Badge(
+                          isLabelVisible: filter.activeCount > 0,
+                          label: Text('${filter.activeCount}'),
+                          child: const Icon(Icons.tune),
+                        ),
+                      ),
                       if (widget.showCategoryChips) ...[
-                        const SizedBox(width: 4),
                         SyncIconButton(openSettings: widget.openSettings),
                       ],
                       if (!narrow) ...[
@@ -127,6 +135,40 @@ class _BoardPageState extends State<BoardPage> {
                 ),
               ),
             ),
+          if (filter.activeCount > 0 || filter.sort != EntrySort.newest)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, 4, narrow ? 16 : 32, 4),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (filter.sort != EntrySort.newest)
+                      InputChip(
+                        avatar: const Icon(Icons.sort, size: 16),
+                        label: Text(filter.sort.label),
+                        onPressed: () => showFilterSheet(context),
+                        onDeleted: () => store.updateFilter((f) => f.sort = EntrySort.newest),
+                      ),
+                    for (final t in filter.tags)
+                      InputChip(
+                        label: Text('#$t'),
+                        onDeleted: () => store.updateFilter((f) => f.tags.remove(t)),
+                      ),
+                    if (filter.onlyFiles)
+                      InputChip(label: const Text('Mit Dateien'), onDeleted: () => store.updateFilter((f) => f.onlyFiles = false)),
+                    if (filter.onlyImages)
+                      InputChip(label: const Text('Mit Bildern'), onDeleted: () => store.updateFilter((f) => f.onlyImages = false)),
+                    if (filter.onlyReminder)
+                      InputChip(
+                          label: const Text('Mit Erinnerung'), onDeleted: () => store.updateFilter((f) => f.onlyReminder = false)),
+                    if (filter.activeCount > 0)
+                      TextButton(onPressed: () => store.updateFilter((f) => f.clear()), child: const Text('Filter zurücksetzen')),
+                  ],
+                ),
+              ),
+            ),
           if (list.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
@@ -134,7 +176,7 @@ class _BoardPageState extends State<BoardPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(32),
                   child: Text(
-                    q.isNotEmpty ? 'Keine Einträge gefunden.' : 'Noch keine Ideen hier. Lege mit „Neue Idee“ die erste an.',
+                    q.isNotEmpty || filter.activeCount > 0 ? 'Keine Einträge gefunden.' : 'Noch keine Ideen hier. Lege mit „Neue Idee“ die erste an.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: p.muted, fontSize: 15),
                   ),
@@ -213,19 +255,39 @@ class EntryCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => openEntry(context, entry),
+        onLongPress: () => _togglePin(context),
+        onSecondaryTap: () => _togglePin(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
               height: 120,
-              child: image != null
-                  ? Image.file(
-                      File(store.filePath(entry, image)),
-                      fit: BoxFit.cover,
-                      cacheWidth: 600,
-                      errorBuilder: (_, _, _) => _placeholder(color),
-                    )
-                  : _placeholder(color),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  image != null
+                      ? Image.file(
+                          File(store.filePath(entry, image)),
+                          fit: BoxFit.cover,
+                          cacheWidth: 600,
+                          errorBuilder: (_, _, _) => _placeholder(color),
+                        )
+                      : _placeholder(color),
+                  if (entry.pinned)
+                    Positioned(
+                      top: 8,
+                      right: 8,
+                      child: Tooltip(
+                        message: 'Angeheftet',
+                        child: CircleAvatar(
+                          radius: 14,
+                          backgroundColor: p.card,
+                          child: Icon(Icons.push_pin, size: 16, color: color),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
             Expanded(
               child: Padding(
@@ -245,11 +307,30 @@ class EntryCard extends StatelessWidget {
                     Expanded(
                       child: Text(
                         entry.text,
-                        maxLines: 3,
+                        maxLines: entry.tags.isEmpty ? 3 : 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 13, height: 1.4, color: p.muted),
                       ),
                     ),
+                    if (entry.tags.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      SizedBox(
+                        height: 24,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          children: [
+                            for (final t in entry.tags)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: TagChip(
+                                  tag: t,
+                                  onTap: () => store.updateFilter((f) => f.tags.add(t)),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                     Divider(height: 12, color: p.line),
                     Row(
                       children: [
@@ -273,6 +354,17 @@ class EntryCard extends StatelessWidget {
     );
   }
 
+  void _togglePin(BuildContext context) {
+    final store = AppScope.of(context);
+    store.togglePinned(entry);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(entry.pinned ? 'Angeheftet: steht jetzt oben.' : 'Nicht mehr angeheftet.'),
+        duration: const Duration(seconds: 2),
+      ));
+  }
+
   Widget _placeholder(Color color) => Container(
         color: color.withValues(alpha: .12),
         child: Icon(entry.files.isEmpty ? Icons.notes_outlined : Icons.attach_file, color: color, size: 32),
@@ -290,4 +382,145 @@ class CategoryChip extends StatelessWidget {
         decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(99)),
         child: Text(name, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
       );
+}
+
+/// Kleines Tag-Etikett, z. B. auf Karten. Ein Tipp darauf filtert nach dem Tag.
+class TagChip extends StatelessWidget {
+  const TagChip({super.key, required this.tag, this.onTap});
+  final String tag;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Material(
+      color: p.line.withValues(alpha: .5),
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          child: Text('#$tag', style: TextStyle(fontSize: 11, color: p.ink)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fenster „Sortieren und Filtern“ (auf dem Handy von unten, am PC als Dialog).
+Future<void> showFilterSheet(BuildContext context) {
+  Widget content(BuildContext ctx) => ListenableBuilder(
+        listenable: AppScope.of(context),
+        builder: (ctx, _) {
+          final store = AppScope.of(context);
+          final f = store.filter;
+          final p = Palette.of(ctx);
+          final tags = store.tagCounts;
+          Widget heading(String t) => Padding(
+                padding: const EdgeInsets.only(top: 16, bottom: 8),
+                child: Text(t, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+              );
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                heading('Sortieren'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in EntrySort.values)
+                      ChoiceChip(
+                        label: Text(s.label),
+                        selected: f.sort == s,
+                        onSelected: (_) => store.updateFilter((x) => x.sort = s),
+                      ),
+                  ],
+                ),
+                Text('Angeheftete Ideen stehen immer oben.', style: TextStyle(fontSize: 12, color: p.muted)),
+                heading('Nur Ideen …'),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilterChip(
+                      label: const Text('mit Dateien'),
+                      selected: f.onlyFiles,
+                      onSelected: (v) => store.updateFilter((x) => x.onlyFiles = v),
+                    ),
+                    FilterChip(
+                      label: const Text('mit Bildern'),
+                      selected: f.onlyImages,
+                      onSelected: (v) => store.updateFilter((x) => x.onlyImages = v),
+                    ),
+                    FilterChip(
+                      label: const Text('mit Erinnerung'),
+                      selected: f.onlyReminder,
+                      onSelected: (v) => store.updateFilter((x) => x.onlyReminder = v),
+                    ),
+                  ],
+                ),
+                heading('Tags'),
+                if (tags.isEmpty)
+                  Text('Noch keine Tags. Du vergibst sie in einer Idee unter dem Titel.',
+                      style: TextStyle(fontSize: 13, color: p.muted))
+                else ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final t in tags.entries)
+                        FilterChip(
+                          label: Text('#${t.key} (${t.value})'),
+                          selected: f.tags.contains(t.key),
+                          onSelected: (v) => store.updateFilter((x) => v ? x.tags.add(t.key) : x.tags.remove(t.key)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text('Bei mehreren Tags werden Ideen gezeigt, die alle gewählten Tags haben.',
+                      style: TextStyle(fontSize: 12, color: p.muted)),
+                ],
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: f.activeCount == 0 ? null : () => store.updateFilter((x) => x.clear()),
+                      child: const Text('Filter zurücksetzen'),
+                    ),
+                    const Spacer(),
+                    FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fertig')),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      );
+
+  if (MediaQuery.sizeOf(context).width < 600) {
+    return showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: content);
+  }
+  return showDialog(
+    context: context,
+    builder: (ctx) => Dialog(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 20, 20, 0),
+              child: Text('Sortieren und Filtern', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+            ),
+            Flexible(child: content(ctx)),
+          ],
+        ),
+      ),
+    ),
+  );
 }

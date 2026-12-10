@@ -51,6 +51,10 @@ events/<id>.json
 
 Der Dropbox-Abgleich (Sync-Button) gleicht jede Datei einzeln ab: Die neuere Version gewinnt, Löschungen werden übertragen.
 
+Seit Version 1.2.0 enthält `entry.json` zusätzlich `tags` (Liste von Schlagwörtern), `links` (IDs verknüpfter Ideen)
+und `pinned` (angeheftet). Felder, die eine Version nicht kennt, bleiben beim Speichern erhalten.
+Versionen vor 1.2.0 verwerfen diese Felder, wenn sie eine Idee speichern: alle Geräte deshalb gemeinsam aktualisieren.
+
 ## Entwicklung
 
 ```sh
