@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../category_merge.dart';
 import '../main.dart';
 import '../models.dart';
 import '../store.dart';
@@ -252,6 +253,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
   final store = AppScope.of(context);
   final name = TextEditingController(text: existing?.name ?? '');
   var color = existing?.color ?? categoryColors[store.categories.length % categoryColors.length];
+  String? nameError;
 
   return showDialog<IdeaCategory>(
     context: context,
@@ -261,6 +263,12 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
         Future<void> save() async {
           final n = name.text.trim();
           if (n.isEmpty) return;
+          final taken = store.categories.any((c) =>
+              c.id != existing?.id && normalizeCategoryName(c.name) == normalizeCategoryName(n));
+          if (taken && existing != null) {
+            setState(() => nameError = 'Diesen Namen gibt es schon.');
+            return;
+          }
           if (existing != null) {
             existing.name = n;
             existing.color = color;
@@ -283,7 +291,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                 TextField(
                   controller: name,
                   autofocus: true,
-                  decoration: const InputDecoration(labelText: 'Name'),
+                  decoration: InputDecoration(labelText: 'Name', errorText: nameError),
                   onSubmitted: (_) => save(),
                 ),
                 const SizedBox(height: 16),

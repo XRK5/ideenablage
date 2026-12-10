@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'category_merge.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
@@ -87,8 +88,8 @@ class AppStore extends ChangeNotifier {
     await cacheDir.create(recursive: true);
     await reload();
     if (_categories.isEmpty) {
-      await saveCategory(IdeaCategory(id: _uuid.v4(), name: 'Worldbuilding', color: categoryColors[0], order: 0));
-      await saveCategory(IdeaCategory(id: _uuid.v4(), name: 'Inspiration', color: categoryColors[3], order: 1));
+      await saveCategory(IdeaCategory(id: defaultWorldbuildingId, name: 'Worldbuilding', color: categoryColors[0], order: 0));
+      await saveCategory(IdeaCategory(id: defaultInspirationId, name: 'Inspiration', color: categoryColors[3], order: 1));
     }
     await _loadFeedsFromCache();
     unawaited(refreshFeeds());
@@ -131,7 +132,26 @@ class AppStore extends ChangeNotifier {
       final ev = await _readJson(f, CalEvent.fromJson);
       if (ev != null) _events[ev.id] = ev;
     }
+    await _mergeDuplicateCategories();
     notifyListeners();
+  }
+
+  /// Führt gleichnamige Kategorien zusammen (z. B. doppelte Standardkategorien nach dem Sync).
+  /// Ideen der doppelten Kategorie wandern in die behaltene, die doppelte wird gelöscht.
+  Future<void> _mergeDuplicateCategories() async {
+    final redirects = findDuplicateCategories(_categories.values);
+    if (redirects.isEmpty) return;
+    for (final e in _entries.values.toList()) {
+      final target = redirects[e.categoryId];
+      if (target == null) continue;
+      e.categoryId = target;
+      await saveEntry(e);
+    }
+    for (final id in redirects.keys) {
+      final c = _categories[id]!;
+      c.deleted = true;
+      await saveCategory(c);
+    }
   }
 
   Future<T?> _readJson<T>(FileSystemEntity f, T Function(Map<String, dynamic>) parse) async {
@@ -162,6 +182,10 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<IdeaCategory> addCategory(String name, int color) async {
+    // Gibt es den Namen schon, wird keine zweite Kategorie angelegt.
+    for (final c in categories) {
+      if (normalizeCategoryName(c.name) == normalizeCategoryName(name)) return c;
+    }
     final order = categories.isEmpty ? 0 : categories.last.order + 1;
     final c = IdeaCategory(id: _uuid.v4(), name: name, color: color, order: order);
     await saveCategory(c);
