@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -21,9 +22,15 @@ class SyncService extends ChangeNotifier {
   String get appKey => store.prefs.getString('dropboxAppKey') ?? '';
   String? get _refreshToken => store.prefs.getString('dropboxRefreshToken');
   bool get connected => appKey.isNotEmpty && _refreshToken != null;
+  /// Automatisch abgleichen: beim Start und nach Änderungen.
   bool get autoSync => store.prefs.getBool('dropboxAutoSync') ?? true;
   set autoSync(bool v) {
     store.prefs.setBool('dropboxAutoSync', v);
+    if (v) {
+      _schedule();
+    } else {
+      _autoTimer?.cancel();
+    }
     notifyListeners();
   }
 
@@ -60,8 +67,52 @@ class SyncService extends ChangeNotifier {
   Future<File> _stateFile() async =>
       File(p.join((await getApplicationSupportDirectory()).path, 'sync_state.json'));
 
+  // ---- Automatischer Abgleich nach Änderungen ----
+  /// Wartezeit nach der letzten Änderung, damit mehrere Änderungen in einem Rutsch abgeglichen werden.
+  static const autoDelay = Duration(seconds: 5);
+  int _openEditors = 0;
+  bool _pending = false;
+  Timer? _autoTimer;
+
+  /// Wird bei jeder gespeicherten Änderung aufgerufen. Solange eine Idee offen ist, wird nur vorgemerkt.
+  void markChanged() {
+    _pending = true;
+    _schedule();
+  }
+
+  /// Eine Idee wurde zum Bearbeiten geöffnet: bis zum Schließen nicht abgleichen.
+  void editorOpened() {
+    _openEditors++;
+    _autoTimer?.cancel();
+  }
+
+  /// Die Idee wurde geschlossen (und gespeichert): vorgemerkte Änderungen gleich abgleichen.
+  void editorClosed() {
+    if (_openEditors > 0) _openEditors--;
+    _schedule();
+  }
+
+  /// App geht in den Hintergrund (Handy): Vorgemerktes sofort abgleichen, auch bei offener Idee.
+  void appPaused() {
+    if (!_pending || !connected || !autoSync) return;
+    _autoTimer?.cancel();
+    // Kurz warten, damit das automatische Speichern der offenen Idee (600 ms) noch durchläuft.
+    _autoTimer = Timer(const Duration(seconds: 1), () => sync());
+  }
+
+  void _schedule() {
+    _autoTimer?.cancel();
+    if (!_pending || _openEditors > 0 || !connected || !autoSync) return;
+    _autoTimer = Timer(autoDelay, () => sync());
+  }
+
+  /// Gleicht mit Dropbox ab (Knopf, App-Start oder automatisch nach Änderungen).
   Future<void> sync() async {
-    if (syncing || !connected) return;
+    if (!connected) return;
+    // Läuft schon: Vorgemerktes wird danach abgeglichen (siehe finally).
+    if (syncing) return;
+    _autoTimer?.cancel();
+    _pending = false;
     syncing = true;
     lastError = null;
     notifyListeners();
@@ -77,12 +128,16 @@ class SyncService extends ChangeNotifier {
       if (!result.nothingChanged) await store.reload();
     } on SocketException {
       lastError = 'Keine Internetverbindung.';
+      _pending = true;
     } catch (e) {
       lastError = e.toString();
       debugPrint('Sync-Fehler: $e');
+      _pending = true; // beim nächsten Anlass erneut versuchen
     } finally {
       syncing = false;
       notifyListeners();
+      // Während des Abgleichs Geändertes gleich hinterher abgleichen.
+      if (_pending && lastError == null) _schedule();
     }
   }
 }

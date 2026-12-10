@@ -17,10 +17,14 @@ Future<void> main() async {
   final reminders = Reminders(store);
   await reminders.init();
   runApp(App(store: store, reminders: reminders));
+  // App verschwindet (Handy: in den Hintergrund): Vorgemerktes noch abgleichen.
+  _lifecycle = AppLifecycleListener(onHide: store.sync.appPaused);
   WidgetsBinding.instance.addPostFrameCallback((_) => Intake(store, navigatorKey).start());
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();
+// ignore: unused_element
+late final AppLifecycleListener _lifecycle;
 
 /// Macht Datenhaltung und Erinnerungen überall im Widget-Baum verfügbar.
 class AppScope extends InheritedNotifier<AppStore> {

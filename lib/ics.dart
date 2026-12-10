@@ -1,12 +1,18 @@
 // Einfacher iCal-Leser (RFC 5545, nur was für Kalender-Abos gebraucht wird).
 
 class IcsEvent {
-  IcsEvent(this.title, this.start, this.end, this.allDay);
+  IcsEvent(this.title, this.start, this.end, this.allDay, {this.key = ''});
   final String title;
   final DateTime start;
   final DateTime? end;
   final bool allDay;
+
+  /// Feste Kennung zum Verknüpfen: UID, bei Serienterminen UID + Tag des Termins.
+  final String key;
 }
+
+String _day(DateTime d) =>
+    '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 /// Liest alle Termine und klappt Wiederholungen im Zeitfenster [from]..[to] aus.
 List<IcsEvent> parseIcs(String raw, {required DateTime from, required DateTime to}) {
@@ -114,8 +120,19 @@ List<IcsEvent> _expand(Map<String, _Prop> ev, List<DateTime> exdates, DateTime f
   final title = _unescape(ev['SUMMARY']?.value ?? '(ohne Titel)');
   final duration = end?.difference(start.$1);
   final rrule = ev['RRULE']?.value;
+  final uid = ev['UID']?.value.trim() ?? '';
+  final recId = ev['RECURRENCE-ID'];
+  final recDate = recId == null ? null : _parseDate(recId.value, recId.params)?.$1;
 
-  IcsEvent make(DateTime d) => IcsEvent(title, d, duration == null ? null : d.add(duration), start.$2);
+  String keyFor(DateTime d) {
+    if (uid.isEmpty) return 'ohne-uid|$title|${_day(d)}';
+    // Geänderter Einzeltermin einer Serie: gleicher Schlüssel wie der ursprüngliche Tag
+    if (recDate != null) return '$uid|${_day(recDate)}';
+    return rrule == null ? uid : '$uid|${_day(d)}';
+  }
+
+  IcsEvent make(DateTime d) =>
+      IcsEvent(title, d, duration == null ? null : d.add(duration), start.$2, key: keyFor(d));
 
   if (rrule == null) {
     if (start.$1.isAfter(to) || (end ?? start.$1).isBefore(from)) return const [];
