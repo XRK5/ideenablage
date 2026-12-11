@@ -39,6 +39,15 @@ class LinuxDesktop {
     }
   }
 
+  /// Startet das Vergrößern/Verkleinern über den Griff unten rechts (festgemacht hat das Fenster keinen Rahmen).
+  static Future<void> startResize() async {
+    try {
+      await _channel.invokeMethod('startResize');
+    } catch (e) {
+      debugPrint('Größe ändern nicht möglich: $e');
+    }
+  }
+
   // ---- Starten ----
   /// Öffnet die große App. Ist sie schon offen, kommt ihr Fenster nach vorne.
   static Future<void> openMainApp() => _start([]);
@@ -81,12 +90,27 @@ class LinuxDesktop {
   static Future<void> setPinned(bool on) async {
     final f = _rulesFile;
     final old = await f.exists() ? await f.readAsString() : '';
+    final next = applyKwinRule(old, on ? ruleKeepingPosition(old) : null);
+    if (next == old) return;
     await f.parent.create(recursive: true);
-    await f.writeAsString(applyKwinRule(old, on ? pinRule : null));
+    await f.writeAsString(next);
     await _reconfigureKwin();
   }
 
-  /// Regel für KWin. 2 = erzwingen, 4 = merken (Position und Größe bleiben nach dem Neustart).
+  /// Ältere Versionen ließen KWin die Größe merken; dann blieb der Mini-Kalender festgemacht immer gleich groß.
+  /// Ist er festgemacht, wird die Regel auf den aktuellen Stand gebracht (die gemerkte Position bleibt).
+  static Future<void> updatePinRule() async {
+    if (pinned) await setPinned(true);
+  }
+
+  /// Unsere Regel, dabei bleibt eine von KWin gemerkte Position erhalten.
+  static Map<String, String> ruleKeepingPosition(String content) {
+    final position = kwinRuleSection(content)['position'];
+    return {...pinRule, if (position != null && position.isNotEmpty) 'position': position};
+  }
+
+  /// Regel für KWin. 2 = erzwingen, 4 = merken (die Position bleibt nach dem Neustart).
+  /// Die Größe merkt sich der Mini-Kalender selbst (~/.config/ideenablage/minikalender.ini).
   static const pinRule = <String, String>{
     'Description': 'Ideenablage Mini-Kalender',
     'wmclass': widgetClass,
@@ -105,7 +129,6 @@ class LinuxDesktop {
     'desktops': r'\0',
     'desktopsrule': '2',
     'positionrule': '4',
-    'sizerule': '4',
   };
 
   static Future<void> _reconfigureKwin() async {
@@ -123,6 +146,24 @@ class LinuxDesktop {
       }
     }
   }
+}
+
+/// Einträge unseres Abschnitts in kwinrulesrc (leer, wenn es ihn nicht gibt).
+Map<String, String> kwinRuleSection(String content, {String id = LinuxDesktop.ruleId}) {
+  final out = <String, String>{};
+  var inside = false;
+  for (final line in content.split('\n')) {
+    final t = line.trim();
+    final m = RegExp(r'^\[(.+)\]$').firstMatch(t);
+    if (m != null) {
+      inside = m.group(1) == id;
+      continue;
+    }
+    if (!inside) continue;
+    final i = t.indexOf('=');
+    if (i > 0) out[t.substring(0, i)] = t.substring(i + 1);
+  }
+  return out;
 }
 
 /// Fügt unsere Regel in den Inhalt von kwinrulesrc ein (oder entfernt sie bei `rule == null`).

@@ -252,7 +252,7 @@ class EntryCard extends StatelessWidget {
     final n = entry.files.length;
     final links = store.linkedEntries(entry).length;
 
-    return Card(
+    final card = Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => openEntry(context, entry),
@@ -274,6 +274,24 @@ class EntryCard extends StatelessWidget {
                           errorBuilder: (_, _, _) => _placeholder(color),
                         )
                       : _placeholder(color),
+                  if (entry.done)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(99)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.check_circle, size: 14, color: p.muted),
+                            const SizedBox(width: 4),
+                            Text('Erledigt ${relativeDate(entry.doneAt!)}',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.muted)),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (entry.pinned)
                     Positioned(
                       top: 8,
@@ -302,7 +320,14 @@ class EntryCard extends StatelessWidget {
                       entry.title.isEmpty ? 'Ohne Titel' : entry.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, height: 1.25, color: p.ink),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                        color: p.ink,
+                        decoration: entry.done ? TextDecoration.lineThrough : null,
+                        decorationColor: p.muted,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Expanded(
@@ -335,6 +360,18 @@ class EntryCard extends StatelessWidget {
                     Divider(height: 12, color: p.line),
                     Row(
                       children: [
+                        Tooltip(
+                          message: entry.done ? 'Haken entfernen' : 'Als erledigt abhaken',
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: () => store.setEntryDone(entry, !entry.done),
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: Icon(entry.done ? Icons.check_circle : Icons.radio_button_unchecked,
+                                  size: 18, color: entry.done ? p.kind(DayItemKind.event) : p.muted),
+                            ),
+                          ),
+                        ),
                         Text(relativeDate(entry.createdAt), style: TextStyle(fontSize: 12, color: p.muted)),
                         const Spacer(),
                         if (links > 0) ...[
@@ -358,6 +395,9 @@ class EntryCard extends StatelessWidget {
         ),
       ),
     );
+    if (!entry.done) return card;
+    // Erledigt: grau und etwas blasser.
+    return Opacity(opacity: .6, child: ColorFiltered(colorFilter: greyscale, child: card));
   }
 
   void _togglePin(BuildContext context) {
@@ -377,6 +417,14 @@ class EntryCard extends StatelessWidget {
       );
 }
 
+/// Farbfilter für Erledigtes: nimmt die Farben heraus.
+const greyscale = ColorFilter.matrix(<double>[
+  0.2126, 0.7152, 0.0722, 0, 0, //
+  0.2126, 0.7152, 0.0722, 0, 0, //
+  0.2126, 0.7152, 0.0722, 0, 0, //
+  0, 0, 0, 1, 0,
+]);
+
 class CategoryChip extends StatelessWidget {
   const CategoryChip({super.key, required this.name, required this.color});
   final String name;
@@ -391,6 +439,7 @@ class CategoryChip extends StatelessWidget {
 }
 
 /// Kleines Tag-Etikett, z. B. auf Karten. Ein Tipp darauf filtert nach dem Tag.
+/// Hat der Tag eine Farbe, wird das Etikett darin eingefärbt.
 class TagChip extends StatelessWidget {
   const TagChip({super.key, required this.tag, this.onTap});
   final String tag;
@@ -399,19 +448,98 @@ class TagChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    final color = tagColorOf(context, tag);
     return Material(
-      color: p.line.withValues(alpha: .5),
+      color: color == null ? p.line.withValues(alpha: .5) : color.withValues(alpha: .16),
       borderRadius: BorderRadius.circular(6),
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-          child: Text('#$tag', style: TextStyle(fontSize: 11, color: p.ink)),
+          child: Text('#$tag',
+              style: TextStyle(
+                fontSize: 11,
+                color: color ?? p.ink,
+                fontWeight: color == null ? FontWeight.normal : FontWeight.w600,
+              )),
         ),
       ),
     );
   }
+}
+
+/// Farbe eines Tags für die Anzeige (im Dunkelmodus aufgehellt), null = keine gewählt.
+Color? tagColorOf(BuildContext context, String tag) {
+  final c = AppScope.of(context).tagColor(tag);
+  return c == null ? null : Palette.of(context).category(c);
+}
+
+/// Farbpunkt eines Tags (grau umrandet, wenn keine Farbe gewählt ist).
+class TagColorDot extends StatelessWidget {
+  const TagColorDot({super.key, required this.tag, this.size = 14});
+  final String tag;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final color = tagColorOf(context, tag);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: color,
+        shape: BoxShape.circle,
+        border: color == null ? Border.all(color: p.muted, width: 1.5) : null,
+      ),
+    );
+  }
+}
+
+/// Fenster zum Auswählen der Tag-Farbe (gleiche Palette wie bei den Kategorien).
+Future<void> pickTagColor(BuildContext context, String tag) async {
+  final store = AppScope.of(context);
+  final current = store.tagColor(tag);
+  final picked = await showDialog<int>(
+    context: context,
+    builder: (c) {
+      final p = Palette.of(c);
+      return AlertDialog(
+        title: Text('Farbe für #$tag'),
+        content: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final col in categoryColors)
+              Semantics(
+                label: 'Farbe',
+                selected: col == current,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(22),
+                  onTap: () => Navigator.pop(c, col),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.category(col),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: col == current ? p.ink : Colors.transparent, width: 3),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          if (current != null) TextButton(onPressed: () => Navigator.pop(c, 0), child: const Text('Keine Farbe')),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
+        ],
+      );
+    },
+  );
+  if (picked == null) return;
+  await store.setTagColor(tag, picked == 0 ? null : picked);
 }
 
 /// Fenster „Sortieren und Filtern“ (auf dem Handy von unten, am PC als Dialog).
@@ -480,6 +608,7 @@ Future<void> showFilterSheet(BuildContext context) {
                     children: [
                       for (final t in tags.entries)
                         FilterChip(
+                          avatar: TagColorDot(tag: t.key, size: 12),
                           label: Text('#${t.key} (${t.value})'),
                           selected: f.tags.contains(t.key),
                           onSelected: (v) => store.updateFilter((x) => v ? x.tags.add(t.key) : x.tags.remove(t.key)),

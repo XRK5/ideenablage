@@ -70,11 +70,12 @@ class Reminders {
   List<(DateTime, String, String)> _upcoming() {
     final list = <(DateTime, String, String)>[];
     for (final e in store.entries) {
-      if (e.reminderAt != null) list.add((e.reminderAt!, e.title.isEmpty ? 'Erinnerung' : e.title, 'Erinnerung an deine Idee'));
+      if (e.reminderAt != null && !e.done) list.add((e.reminderAt!, e.title.isEmpty ? 'Erinnerung' : e.title, 'Erinnerung an deine Idee'));
     }
     for (final ev in store.events) {
       final r = ev.reminderAt;
-      if (r != null) {
+      // Schon Erledigtes braucht keine Erinnerung mehr.
+      if (r != null && !ev.done) {
         final when = ev.allDay ? 'heute' : 'um ${ev.start.hour.toString().padLeft(2, '0')}:${ev.start.minute.toString().padLeft(2, '0')} Uhr';
         list.add((r, ev.title, 'Termin $when'));
       }

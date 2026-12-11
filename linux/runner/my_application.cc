@@ -19,6 +19,67 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// ---- Size of the mini calendar ----
+// The mini calendar remembers its own size (also while pinned to the desktop,
+// where it has no border): ~/.config/ideenablage/minikalender.ini
+static gchar* widget_size_file() {
+  return g_build_filename(g_get_user_config_dir(), "ideenablage",
+                          "minikalender.ini", nullptr);
+}
+
+static void load_widget_size(gint* width, gint* height) {
+  g_autofree gchar* path = widget_size_file();
+  g_autoptr(GKeyFile) kf = g_key_file_new();
+  if (!g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, nullptr)) return;
+  g_autoptr(GError) e1 = nullptr;
+  g_autoptr(GError) e2 = nullptr;
+  gint w = g_key_file_get_integer(kf, "Fenster", "Breite", &e1);
+  gint h = g_key_file_get_integer(kf, "Fenster", "Hoehe", &e2);
+  if (e1 == nullptr && e2 == nullptr && w >= 260 && h >= 300 && w <= 4000 &&
+      h <= 4000) {
+    *width = w;
+    *height = h;
+  }
+}
+
+static guint save_size_source = 0;
+static gint pending_width = 0, pending_height = 0;
+
+static gboolean save_widget_size(gpointer) {
+  save_size_source = 0;
+  g_autofree gchar* path = widget_size_file();
+  g_autofree gchar* dir = g_path_get_dirname(path);
+  g_mkdir_with_parents(dir, 0700);
+  g_autoptr(GKeyFile) kf = g_key_file_new();
+  g_key_file_set_integer(kf, "Fenster", "Breite", pending_width);
+  g_key_file_set_integer(kf, "Fenster", "Hoehe", pending_height);
+  g_key_file_save_to_file(kf, path, nullptr);
+  return G_SOURCE_REMOVE;
+}
+
+// Window was resized: save the new size shortly afterwards (not on every pixel).
+static gboolean widget_configure_cb(GtkWidget* widget, GdkEventConfigure*,
+                                    gpointer) {
+  gint w = 0, h = 0;
+  gtk_window_get_size(GTK_WINDOW(widget), &w, &h);
+  if (w < 260 || h < 300 || (w == pending_width && h == pending_height)) {
+    return FALSE;
+  }
+  pending_width = w;
+  pending_height = h;
+  if (save_size_source != 0) g_source_remove(save_size_source);
+  save_size_source = g_timeout_add(600, save_widget_size, nullptr);
+  return FALSE;
+}
+
+static void pointer_position(GtkWindow* window, gint* x, gint* y) {
+  GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window));
+  GdkSeat* seat = gdk_display_get_default_seat(display);
+  if (seat != nullptr) {
+    gdk_device_get_position(gdk_seat_get_pointer(seat), nullptr, x, y);
+  }
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -32,12 +93,15 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
   if (strcmp(name, "startMove") == 0 && self->window != nullptr) {
     // Lets the user move the frameless mini calendar by dragging its header.
     gint x = 0, y = 0;
-    GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(self->window));
-    GdkSeat* seat = gdk_display_get_default_seat(display);
-    if (seat != nullptr) {
-      gdk_device_get_position(gdk_seat_get_pointer(seat), nullptr, &x, &y);
-    }
+    pointer_position(self->window, &x, &y);
     gtk_window_begin_move_drag(self->window, 1, x, y, GDK_CURRENT_TIME);
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (strcmp(name, "startResize") == 0 && self->window != nullptr) {
+    // Resize grip in the corner of the frameless mini calendar.
+    gint x = 0, y = 0;
+    pointer_position(self->window, &x, &y);
+    gtk_window_begin_resize_drag(self->window, GDK_WINDOW_EDGE_SOUTH_EAST, 1,
+                                 x, y, GDK_CURRENT_TIME);
     fl_method_call_respond_success(call, nullptr, nullptr);
   } else {
     fl_method_call_respond_not_implemented(call, nullptr);
@@ -59,7 +123,13 @@ static void my_application_activate(GApplication* application) {
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   self->window = window;
   if (self->widget) {
-    gtk_window_set_default_size(window, 380, 560);
+    gint w = 380, h = 560;
+    load_widget_size(&w, &h);
+    pending_width = w;
+    pending_height = h;
+    gtk_window_set_default_size(window, w, h);
+    g_signal_connect(window, "configure-event",
+                     G_CALLBACK(widget_configure_cb), nullptr);
   } else {
     gtk_window_set_default_size(window, 1280, 720);
   }

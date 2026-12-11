@@ -70,6 +70,7 @@ class Entry {
     List<String>? tags,
     List<String>? links,
     this.pinned = false,
+    this.doneAt,
     List<CalendarLink>? calendarLinks,
     Map<String, dynamic>? extra,
   })  : createdAt = createdAt ?? DateTime.now(),
@@ -80,7 +81,7 @@ class Entry {
         extra = extra ?? {};
 
   static const _known = {
-    'id', 'categoryId', 'title', 'text', 'createdAt', 'updatedAt', 'reminderAt', 'deleted', 'tags', 'links', 'pinned', 'calendarLinks'
+    'id', 'categoryId', 'title', 'text', 'createdAt', 'updatedAt', 'reminderAt', 'deleted', 'tags', 'links', 'pinned', 'calendarLinks', 'doneAt'
   };
   final Map<String, dynamic> extra;
 
@@ -95,6 +96,10 @@ class Entry {
 
   /// Angeheftete Ideen stehen auf der Pinnwand oben.
   bool pinned;
+
+  /// Wann die Idee abgehakt wurde; null = nicht erledigt.
+  DateTime? doneAt;
+  bool get done => doneAt != null;
 
   final String id;
   String categoryId;
@@ -123,6 +128,7 @@ class Entry {
         'tags': tags,
         'links': links,
         'pinned': pinned,
+        'doneAt': doneAt?.toUtc().toIso8601String(),
         'calendarLinks': [for (final l in calendarLinks) l.toJson()],
       };
 
@@ -138,6 +144,7 @@ class Entry {
         tags: _stringList(j['tags']).map(normalizeTag).where((t) => t.isNotEmpty).toSet().toList(),
         links: _stringList(j['links']).toSet().toList(),
         pinned: j['pinned'] as bool? ?? false,
+        doneAt: DateTime.tryParse(j['doneAt'] as String? ?? '')?.toLocal(),
         calendarLinks: [
           if (j['calendarLinks'] is List)
             for (final l in j['calendarLinks'] as List) ?CalendarLink.fromJson(l),
@@ -157,13 +164,14 @@ class CalEvent {
     this.reminderMinutes,
     DateTime? updatedAt,
     this.deleted = false,
+    this.doneAt,
     List<String>? entryIds,
     Map<String, dynamic>? extra,
   })  : updatedAt = updatedAt ?? DateTime.now(),
         entryIds = entryIds ?? [],
         extra = extra ?? {};
 
-  static const _known = {'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted', 'entryIds'};
+  static const _known = {'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted', 'entryIds', 'doneAt'};
   final Map<String, dynamic> extra;
 
   final String id;
@@ -179,6 +187,10 @@ class CalEvent {
 
   /// Verknüpfte Ideen (IDs).
   List<String> entryIds;
+
+  /// Wann der Termin abgehakt wurde; null = nicht erledigt.
+  DateTime? doneAt;
+  bool get done => doneAt != null;
 
   DateTime? get reminderAt {
     if (reminderMinutes == null) return null;
@@ -197,6 +209,7 @@ class CalEvent {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'deleted': deleted,
         'entryIds': entryIds,
+        'doneAt': doneAt?.toUtc().toIso8601String(),
       };
 
   factory CalEvent.fromJson(Map<String, dynamic> j) => CalEvent(
@@ -209,6 +222,7 @@ class CalEvent {
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
         entryIds: _stringList(j['entryIds']).toSet().toList(),
+        doneAt: DateTime.tryParse(j['doneAt'] as String? ?? '')?.toLocal(),
         extra: _unknown(j, _known),
       );
 }
@@ -258,6 +272,94 @@ class CalendarLink {
       title: j['title'] as String? ?? '',
       start: DateTime.tryParse(j['start'] as String? ?? '')?.toLocal() ?? DateTime.now(),
       allDay: j['allDay'] as bool? ?? true,
+    );
+  }
+}
+
+
+/// Farbe eines Tags (Datei `tags/<hash>.json`, wird mit abgeglichen).
+class TagStyle {
+  TagStyle({required this.name, required this.color, DateTime? updatedAt, this.deleted = false, Map<String, dynamic>? extra})
+      : updatedAt = updatedAt ?? DateTime.now(),
+        extra = extra ?? {};
+
+  static const _known = {'name', 'color', 'updatedAt', 'deleted'};
+  final Map<String, dynamic> extra;
+  final String name;
+  int color;
+  DateTime updatedAt;
+  bool deleted;
+
+  Map<String, dynamic> toJson() => {
+        ...extra,
+        'name': name,
+        'color': color,
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+        'deleted': deleted,
+      };
+
+  static TagStyle? fromJson(Map<String, dynamic> j) {
+    final name = normalizeTag(j['name'] as String? ?? '');
+    if (name.isEmpty) return null;
+    return TagStyle(
+      name: name,
+      color: j['color'] as int? ?? 0xFF4F46E5,
+      updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
+      deleted: j['deleted'] as bool? ?? false,
+      extra: _unknown(j, _known),
+    );
+  }
+}
+
+/// Erledigt-Haken für einen Termin aus einem Kalender-Abo (Google), Datei `done/<hash>.json`.
+/// Titel und Datum werden mitgespeichert, damit die Übersicht „Erledigt“ sie auch ohne Abo zeigt.
+/// Wird der Haken entfernt, bleibt die Datei mit `doneAt: null` stehen, damit der Abgleich es weitergibt.
+class ExternalDone {
+  ExternalDone({
+    required this.key,
+    required this.title,
+    required this.start,
+    this.allDay = true,
+    this.feedName = '',
+    this.doneAt,
+    DateTime? updatedAt,
+    Map<String, dynamic>? extra,
+  })  : updatedAt = updatedAt ?? DateTime.now(),
+        extra = extra ?? {};
+
+  static const _known = {'key', 'title', 'start', 'allDay', 'feedName', 'doneAt', 'updatedAt'};
+  final Map<String, dynamic> extra;
+  final String key;
+  final String title;
+  final DateTime start;
+  final bool allDay;
+  final String feedName;
+  DateTime? doneAt;
+  DateTime updatedAt;
+
+  Map<String, dynamic> toJson() => {
+        ...extra,
+        'key': key,
+        'title': title,
+        'start': start.toUtc().toIso8601String(),
+        'allDay': allDay,
+        'feedName': feedName,
+        'doneAt': doneAt?.toUtc().toIso8601String(),
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+      };
+
+  static ExternalDone? fromJson(Map<String, dynamic> j) {
+    final key = j['key'];
+    if (key is! String || key.isEmpty) return null;
+    return ExternalDone(
+      key: key,
+      title: j['title'] as String? ?? '',
+      start: DateTime.tryParse(j['start'] as String? ?? '')?.toLocal() ?? DateTime.now(),
+      allDay: j['allDay'] as bool? ?? true,
+      feedName: j['feedName'] as String? ?? '',
+      doneAt: DateTime.tryParse(j['doneAt'] as String? ?? '')?.toLocal(),
+      updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
+      extra: _unknown(j, _known),
     );
   }
 }

@@ -9,6 +9,7 @@ import '../models.dart';
 import '../store.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../linux_desktop.dart';
+import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
 
@@ -589,14 +590,19 @@ class _TagSettings extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Umbenennen oder Löschen wirkt auf alle Ideen mit diesem Tag.', style: TextStyle(fontSize: 13, color: p.muted)),
+        Text('Umbenennen oder Löschen wirkt auf alle Ideen mit diesem Tag. Ein Tipp auf den Farbpunkt wählt die Farbe.',
+            style: TextStyle(fontSize: 13, color: p.muted)),
         const SizedBox(height: 8),
         for (final t in tags.entries)
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.sell_outlined, size: 18, color: p.muted),
-            title: Text('#${t.key}'),
+            leading: IconButton(
+              tooltip: 'Farbe wählen',
+              onPressed: () => pickTagColor(context, t.key),
+              icon: TagColorDot(tag: t.key, size: 18),
+            ),
+            title: Text('#${t.key}', style: TextStyle(color: tagColorOf(context, t.key))),
             subtitle: Text(t.value == 1 ? '1 Idee' : '${t.value} Ideen'),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -41,6 +42,8 @@ bool isImageFile(String name) => imageExtensions.contains(p.extension(name).toLo
 ///   `entries/<id>/entry.json`
 ///   `entries/<id>/files/<dateiname>`
 ///   `events/<id>.json`
+///   `tags/<hash>.json`   (Tag-Farben)
+///   `done/<hash>.json`   (Erledigt-Haken für Google-/Abo-Termine)
 class AppStore extends ChangeNotifier {
   late Directory root;
   late Directory cacheDir;
@@ -56,6 +59,8 @@ class AppStore extends ChangeNotifier {
   final Map<String, IdeaCategory> _categories = {};
   final Map<String, Entry> _entries = {};
   final Map<String, CalEvent> _events = {};
+  final Map<String, TagStyle> _tagStyles = {};
+  final Map<String, ExternalDone> _externalDone = {};
   List<ExternalEvent> externalEvents = [];
   DateTime? lastFeedRefresh;
   String? feedError;
@@ -117,7 +122,7 @@ class AppStore extends ChangeNotifier {
     prefs = await SharedPreferences.getInstance();
     root = Directory(p.join(await _documentsPath(), 'Ideenablage'));
     cacheDir = Directory(p.join((await getApplicationSupportDirectory()).path, 'ics_cache'));
-    for (final d in ['categories', 'entries', 'events']) {
+    for (final d in ['categories', 'entries', 'events', 'tags', 'done']) {
       await Directory(p.join(root.path, d)).create(recursive: true);
     }
     await cacheDir.create(recursive: true);
@@ -146,13 +151,17 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Liest alle Daten neu von der Platte (z. B. nach dem Sync).
+  /// Erst alles einlesen, dann auf einmal austauschen: so sieht die Oberfläche nie halb leere Daten
+  /// (vorher flackerte der Mini-Kalender beim Aktualisieren).
   Future<void> reload() async {
-    _categories.clear();
-    _entries.clear();
-    _events.clear();
+    final categories = <String, IdeaCategory>{};
+    final entries = <String, Entry>{};
+    final events = <String, CalEvent>{};
+    final tagStyles = <String, TagStyle>{};
+    final externalDone = <String, ExternalDone>{};
     await for (final f in Directory(p.join(root.path, 'categories')).list()) {
       final c = await _readJson(f, IdeaCategory.fromJson);
-      if (c != null) _categories[c.id] = c;
+      if (c != null) categories[c.id] = c;
     }
     await for (final d in Directory(p.join(root.path, 'entries')).list()) {
       if (d is! Directory) continue;
@@ -163,12 +172,41 @@ class AppStore extends ChangeNotifier {
         e.files = await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()
           ..sort();
       }
-      _entries[e.id] = e;
+      entries[e.id] = e;
     }
     await for (final f in Directory(p.join(root.path, 'events')).list()) {
       final ev = await _readJson(f, CalEvent.fromJson);
-      if (ev != null) _events[ev.id] = ev;
+      if (ev != null) events[ev.id] = ev;
     }
+    final tagsDir = Directory(p.join(root.path, 'tags'));
+    if (await tagsDir.exists()) {
+      await for (final f in tagsDir.list()) {
+        final t = await _readJson(f, TagStyle.fromJson);
+        if (t != null) tagStyles[t.name] = t;
+      }
+    }
+    final doneDir = Directory(p.join(root.path, 'done'));
+    if (await doneDir.exists()) {
+      await for (final f in doneDir.list()) {
+        final d = await _readJson(f, ExternalDone.fromJson);
+        if (d != null) externalDone[d.key] = d;
+      }
+    }
+    _categories
+      ..clear()
+      ..addAll(categories);
+    _entries
+      ..clear()
+      ..addAll(entries);
+    _events
+      ..clear()
+      ..addAll(events);
+    _tagStyles
+      ..clear()
+      ..addAll(tagStyles);
+    _externalDone
+      ..clear()
+      ..addAll(externalDone);
     await _mergeDuplicateCategories();
     notifyListeners();
   }
@@ -348,6 +386,11 @@ class AppStore extends ChangeNotifier {
       await saveEntry(e);
     }
     if (filter.tags.remove(from)) filter.tags.add(t);
+    final color = tagColor(from);
+    if (color != null) {
+      if (tagColor(t) == null) await setTagColor(t, color);
+      await setTagColor(from, null);
+    }
     notifyListeners();
   }
 
@@ -357,8 +400,32 @@ class AppStore extends ChangeNotifier {
       await removeTag(e, tag);
     }
     filter.tags.remove(tag);
+    if (tagColor(tag) != null) await setTagColor(tag, null);
     notifyListeners();
   }
+
+  // ---- Tag-Farben ----
+  /// Gewählte Farbe eines Tags, null = Standard (neutral).
+  int? tagColor(String tag) {
+    final s = _tagStyles[tag];
+    return s == null || s.deleted ? null : s.color;
+  }
+
+  /// Setzt die Farbe eines Tags; null entfernt sie wieder.
+  Future<void> setTagColor(String tag, int? color) async {
+    final name = normalizeTag(tag);
+    if (name.isEmpty) return;
+    final old = _tagStyles[name];
+    if (color == null && (old == null || old.deleted)) return;
+    final s = TagStyle(name: name, color: color ?? old!.color, deleted: color == null, extra: old?.extra);
+    _tagStyles[name] = s;
+    await _writeJson(p.join(root.path, 'tags', '${_fileKey(name)}.json'), s.toJson());
+    _changed();
+    notifyListeners();
+  }
+
+  /// Kurzer, dateinamentauglicher Schlüssel (Tags und iCal-UIDs können beliebige Zeichen enthalten).
+  static String _fileKey(String s) => sha1.convert(utf8.encode(s)).toString();
 
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
 
@@ -475,6 +542,64 @@ class AppStore extends ChangeNotifier {
     await saveEvent(ev);
   }
 
+  // ---- Erledigt ----
+  Future<void> setEntryDone(Entry e, bool done) async {
+    if (e.done == done) return;
+    e.doneAt = done ? DateTime.now() : null;
+    await saveEntry(e);
+  }
+
+  Future<void> setEventDone(CalEvent ev, bool done) async {
+    if (ev.done == done) return;
+    ev.doneAt = done ? DateTime.now() : null;
+    await saveEvent(ev);
+  }
+
+  /// Hakt einen Kalender-Eintrag ab (Termin, Erinnerung/Idee oder Abo-Termin).
+  Future<void> setItemDone(DayItem it, bool done) async {
+    if (it.event != null) return setEventDone(it.event!, done);
+    if (it.external != null) return setExternalDone(it.external!, done);
+    if (it.entry != null) return setEntryDone(it.entry!, done);
+  }
+
+  bool isExternalDone(String key) => _externalDone[key]?.doneAt != null;
+
+  Future<void> setExternalDone(ExternalEvent x, bool done) => setExternalDoneByKey(
+      x.key, done, title: x.title, start: x.start, allDay: x.allDay, feedName: x.feed.name);
+
+  Future<void> setExternalDoneByKey(String key, bool done,
+      {String? title, DateTime? start, bool? allDay, String? feedName}) async {
+    if (key.isEmpty || isExternalDone(key) == done) return;
+    final old = _externalDone[key];
+    final d = ExternalDone(
+      key: key,
+      title: title ?? old?.title ?? '',
+      start: start ?? old?.start ?? DateTime.now(),
+      allDay: allDay ?? old?.allDay ?? true,
+      feedName: feedName ?? old?.feedName ?? '',
+      doneAt: done ? DateTime.now() : null,
+      extra: old?.extra,
+    );
+    _externalDone[key] = d;
+    await _writeJson(p.join(root.path, 'done', '${_fileKey(key)}.json'), d.toJson());
+    _changed();
+    notifyListeners();
+  }
+
+  /// Alles Abgehakte, das zuletzt Erledigte zuerst.
+  List<DoneItem> get doneItems {
+    final out = <DoneItem>[
+      for (final e in entries)
+        if (e.doneAt != null) DoneItem(e.doneAt!, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e),
+      for (final ev in events)
+        if (ev.doneAt != null) DoneItem(ev.doneAt!, ev.title.isEmpty ? 'Termin' : ev.title, event: ev),
+      for (final d in _externalDone.values)
+        if (d.doneAt != null) DoneItem(d.doneAt!, d.title.isEmpty ? 'Termin' : d.title, external: d),
+    ];
+    out.sort((a, b) => b.doneAt.compareTo(a.doneAt));
+    return out;
+  }
+
   // ---- Feiertage ----
   final Map<int, List<Holiday>> _holidayCache = {};
   List<Holiday> holidays(int year) => _holidayCache.putIfAbsent(year, () => holidaysFor(year, bundesland));
@@ -546,23 +671,27 @@ class AppStore extends ChangeNotifier {
       if (same(h.date)) items.add(DayItem(DayItemKind.holiday, h.name, official: h.official));
     }
     for (final ev in events) {
-      if (same(ev.start)) items.add(DayItem(DayItemKind.event, ev.title, event: ev, time: ev.allDay ? null : ev.start));
+      if (same(ev.start)) items.add(DayItem(DayItemKind.event, ev.title, event: ev, time: ev.allDay ? null : ev.start, done: ev.done));
     }
     for (final ex in externalEvents) {
       final endDay = ex.allDay && ex.end != null ? ex.end!.subtract(const Duration(days: 1)) : ex.start;
       final d0 = DateTime(ex.start.year, ex.start.month, ex.start.day);
       final d1 = DateTime(endDay.year, endDay.month, endDay.day);
       if (!day.isBefore(d0) && !day.isAfter(d1)) {
-        items.add(DayItem(DayItemKind.external, ex.title, external: ex, time: ex.allDay ? null : ex.start));
+        items.add(DayItem(DayItemKind.external, ex.title,
+            external: ex, time: ex.allDay ? null : ex.start, done: isExternalDone(ex.key)));
       }
     }
     for (final e in entries) {
       if (e.reminderAt != null && same(e.reminderAt!)) {
-        items.add(DayItem(DayItemKind.reminder, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e, time: e.reminderAt));
+        items.add(DayItem(DayItemKind.reminder, e.title.isEmpty ? 'Ohne Titel' : e.title,
+            entry: e, time: e.reminderAt, done: e.done));
       }
     }
     for (final e in entries) {
-      if (same(e.createdAt)) items.add(DayItem(DayItemKind.idea, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e));
+      if (same(e.createdAt)) {
+        items.add(DayItem(DayItemKind.idea, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e, done: e.done));
+      }
     }
     return items;
   }
@@ -573,7 +702,8 @@ enum ThemeModeSetting { system, light, dark }
 enum DayItemKind { holiday, event, external, reminder, idea }
 
 class DayItem {
-  DayItem(this.kind, this.label, {this.entry, this.event, this.external, this.time, this.official = true});
+  DayItem(this.kind, this.label,
+      {this.entry, this.event, this.external, this.time, this.official = true, this.done = false});
   final DayItemKind kind;
   final String label;
   final Entry? entry;
@@ -581,4 +711,24 @@ class DayItem {
   final ExternalEvent? external;
   final DateTime? time;
   final bool official;
+
+  /// Abgehakt (Feiertage können nicht erledigt werden).
+  final bool done;
+
+  /// Kann abgehakt werden: eigene Termine, Erinnerungen/Ideen und Abo-Termine mit iCal-UID.
+  bool get checkable => switch (kind) {
+        DayItemKind.holiday => false,
+        DayItemKind.external => external!.key.isNotEmpty,
+        _ => true,
+      };
+}
+
+/// Eintrag der Übersicht „Erledigt“.
+class DoneItem {
+  DoneItem(this.doneAt, this.label, {this.entry, this.event, this.external});
+  final DateTime doneAt;
+  final String label;
+  final Entry? entry;
+  final CalEvent? event;
+  final ExternalDone? external;
 }
