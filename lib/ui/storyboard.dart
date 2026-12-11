@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' show PointMode;
+import 'dart:ui' as ui show Image, ImageShader;
+import 'dart:ui' show PictureRecorder, TileMode;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../linux_desktop.dart';
 import '../main.dart';
 import '../models.dart';
 import '../store.dart';
@@ -75,12 +77,116 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   /// Zeichnet nur die Fläche neu (beim Ziehen und Zoomen), nicht Werkzeugleiste und Seitenleiste.
   final _tick = ValueNotifier<int>(0);
-  void _redraw() => _tick.value++;
+  Timer? _tickTimer;
+  DateTime _lastTick = DateTime(2000);
+
+  void _redraw() {
+    // Ohne Grafikkarte höchstens 30 Bilder pro Sekunde beim Ziehen: halbiert die Last, bleibt flüssig.
+    if (!_softwareRendering) {
+      _tick.value++;
+      return;
+    }
+    if (_tickTimer?.isActive ?? false) return;
+    final wait = const Duration(milliseconds: 33) - DateTime.now().difference(_lastTick);
+    if (wait <= Duration.zero) {
+      _lastTick = DateTime.now();
+      _tick.value++;
+    } else {
+      _tickTimer = Timer(wait, () {
+        if (!mounted) return;
+        _lastTick = DateTime.now();
+        _tick.value++;
+      });
+    }
+  }
+
+  bool get _softwareRendering => LinuxDesktop.softwareRendering;
 
   /// Fertige Karten-Widgets: unveränderte Karten werden beim Ziehen nicht neu aufgebaut.
   final Map<String, (Object, Widget)> _cardCache = {};
 
   AppStore? _store;
+
+  // ---- Schnelles Zeichnen beim Verschieben ----
+  // Ohne Grafikkarte (Software-Zeichnen) ist jedes neu gezeichnete Board teuer. Während des
+  // Verschiebens/Zoomens wird das Board deshalb einmal als Bild festgehalten und nur dieses Bild
+  // bewegt. Was gerade gezogen wird (Karten, Abschnitt), bleibt lebendig darüber.
+  final _staticKey = GlobalKey();
+  ui.Image? _snap;
+  Rect _snapRect = Rect.zero; // Bereich des Bildes in Board-Koordinaten
+  double _snapZoom = 1;
+  bool _fast = false;
+  bool _capturePending = false;
+  Set<String> _movingCards = const {};
+  Set<String> _movingGroups = const {};
+  Timer? _wheelEnd;
+
+  void _beginFast({Set<String> cards = const {}, Set<String> groups = const {}}) {
+    _fast = true;
+    _movingCards = cards;
+    _movingGroups = groups;
+    _dropSnap();
+    _scheduleCapture();
+  }
+
+  void _endFast() {
+    if (!_fast) return;
+    _fast = false;
+    _wheelEnd?.cancel();
+    _movingCards = const {};
+    _movingGroups = const {};
+    _dropSnap();
+    _redraw();
+  }
+
+  void _dropSnap() {
+    _snap?.dispose();
+    _snap = null;
+  }
+
+  /// Nach dem nächsten Bild (ohne die bewegten Teile) das Board festhalten.
+  void _scheduleCapture() {
+    if (_capturePending) return;
+    _capturePending = true;
+    _redraw();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _capturePending = false;
+      if (!mounted || !_fast) return;
+      final ro = _staticKey.currentContext?.findRenderObject();
+      if (ro is! _RenderSnapBoundary || ro.debugNeedsPaint) {
+        _scheduleCapture();
+        return;
+      }
+      // Sichtbarer Bereich plus einen halben Bildschirm Rand in jede Richtung.
+      final view = Offset.zero & ro.size;
+      final region = view.inflate(math.max(view.width, view.height) * .5);
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final ratio = math.min(dpr, math.sqrt(12e6 / (region.width * region.height)));
+      final img = ro.capture(region, ratio);
+      if (img == null) return;
+      _dropSnap();
+      _snap = img;
+      _snapZoom = zoom;
+      _snapRect = Rect.fromLTRB(
+        (region.left - pan.dx) / zoom,
+        (region.top - pan.dy) / zoom,
+        (region.right - pan.dx) / zoom,
+        (region.bottom - pan.dy) / zoom,
+      );
+      _redraw();
+    });
+  }
+
+  /// Beim Verschieben/Zoomen: Reicht das festgehaltene Bild nicht mehr, neu festhalten.
+  void _checkSnap() {
+    if (!_fast || _snap == null) return;
+    final view = Rect.fromLTWH(-pan.dx / zoom, -pan.dy / zoom, canvasSize.width / zoom, canvasSize.height / zoom);
+    final ratio = zoom / _snapZoom;
+    if (!_snapRect.contains(view.topLeft) || !_snapRect.contains(view.bottomRight) || ratio > 1.6 || ratio < .6) {
+      _dropSnap();
+      _scheduleCapture();
+    }
+  }
 
   @override
   void initState() {
@@ -105,6 +211,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final store = _store;
     if (store != null) store.commitBoards().whenComplete(store.sync.editorClosed);
     focus.dispose();
+    _wheelEnd?.cancel();
+    _tickTimer?.cancel();
+    _snap?.dispose();
     _tick.dispose();
     super.dispose();
   }
@@ -206,6 +315,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
       _endDrag(b, cancel: true);
       final ps = pointers.values.toList();
       pinchDist = (ps[0] - ps[1]).distance;
+      _beginFast();
       pinchZoom = zoom;
       pinchMid = (ps[0] + ps[1]) / 2;
       pinchPan = pan;
@@ -238,6 +348,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
       final anchor = (pinchMid! - pinchPan!) / pinchZoom!;
       zoom = z;
       pan = mid - anchor * z;
+      _checkSnap();
       _redraw();
       return;
     }
@@ -252,6 +363,20 @@ class _StoryboardPageState extends State<StoryboardPage> {
         sel.add(d.id!);
         panelOpen = false;
       });
+    }
+    if (!d.moved) {
+      switch (d.kind) {
+        case _DragKind.pan:
+          _beginFast();
+        case _DragKind.card when !connect:
+          final ids = sel.contains(d.id) ? {...sel} : {d.id!};
+          _beginFast(cards: ids, groups: {?d.home});
+        case _DragKind.group || _DragKind.resize:
+          final g = b.group(d.id!)!;
+          _beginFast(cards: {for (final c in b.membersOf(g)) c.id}, groups: {g.id});
+        default:
+          break;
+      }
     }
     d.moved = true;
     final delta = screen / zoom;
@@ -306,6 +431,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     }
 
     apply();
+    if (d.kind == _DragKind.pan) _checkSnap();
     // Nur die Fläche neu zeichnen (auch der Hinweis „Weiter ziehen …“ steht dort).
     _redraw();
   }
@@ -319,6 +445,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   void _endDrag(Board b, {bool cancel = false}) {
     final d = drag;
     drag = null;
+    if (pointers.length < 2 && _wheelEnd?.isActive != true) _endFast();
     if (d == null) return;
     final store = AppScope.of(context);
     if (resist != null) {
@@ -422,6 +549,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
       zoom = (zoom * math.pow(0.999, e.scrollDelta.dy)).clamp(0.25, 2.5).toDouble();
       pan = e.localPosition - anchor * zoom;
     }
+    // Mausrad: schnell zeichnen, bis es kurz still ist.
+    if (!_fast) _beginFast();
+    _wheelEnd?.cancel();
+    _wheelEnd = Timer(const Duration(milliseconds: 250), () {
+      if (drag == null && pointers.length < 2) _endFast();
+    });
+    _checkSnap();
     _redraw();
   }
 
@@ -872,12 +1006,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
                             child: IgnorePointer(
                               child: ValueListenableBuilder(
                                 valueListenable: _tick,
-                                builder: (context, _, _) => Transform(
-                                  transform: Matrix4.identity()
-                                    ..translateByDouble(pan.dx, pan.dy, 0, 1)
-                                    ..scaleByDouble(zoom, zoom, 1, 1),
-                                  child: Stack(clipBehavior: Clip.none, children: _layer(b, store, p)),
-                                ),
+                                builder: (context, _, _) => _content(b, store, p),
                               ),
                             ),
                           ),
@@ -928,7 +1057,43 @@ class _StoryboardPageState extends State<StoryboardPage> {
     );
   }
 
-  List<Widget> _layer(Board b, AppStore store, Palette p) {
+  Widget _content(Board b, AppStore store, Palette p) {
+    final parts = _layer(b, store, p);
+    final m = Matrix4.identity()
+      ..translateByDouble(pan.dx, pan.dy, 0, 1)
+      ..scaleByDouble(zoom, zoom, 1, 1);
+    Widget layer(List<Widget> children) => Transform(
+      transform: m,
+      child: Stack(clipBehavior: Clip.none, children: children),
+    );
+    final snap = _snap;
+    final staticPart = snap != null
+        ? Transform(
+            transform: m,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned.fromRect(
+                  rect: _snapRect,
+                  child: RawImage(image: snap, fit: BoxFit.fill, filterQuality: FilterQuality.low),
+                ),
+              ],
+            ),
+          )
+        : _SnapBoundary(key: _staticKey, child: layer(parts.static));
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (parts.lower.isNotEmpty) layer(parts.lower),
+        staticPart,
+        if (parts.upper.isNotEmpty) layer(parts.upper),
+      ],
+    );
+  }
+
+  /// Bestandteile der Fläche: [lower] bewegte Abschnitte, [static] alles Ruhende, [upper] bewegte
+  /// Karten und ihre Linien. Ohne Ziehen liegt alles in [static].
+  ({List<Widget> lower, List<Widget> static, List<Widget> upper}) _layer(Board b, AppStore store, Palette p) {
     // Einmal pro Bild ausrechnen, in welchem Abschnitt jede Karte liegt (statt für jede Karte und
     // jeden Abschnitt immer wieder alle durchzugehen).
     final groupOf = <String, BoardGroup?>{for (final c in b.cards) c.id: b.groupAt(c)};
@@ -942,18 +1107,21 @@ class _StoryboardPageState extends State<StoryboardPage> {
       return g != null && g.collapsed ? g.pillRect : c.rect;
     }
 
-    final out = <Widget>[];
+    final lower = <Widget>[], out = <Widget>[], upper = <Widget>[];
     for (final g in b.groups) {
-      out.add(_GroupView(group: g, selected: selGroup == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0));
+      (_movingGroups.contains(g.id) ? lower : out).add(
+        _GroupView(group: g, selected: selGroup == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0),
+      );
     }
-    final segments = <(BoardLine, Offset, Offset)>[];
+    final segments = <(BoardLine, Offset, Offset)>[], movingSegments = <(BoardLine, Offset, Offset)>[];
     for (final l in b.lines) {
       final a = cardById[l.from], c = cardById[l.to];
       if (a == null || c == null) continue;
       final ga = groupOf[a.id], gc = groupOf[c.id];
       if (ga != null && ga.collapsed && ga.id == gc?.id) continue;
       final ra = visible(a), rc = visible(c);
-      segments.add((l, edgePoint(ra, rc.center), edgePoint(rc, ra.center)));
+      final moving = _movingCards.contains(a.id) || _movingCards.contains(c.id);
+      (moving ? movingSegments : segments).add((l, edgePoint(ra, rc.center), edgePoint(rc, ra.center)));
     }
     out.add(
       Positioned(
@@ -962,11 +1130,20 @@ class _StoryboardPageState extends State<StoryboardPage> {
         child: CustomPaint(size: Size.zero, painter: _LinesPainter(segments, selLine, p)),
       ),
     );
-    for (final (l, a, c) in segments) {
+    if (movingSegments.isNotEmpty) {
+      upper.add(
+        Positioned(
+          left: 0,
+          top: 0,
+          child: CustomPaint(size: Size.zero, painter: _LinesPainter(movingSegments, selLine, p)),
+        ),
+      );
+    }
+    for (final (l, a, c) in [...segments, ...movingSegments]) {
       if (l.label.trim().isEmpty) continue;
       final col = p.category(l.color);
       final mid = (a + c) / 2;
-      out.add(
+      (movingSegments.any((x) => x.$1 == l) ? upper : out).add(
         Positioned(
           left: mid.dx,
           top: mid.dy,
@@ -1010,10 +1187,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
         );
         _cardCache[c.id] = (signature, child);
       }
-      out.add(Positioned(left: c.x, top: c.y, child: child));
+      (_movingCards.contains(c.id) ? upper : out).add(Positioned(left: c.x, top: c.y, child: child));
     }
     _cardCache.removeWhere((id, _) => !seen.contains(id));
-    return out;
+    return (lower: lower, static: out, upper: upper);
   }
 
   Widget? _panel(Board b, AppStore store) {
@@ -1562,12 +1739,55 @@ class _LinesPainter extends CustomPainter {
   bool shouldRepaint(_LinesPainter o) => true;
 }
 
+/// RepaintBoundary, von der sich ein beliebiger Ausschnitt als Bild festhalten lässt
+/// (auch über den sichtbaren Bereich hinaus).
+class _SnapBoundary extends SingleChildRenderObjectWidget {
+  const _SnapBoundary({super.key, super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderSnapBoundary();
+}
+
+class _RenderSnapBoundary extends RenderRepaintBoundary {
+  ui.Image? capture(Rect region, double pixelRatio) {
+    final l = layer;
+    if (l is! OffsetLayer) return null;
+    try {
+      return l.toImageSync(region, pixelRatio: pixelRatio);
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /// Punkteraster im Hintergrund. Hört selbst auf Verschieben/Zoomen und malt alle Punkte
 /// in einem einzigen Aufruf (vorher: ein Aufruf pro Punkt, weit herausgezoomt über 10.000).
 class _DotsPainter extends CustomPainter {
   _DotsPainter(this.state, this.color) : super(repaint: state._tick);
   final _StoryboardPageState state;
   final Color color;
+
+  // Ein Kästchen mit einem Punkt, das als Muster über die Fläche gelegt wird: ein einziger
+  // Zeichenaufruf statt tausender Punkte (spart vor allem ohne Grafikkarte viel).
+  static ui.Image? _tile;
+  static (int, double, Color)? _tileKey;
+
+  static ui.Image _tileFor(int step, double r, Color color) {
+    final key = (step, r, color);
+    if (_tile != null && _tileKey == key) return _tile!;
+    final rec = PictureRecorder();
+    final canvas = Canvas(rec);
+    final paint = Paint()..color = color;
+    // Punkt in alle vier Ecken, damit er beim Kacheln ganz erscheint.
+    final e = step.toDouble();
+    for (final o in [Offset.zero, Offset(e, 0), Offset(0, e), Offset(e, e)]) {
+      canvas.drawCircle(o, r / 2, paint);
+    }
+    _tile?.dispose();
+    _tile = rec.endRecording().toImageSync(step, step);
+    _tileKey = key;
+    return _tile!;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1577,23 +1797,16 @@ class _DotsPainter extends CustomPainter {
       step *= 2;
     }
     final r = math.max(1.6, 2.4 * zoom);
-    final x0 = pan.dx % step, y0 = pan.dy % step;
-    final nx = (size.width - x0) ~/ step + 1, ny = (size.height - y0) ~/ step + 1;
-    final pts = Float32List(nx * ny * 2);
-    var i = 0;
-    for (var ix = 0; ix < nx; ix++) {
-      for (var iy = 0; iy < ny; iy++) {
-        pts[i++] = x0 + ix * step;
-        pts[i++] = y0 + iy * step;
-      }
-    }
-    canvas.drawRawPoints(
-      PointMode.points,
-      pts,
-      Paint()
-        ..color = color
-        ..strokeWidth = r
-        ..strokeCap = StrokeCap.round,
+    final px = step.round();
+    final tile = _tileFor(px, (r * 2).roundToDouble() / 2, color);
+    // Kachel auf den genauen Rasterabstand strecken, damit die Punkte zum Einrasten passen.
+    final k = step / px;
+    final m = Matrix4.identity()
+      ..translateByDouble(pan.dx % step, pan.dy % step, 0, 1)
+      ..scaleByDouble(k, k, 1, 1);
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()..shader = ui.ImageShader(tile, TileMode.repeated, TileMode.repeated, m.storage),
     );
   }
 

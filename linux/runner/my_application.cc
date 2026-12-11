@@ -149,6 +149,12 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
+  // Skia instead of Impeller: measured clearly less CPU per frame, above all
+  // when no graphics card is used (software rendering with llvmpipe).
+  // IDEENABLAGE_IMPELLER=1 switches back for comparison.
+  const gchar* impeller = g_getenv("IDEENABLAGE_IMPELLER");
+  fl_dart_project_set_enable_impeller(
+      project, impeller != nullptr && g_strcmp0(impeller, "1") == 0);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;

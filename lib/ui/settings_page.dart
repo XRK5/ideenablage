@@ -443,6 +443,23 @@ class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
             label: const Text('Mini-Kalender öffnen'),
           ),
         ),
+        if (LinuxDesktop.softwareRendering) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.orange.withValues(alpha: .12),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.orange.withValues(alpha: .5)),
+            ),
+            child: Text(
+              'Die App zeichnet gerade ohne Grafikkarte (Software-Zeichnen über „llvmpipe“). Das kostet viel '
+              'Rechenleistung, vor allem beim Verschieben im Storyboard. Meist fehlt der passende Grafiktreiber '
+              '(z. B. mesa bzw. nvidia-utils) oder er wird unter Wayland nicht gefunden.',
+              style: TextStyle(fontSize: 13, color: p.ink, height: 1.45),
+            ),
+          ),
+        ],
       ],
     );
   }
