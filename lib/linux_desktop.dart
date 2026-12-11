@@ -48,6 +48,24 @@ class LinuxDesktop {
     }
   }
 
+  // ---- Grafik ----
+  /// Zeichnet die App ohne Grafikkarte (Mesa-Software-Zeichner „llvmpipe“)? Dann sind seine
+  /// Arbeitsfäden im eigenen Prozess zu sehen. Erst nach dem ersten Bild aussagekräftig.
+  static bool? _software;
+  static bool get softwareRendering {
+    if (!isLinux) return false;
+    if (_software != null) return _software!;
+    try {
+      for (final t in Directory('/proc/self/task').listSync()) {
+        final name = File('${t.path}/comm').readAsStringSync().trim();
+        if (name.startsWith('llvmpipe') || name.startsWith('softpipe')) return _software = true;
+      }
+      return _software = false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ---- Starten ----
   /// Öffnet die große App. Ist sie schon offen, kommt ihr Fenster nach vorne.
   static Future<void> openMainApp() => _start([]);
