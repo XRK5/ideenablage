@@ -1,8 +1,9 @@
 # Arch-Paket aus dem fertigen Linux-Build.
-# Benutzung: Ideenablage-linux-x64.tar.gz aus dem Release neben diese Datei legen, dann
+# Normalerweise baut GitHub es automatisch für die Paketquelle (siehe README, „sudo pacman -Syu“).
+# Von Hand: Ideenablage-linux-x64.tar.gz aus dem Release neben diese Datei legen, dann
 #   makepkg -si
 pkgname=ideenablage
-pkgver=1.8.0
+pkgver=1.9.0
 pkgrel=1
 pkgdesc="Ideen sammeln mit Bildern und Dokumenten, dazu Kalender mit Erinnerungen"
 arch=('x86_64')
@@ -10,6 +11,8 @@ license=('custom')
 depends=('gtk3' 'libnotify')
 source=("Ideenablage-linux-x64.tar.gz")
 sha256sums=('SKIP')
+# Flutter-Bibliotheken nicht verändern, kein extra Debug-Paket.
+options=('!strip' '!debug')
 
 package() {
   install -dm755 "$pkgdir/opt/ideenablage"

@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../category_merge.dart';
@@ -23,7 +24,44 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
-  Section section = Section.board;
+  Section _section = Section.board;
+  Section get section => _section;
+
+  /// Wechsel zwischen den Bereichen merken, damit die Zurück-Taste dorthin zurückführt.
+  set section(Section s) {
+    if (s == _section) return;
+    _history.remove(s);
+    _history.add(_section);
+    _section = s;
+  }
+
+  final List<Section> _history = [];
+  DateTime _lastBack = DateTime(2000);
+
+  /// Zurück-Taste (Android): erst innerhalb der App zurück, auf der obersten Ebene erst beim zweiten Druck beenden.
+  void _back() {
+    if (section == Section.storyboard && (storyboardBackHandler?.call() ?? false)) return;
+    if (_history.isNotEmpty) {
+      setState(() => _section = _history.removeLast());
+      return;
+    }
+    if (section != Section.board || categoryId != null) {
+      setState(() {
+        _section = Section.board;
+        categoryId = null;
+      });
+      return;
+    }
+    final now = DateTime.now();
+    if (now.difference(_lastBack) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBack = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('Nochmal zurück zum Beenden'), duration: Duration(seconds: 2)));
+  }
   String? categoryId; // null = alle Ideen
   String? boardId; // gewähltes Storyboard
 
@@ -60,7 +98,15 @@ class _ShellState extends State<Shell> {
       });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _back();
+        },
+        child: _build(context),
+      );
+
+  Widget _build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 860;
     final body = switch (section) {
       Section.board => BoardPage(

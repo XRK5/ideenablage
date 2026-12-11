@@ -26,6 +26,10 @@ class _CalendarPageState extends State<CalendarPage> {
     final now = DateTime.now();
     month = DateTime(now.year, now.month);
     selected = DateTime(now.year, now.month, now.day);
+    // Kalender geöffnet: abonnierte Kalender auffrischen, falls sie älter als 30 Minuten sind.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppScope.of(context).refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
+    });
   }
 
   void _shift(int delta) => setState(() => month = DateTime(month.year, month.month + delta));

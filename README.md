@@ -20,8 +20,18 @@ tar xzf Ideenablage-linux-x64.tar.gz
 ./ideenablage/uninstall.sh    # entfernt die App, deine Daten bleiben
 ```
 
-Variante B, als pacman-Paket: `packaging/arch/PKGBUILD` und `Ideenablage-linux-x64.tar.gz` in einen Ordner legen,
-dann `makepkg -si`. Für ein Update `pkgver` in der PKGBUILD anpassen und erneut `makepkg -si`.
+Variante B, empfohlen: eigene pacman-Paketquelle. Einmal in `/etc/pacman.conf` ans Ende schreiben:
+```ini
+[ideenablage]
+SigLevel = Optional TrustAll
+Server = https://github.com/XRK5/ideenablage-arch/releases/download/repo
+```
+Dann `sudo pacman -Sy ideenablage`. Updates kommen danach ganz normal mit `sudo pacman -Syu`.
+Wer vorher Variante A benutzt hat, führt vorher einmal `uninstall.sh` aus.
+GitHub baut das Paket bei jedem Release selbst (Job `arch`, braucht das Secret `ARCH_REPO_TOKEN`).
+
+Variante C, von Hand: `packaging/arch/PKGBUILD` und `Ideenablage-linux-x64.tar.gz` in einen Ordner legen,
+dann `makepkg -si`.
 
 Benötigt `gtk3` und `libnotify` (meist schon installiert).
 
@@ -36,7 +46,8 @@ und auf `main` pushen. GitHub baut alles und legt das Release `v1.2.0` an.
 - Kalender: Anlagedatum der Ideen, eigene Termine, Feiertage je Bundesland (offline berechnet),
   Kalender-Abos per iCal-Link (z. B. Google Kalender, nur lesen)
 - Termine (eigene und aus Kalender-Abos) mit Ideen verknüpfen
-- Automatischer Dropbox-Abgleich beim Start und etwa 5 Sekunden nach dem Schließen einer Idee oder eines Termins
+- Automatischer Dropbox-Abgleich beim Start, etwa 5 Sekunden nach dem Schließen einer Idee oder eines Termins,
+  beim Verlassen der App und beim Speichern bzw. Verlassen des Storyboards (kein Zeittakt)
 - Erinnerungen als Benachrichtigung (Android auch bei geschlossener App, Linux während die App läuft)
 - Hell, dunkel oder wie das System
 

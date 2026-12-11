@@ -113,3 +113,70 @@ jobs:
           files: |
             Ideenablage.apk
             Ideenablage-linux-x64.tar.gz
+
+  # Eigene Arch-Paketquelle: Nach jedem Release wird ein pacman-Paket gebaut und im öffentlichen Repo
+  # XRK5/ideenablage-arch (Release „repo“) abgelegt. Dann reicht auf dem PC ein „sudo pacman -Syu“.
+  # Braucht das Secret ARCH_REPO_TOKEN (Token mit Schreibrecht auf dieses Repo), sonst wird übersprungen.
+  arch:
+    if: github.ref == 'refs/heads/main'
+    needs: [release]
+    runs-on: ubuntu-latest
+    env:
+      ARCH_REPO: XRK5/ideenablage-arch
+    steps:
+      - name: Zugang prüfen
+        id: check
+        env:
+          TOKEN: ${{ secrets.ARCH_REPO_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning::Kein ARCH_REPO_TOKEN hinterlegt, die Arch-Paketquelle wird nicht aktualisiert."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v5
+        if: steps.check.outputs.skip != 'true'
+      - uses: actions/download-artifact@v4
+        if: steps.check.outputs.skip != 'true'
+        with:
+          name: Ideenablage-Linux
+      - name: pacman-Paket bauen
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          VERSION=$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')
+          mkdir -p arch
+          cp packaging/arch/PKGBUILD Ideenablage-linux-x64.tar.gz arch/
+          sed -i "s/^pkgver=.*/pkgver=$VERSION/" arch/PKGBUILD
+          docker run --rm -v "$PWD/arch:/build" archlinux:latest bash -c '
+            set -e
+            pacman -Syu --noconfirm --needed base-devel >/dev/null
+            useradd -m builder
+            chown -R builder /build
+            cd /build
+            su builder -c "makepkg --nodeps --noconfirm"
+            repo-add ideenablage.db.tar.gz ./*.pkg.tar.zst
+            # GitHub-Releases kennen keine Verknüpfungen: echte Kopien unter den Namen, die pacman abruft.
+            rm -f ideenablage.db ideenablage.files
+            cp ideenablage.db.tar.gz ideenablage.db
+            cp ideenablage.files.tar.gz ideenablage.files
+            chmod -R a+rwX /build
+          '
+          ls -l arch
+      - name: In der Paketquelle veröffentlichen
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.ARCH_REPO_TOKEN }}
+        run: |
+          cd arch
+          PKG=$(ls ./*.pkg.tar.zst | head -1 | xargs basename)
+          gh release view repo -R "$ARCH_REPO" >/dev/null 2>&1 || \
+            gh release create repo -R "$ARCH_REPO" --title "Arch-Paketquelle" \
+              --notes "pacman-Paketquelle für Ideenablage. Einrichtung siehe README im App-Repo."
+          gh release upload repo -R "$ARCH_REPO" --clobber \
+            ideenablage.db ideenablage.db.tar.gz ideenablage.files ideenablage.files.tar.gz "$PKG"
+          # Ältere Pakete entfernen (die Paketliste kennt nur noch das neue).
+          for a in $(gh release view repo -R "$ARCH_REPO" --json assets -q '.assets[].name'); do
+            case "$a" in
+              *.pkg.tar.zst) [ "$a" != "$PKG" ] && gh release delete-asset repo "$a" -R "$ARCH_REPO" -y ;;
+            esac
+          done
+          echo "::notice::Arch-Paket $PKG veröffentlicht."

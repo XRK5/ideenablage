@@ -243,12 +243,13 @@ MyApplication* my_application_new(gboolean widget) {
   // The mini calendar gets its own name, so KDE can tell its window apart.
   g_set_prgname(widget ? WIDGET_CLASS : APPLICATION_ID);
 
-  // The main app runs only once: starting it again brings the open window to
-  // the front. The mini calendar runs on its own next to it.
+  // The main app and the mini calendar each run only once: starting one of
+  // them again brings its open window to the front. Both have their own
+  // application ID, so the mini calendar can run next to the main app.
   MyApplication* app = MY_APPLICATION(g_object_new(
-      my_application_get_type(), "application-id", APPLICATION_ID, "flags",
-      widget ? G_APPLICATION_NON_UNIQUE : G_APPLICATION_DEFAULT_FLAGS,
-      nullptr));
+      my_application_get_type(), "application-id",
+      widget ? WIDGET_CLASS : APPLICATION_ID, "flags",
+      G_APPLICATION_DEFAULT_FLAGS, nullptr));
   app->widget = widget;
   return app;
 }

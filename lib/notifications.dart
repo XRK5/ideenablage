@@ -84,41 +84,63 @@ class Reminders {
     return list;
   }
 
+  /// Was zuletzt geplant wurde: Nur wenn sich die Erinnerungen ändern, wird neu geplant
+  /// (nicht bei jeder Änderung irgendwo in der App).
+  String? _planned;
+  bool? _exact;
+
   Future<void> reschedule() async {
     if (!_ready || !Platform.isAndroid) return;
     try {
-      await _plugin.cancelAll();
       final now = DateTime.now();
+      final list = _upcoming().where((r) => r.$1.isAfter(now)).take(60).toList();
+      final signature = list.map((r) => '${r.$1.millisecondsSinceEpoch}|${r.$2}|${r.$3}').join('\n');
+      if (signature == _planned) return;
+      final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      // Pünktlich auf die Minute, auch im Energiesparmodus (Kalender-Apps dürfen das).
+      _exact ??= await android?.canScheduleExactNotifications() ?? false;
+      await _plugin.cancelAll();
       var id = 1;
-      for (final r in _upcoming().where((r) => r.$1.isAfter(now)).take(60)) {
+      for (final r in list) {
         await _plugin.zonedSchedule(
           id: id++,
           title: r.$2,
           body: r.$3,
           scheduledDate: tz.TZDateTime.from(r.$1, tz.local),
           notificationDetails: _details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          androidScheduleMode: _exact! ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
         );
       }
+      _planned = signature;
     } catch (e) {
       debugPrint('Planen fehlgeschlagen: $e');
     }
   }
 
+  DateTime? _lastCheck;
+  DateTime _lastSaved = DateTime(2000);
+
   Future<void> _checkDue() async {
     final now = DateTime.now();
     final lastMs = store.prefs.getInt('lastReminderCheck');
     // Nach längerer Pause höchstens 12 Stunden nachholen.
-    var last = lastMs == null ? now : DateTime.fromMillisecondsSinceEpoch(lastMs);
+    var last = _lastCheck ?? (lastMs == null ? now : DateTime.fromMillisecondsSinceEpoch(lastMs));
     final floor = now.subtract(const Duration(hours: 12));
     if (last.isBefore(floor)) last = floor;
     var id = 1000;
+    var shown = false;
     for (final r in _upcoming()) {
       if (r.$1.isAfter(last) && !r.$1.isAfter(now)) {
         await showNow(r.$2, r.$3, id: id++);
+        shown = true;
       }
     }
-    await store.prefs.setInt('lastReminderCheck', now.millisecondsSinceEpoch);
+    _lastCheck = now;
+    // Nicht alle 30 Sekunden die Einstellungsdatei schreiben: nur nach einer Erinnerung oder alle 10 Minuten.
+    if (shown || now.difference(_lastSaved) > const Duration(minutes: 10)) {
+      _lastSaved = now;
+      await store.prefs.setInt('lastReminderCheck', now.millisecondsSinceEpoch);
+    }
   }
 
   Future<void> showNow(String title, String body, {int id = 999}) async {

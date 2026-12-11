@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,8 +27,20 @@ Future<void> main(List<String> args) async {
   final reminders = Reminders(store);
   await reminders.init();
   runApp(App(store: store, reminders: reminders));
-  // App verschwindet (Handy: in den Hintergrund): Vorgemerktes noch abgleichen.
-  _lifecycle = AppLifecycleListener(onHide: store.sync.appPaused);
+  _lifecycle = AppLifecycleListener(
+    // App verschwindet (Handy: in den Hintergrund): offenes Storyboard speichern, Vorgemerktes noch abgleichen.
+    onHide: () async {
+      await store.commitBoards();
+      store.sync.appPaused();
+    },
+    // Zurück in der App: abonnierte Kalender auffrischen, wenn sie älter als 30 Minuten sind.
+    onShow: () => store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge),
+    // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
+    onExitRequested: () async {
+      await store.commitBoards();
+      return AppExitResponse.exit;
+    },
+  );
   WidgetsBinding.instance.addPostFrameCallback((_) => Intake(store, navigatorKey).start());
 }
 
@@ -56,9 +70,10 @@ class App extends StatelessWidget {
     return AppScope(
       store: store,
       reminders: reminders,
-      child: ListenableBuilder(
-        listenable: store,
-        builder: (context, _) => MaterialApp(
+      // Nur das Farbschema baut die ganze App neu auf, nicht jede kleine Änderung.
+      child: ValueListenableBuilder(
+        valueListenable: store.themeModeNotifier,
+        builder: (context, _, _) => MaterialApp(
           title: 'Ideenablage',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Palette.light),
