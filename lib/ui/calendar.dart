@@ -52,8 +52,10 @@ class _CalendarPageState extends State<CalendarPage> {
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(DateFormat('MMMM yyyy').format(month),
-            style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+        Text(
+          DateFormat('MMMM yyyy').format(month),
+          style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+        ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -65,11 +67,19 @@ class _CalendarPageState extends State<CalendarPage> {
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.sync),
               ),
-            IconButton.outlined(tooltip: 'Vorheriger Monat', onPressed: () => _shift(-1), icon: const Icon(Icons.chevron_left)),
+            IconButton.outlined(
+              tooltip: 'Vorheriger Monat',
+              onPressed: () => _shift(-1),
+              icon: const Icon(Icons.chevron_left),
+            ),
             const SizedBox(width: 6),
             OutlinedButton(onPressed: _today, child: const Text('Heute')),
             const SizedBox(width: 6),
-            IconButton.outlined(tooltip: 'Nächster Monat', onPressed: () => _shift(1), icon: const Icon(Icons.chevron_right)),
+            IconButton.outlined(
+              tooltip: 'Nächster Monat',
+              onPressed: () => _shift(1),
+              icon: const Icon(Icons.chevron_right),
+            ),
           ],
         ),
       ],
@@ -135,13 +145,17 @@ class _CalendarPageState extends State<CalendarPage> {
   }
 
   Widget _legend(Palette p, Color c, String label) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(width: 10, height: 10, decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3))),
-          const SizedBox(width: 6),
-          Text(label, style: TextStyle(fontSize: 13, color: p.muted)),
-        ],
-      );
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(3)),
+      ),
+      const SizedBox(width: 6),
+      Text(label, style: TextStyle(fontSize: 13, color: p.muted)),
+    ],
+  );
 }
 
 class _MonthGrid extends StatelessWidget {
@@ -170,7 +184,10 @@ class _MonthGrid extends StatelessWidget {
               Expanded(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
-                  child: Text(w, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted)),
+                  child: Text(
+                    w,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted),
+                  ),
                 ),
               ),
           ],
@@ -185,24 +202,26 @@ class _MonthGrid extends StatelessWidget {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 2),
-                      child: Builder(builder: (context) {
-                        final d = DateTime(start.year, start.month, start.day + w * 7 + i);
-                        final inMonth = d.month == month.month;
-                        final items = store.itemsOn(d);
-                        final isToday = d.year == now.year && d.month == now.month && d.day == now.day;
-                        final isSel = d == selected;
-                        final isHoliday = items.any((x) => x.kind == DayItemKind.holiday && x.official);
-                        return _DayCell(
-                          date: d,
-                          items: items,
-                          inMonth: inMonth,
-                          isToday: isToday,
-                          isSelected: isSel,
-                          isHoliday: isHoliday,
-                          compact: compact,
-                          onTap: () => onPick(d),
-                        );
-                      }),
+                      child: Builder(
+                        builder: (context) {
+                          final d = DateTime(start.year, start.month, start.day + w * 7 + i);
+                          final inMonth = d.month == month.month;
+                          final items = store.itemsOn(d);
+                          final isToday = d.year == now.year && d.month == now.month && d.day == now.day;
+                          final isSel = d == selected;
+                          final isHoliday = items.any((x) => x.kind == DayItemKind.holiday && x.official);
+                          return _DayCell(
+                            date: d,
+                            items: items,
+                            inMonth: inMonth,
+                            isToday: isToday,
+                            isSelected: isSel,
+                            isHoliday: isHoliday,
+                            compact: compact,
+                            onTap: () => onPick(d),
+                          );
+                        },
+                      ),
                     ),
                   ),
               ],
@@ -257,12 +276,14 @@ class _DayCell extends StatelessWidget {
                     height: 24,
                     alignment: Alignment.center,
                     decoration: isToday ? BoxDecoration(color: p.accent, shape: BoxShape.circle) : null,
-                    child: Text('${date.day}',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: isToday ? Colors.white : (inMonth ? p.ink : p.muted.withValues(alpha: .6)),
-                        )),
+                    child: Text(
+                      '${date.day}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: isToday ? Colors.white : (inMonth ? p.ink : p.muted.withValues(alpha: .6)),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 3),
                   if (compact)
@@ -274,7 +295,10 @@ class _DayCell extends StatelessWidget {
                           Container(
                             width: 6,
                             height: 6,
-                            decoration: BoxDecoration(color: p.kind(it.kind), shape: BoxShape.circle),
+                            decoration: BoxDecoration(
+                              color: it.done ? p.muted.withValues(alpha: .45) : itemColor(p, it),
+                              shape: BoxShape.circle,
+                            ),
                           ),
                       ],
                     )
@@ -296,14 +320,56 @@ class _DayCell extends StatelessWidget {
   }
 
   Widget _chip(Palette p, DayItem it) {
-    final c = it.kind == DayItemKind.external ? p.category(it.external!.feed.color) : p.kind(it.kind);
+    final c = it.done ? p.muted : itemColor(p, it);
     return Container(
       margin: const EdgeInsets.only(bottom: 2),
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
       width: double.infinity,
       decoration: BoxDecoration(color: c.withValues(alpha: .13), borderRadius: BorderRadius.circular(5)),
-      child: Text(it.label,
-          maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false, style: TextStyle(fontSize: 11, color: c, height: 1.3)),
+      child: Text(
+        it.label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 11,
+          color: c,
+          height: 1.3,
+          decoration: it.done ? TextDecoration.lineThrough : null,
+          decorationColor: c,
+        ),
+      ),
+    );
+  }
+}
+
+/// Farbe eines Kalender-Eintrags (Abo-Termine in der Farbe ihres Kalenders).
+Color itemColor(Palette p, DayItem it) =>
+    it.kind == DayItemKind.external ? p.category(it.external!.feed.color) : p.kind(it.kind);
+
+/// Runder Erledigt-Haken. Abgehakt: gefüllter Haken, sonst leerer Kreis.
+class DoneCheck extends StatelessWidget {
+  const DoneCheck({super.key, required this.done, required this.onChanged, this.size = 22});
+  final bool done;
+  final ValueChanged<bool> onChanged;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return IconButton(
+      tooltip: done ? 'Haken entfernen' : 'Als erledigt abhaken',
+      visualDensity: VisualDensity.compact,
+      onPressed: () => onChanged(!done),
+      icon: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 150),
+        child: Icon(
+          done ? Icons.check_circle : Icons.radio_button_unchecked,
+          key: ValueKey(done),
+          size: size,
+          color: done ? p.kind(DayItemKind.event) : p.muted,
+        ),
+      ),
     );
   }
 }
@@ -338,8 +404,10 @@ class _DayPanel extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(DateFormat('EEEE, d. MMMM').format(day),
-                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: p.ink)),
+            Text(
+              DateFormat('EEEE, d. MMMM').format(day),
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: p.ink),
+            ),
             const SizedBox(height: 12),
             if (items.isEmpty) Text('Nichts an diesem Tag.', style: TextStyle(fontSize: 14, color: p.muted)),
             for (final it in items)
@@ -363,7 +431,7 @@ class _DayPanel extends StatelessWidget {
                         width: 4,
                         height: 38,
                         decoration: BoxDecoration(
-                          color: it.kind == DayItemKind.external ? p.category(it.external!.feed.color) : p.kind(it.kind),
+                          color: it.done ? p.muted.withValues(alpha: .5) : itemColor(p, it),
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -375,16 +443,25 @@ class _DayPanel extends StatelessWidget {
                             Row(
                               children: [
                                 Flexible(
-                                  child: Text(it.label,
-                                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+                                  child: Text(
+                                    it.label,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: it.done ? p.muted : p.ink,
+                                      decoration: it.done ? TextDecoration.lineThrough : null,
+                                      decorationColor: p.muted,
+                                    ),
+                                  ),
                                 ),
                                 if (linkedIdeas(store, it).isNotEmpty)
                                   Padding(
                                     padding: const EdgeInsets.only(left: 6),
                                     child: Tooltip(
-                                      message: linkedIdeas(store, it)
-                                          .map((e) => e.title.isEmpty ? 'Ohne Titel' : e.title)
-                                          .join(', '),
+                                      message: linkedIdeas(
+                                        store,
+                                        it,
+                                      ).map((e) => e.title.isEmpty ? 'Ohne Titel' : e.title).join(', '),
                                       child: Icon(Icons.lightbulb_outline, size: 16, color: p.kind(DayItemKind.idea)),
                                     ),
                                   ),
@@ -395,13 +472,16 @@ class _DayPanel extends StatelessWidget {
                                 if (it.time != null) '${DateFormat('HH:mm').format(it.time!)} Uhr',
                                 it.kind == DayItemKind.external
                                     ? it.external!.feed.name
-                                    : (it.kind == DayItemKind.holiday && !it.official ? 'Gedenktag' : kindLabel[it.kind]!),
+                                    : (it.kind == DayItemKind.holiday && !it.official
+                                          ? 'Gedenktag'
+                                          : kindLabel[it.kind]!),
                               ].join(' · '),
                               style: TextStyle(fontSize: 12, color: p.muted),
                             ),
                           ],
                         ),
                       ),
+                      if (it.checkable) DoneCheck(done: it.done, onChanged: (v) => store.setItemDone(it, v)),
                     ],
                   ),
                 ),
@@ -451,9 +531,15 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('${dateLabel(x.start, x.allDay)} · ${x.feed.name}', style: TextStyle(fontSize: 14, color: p.muted)),
+                Text(
+                  '${dateLabel(x.start, x.allDay)} · ${x.feed.name}',
+                  style: TextStyle(fontSize: 14, color: p.muted),
+                ),
                 const SizedBox(height: 16),
-                Text('Verknüpfte Ideen', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+                Text(
+                  'Verknüpfte Ideen',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
+                ),
                 const SizedBox(height: 4),
                 if (linked.isEmpty) Text('Noch keine.', style: TextStyle(fontSize: 13, color: p.muted)),
                 for (final e in linked)
@@ -477,7 +563,9 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
                     label: const Text('Idee verknüpfen'),
                     onPressed: () async {
                       final e = await showDialog<Entry>(
-                          context: ctx, builder: (_) => EntryPicker(exclude: linked.map((e) => e.id).toSet()));
+                        context: ctx,
+                        builder: (_) => EntryPicker(exclude: linked.map((e) => e.id).toSet()),
+                      );
                       if (e != null) await store.linkExternal(x, e);
                     },
                   ),
@@ -500,7 +588,9 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
   final note = TextEditingController(text: existing?.note ?? '');
   var date = existing?.start ?? day ?? DateTime.now();
   var allDay = existing?.allDay ?? true;
-  var time = existing == null || existing.allDay ? const TimeOfDay(hour: 10, minute: 0) : TimeOfDay.fromDateTime(existing.start);
+  var time = existing == null || existing.allDay
+      ? const TimeOfDay(hour: 10, minute: 0)
+      : TimeOfDay.fromDateTime(existing.start);
   int? reminder = existing?.reminderMinutes;
 
   return showDialog(
@@ -509,7 +599,9 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
       builder: (ctx, setState) {
         Future<void> save() async {
           if (title.text.trim().isEmpty) return;
-          final start = allDay ? DateTime(date.year, date.month, date.day) : DateTime(date.year, date.month, date.day, time.hour, time.minute);
+          final start = allDay
+              ? DateTime(date.year, date.month, date.day)
+              : DateTime(date.year, date.month, date.day, time.hour, time.minute);
           if (existing != null) {
             existing
               ..title = title.text.trim()
@@ -520,8 +612,14 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
               ..entryIds = linked;
             await store.saveEvent(existing);
           } else {
-            await store.createEvent(title.text.trim(), start,
-                allDay: allDay, reminderMinutes: reminder, note: note.text, entryIds: linked);
+            await store.createEvent(
+              title.text.trim(),
+              start,
+              allDay: allDay,
+              reminderMinutes: reminder,
+              note: note.text,
+              entryIds: linked,
+            );
           }
           if (ctx.mounted) Navigator.pop(ctx);
         }
@@ -535,14 +633,22 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  TextField(controller: title, autofocus: true, decoration: const InputDecoration(labelText: 'Titel')),
+                  TextField(
+                    controller: title,
+                    autofocus: true,
+                    decoration: const InputDecoration(labelText: 'Titel'),
+                  ),
                   const SizedBox(height: 12),
                   OutlinedButton.icon(
                     icon: const Icon(Icons.event, size: 18),
                     label: Text(DateFormat('EEEE, d. MMMM yyyy').format(date)),
                     onPressed: () async {
                       final d = await showDatePicker(
-                          context: ctx, initialDate: date, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                        context: ctx,
+                        initialDate: date,
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime(2100),
+                      );
                       if (d != null) setState(() => date = d);
                     },
                   ),
@@ -555,7 +661,9 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
                   if (!allDay)
                     OutlinedButton.icon(
                       icon: const Icon(Icons.schedule, size: 18),
-                      label: Text('${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')} Uhr'),
+                      label: Text(
+                        '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')} Uhr',
+                      ),
                       onPressed: () async {
                         final t = await showTimePicker(context: ctx, initialTime: time);
                         if (t != null) setState(() => time = t);
@@ -573,14 +681,22 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
                   if (allDay && reminder != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text('Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.',
-                          style: TextStyle(fontSize: 12, color: Palette.of(ctx).muted)),
+                      child: Text(
+                        'Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.',
+                        style: TextStyle(fontSize: 12, color: Palette.of(ctx).muted),
+                      ),
                     ),
                   const SizedBox(height: 12),
-                  TextField(controller: note, maxLines: 3, decoration: const InputDecoration(labelText: 'Notiz (optional)')),
+                  TextField(
+                    controller: note,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Notiz (optional)'),
+                  ),
                   const SizedBox(height: 16),
-                  Text('Verknüpfte Ideen',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.of(ctx).ink)),
+                  Text(
+                    'Verknüpfte Ideen',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.of(ctx).ink),
+                  ),
                   const SizedBox(height: 4),
                   for (final id in linked)
                     if (store.entry(id) case final e? when !e.deleted)
@@ -604,7 +720,9 @@ Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? exi
                       label: const Text('Idee verknüpfen'),
                       onPressed: () async {
                         final e = await showDialog<Entry>(
-                            context: ctx, builder: (_) => EntryPicker(exclude: linked.toSet()));
+                          context: ctx,
+                          builder: (_) => EntryPicker(exclude: linked.toSet()),
+                        );
                         if (e != null) setState(() => linked = [...linked, e.id]);
                       },
                     ),

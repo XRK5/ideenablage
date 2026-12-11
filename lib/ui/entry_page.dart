@@ -257,6 +257,12 @@ class _EntryPageState extends State<EntryPage> {
       appBar: AppBar(
         title: const Text('Zurück zur Pinnwand', style: TextStyle(fontSize: 15)),
         actions: [
+          TextButton.icon(
+            onPressed: () => store.setEntryDone(e, !e.done),
+            icon: Icon(e.done ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: e.done ? Palette.of(context).kind(DayItemKind.event) : null),
+            label: Text(e.done ? 'Erledigt ${DateFormat('d.M.').format(e.doneAt!)}' : 'Erledigt'),
+          ),
           IconButton(
             tooltip: e.pinned ? 'Nicht mehr anheften' : 'Anheften (steht dann oben)',
             onPressed: () => store.togglePinned(e),
@@ -643,8 +649,11 @@ class _TagEditorState extends State<_TagEditor> {
             Icon(Icons.sell_outlined, size: 18, color: p.muted),
             for (final t in e.tags)
               InputChip(
-                label: Text('#$t'),
+                avatar: TagColorDot(tag: t, size: 12),
+                label: Text('#$t', style: TextStyle(color: tagColorOf(context, t))),
+                tooltip: 'Antippen: Farbe wählen',
                 visualDensity: VisualDensity.compact,
+                onPressed: () => pickTagColor(context, t),
                 onDeleted: () => store.removeTag(e, t),
                 deleteButtonTooltipMessage: 'Tag entfernen',
               ),

@@ -32,6 +32,18 @@ void main() {
     });
   });
 
+  group('KDE-Regel aus älterer Version', () {
+    test('Größe wird nicht mehr von KWin festgehalten, gemerkte Position bleibt', () {
+      const old = '[General]\ncount=1\nrules=ideenablage-minikalender\n\n[ideenablage-minikalender]\n'
+          'wmclass=de.ideenablage.widget\nposition=1500,80\npositionrule=4\nsize=380,560\nsizerule=4\n';
+      final out = applyKwinRule(old, LinuxDesktop.ruleKeepingPosition(old));
+      expect(out, isNot(contains('sizerule')));
+      expect(out, isNot(contains('size=380')));
+      expect(out, contains('position=1500,80'));
+      expect(kwinRuleSection(out)['positionrule'], '4');
+    });
+  });
+
   group('Dropbox-Speicher', () {
     test('Einzelkonto', () {
       final s = SpaceUsage.fromApi({

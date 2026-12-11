@@ -6,11 +6,12 @@ import '../models.dart';
 import '../store.dart';
 import 'board.dart';
 import 'calendar.dart';
+import 'done_page.dart';
 import 'settings_page.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
 
-enum Section { board, calendar, settings }
+enum Section { board, calendar, done, settings }
 
 /// Grundgerüst: Seitenleiste am PC, untere Navigationsleiste am Handy.
 class Shell extends StatefulWidget {
@@ -40,6 +41,7 @@ class _ShellState extends State<Shell> {
           openSettings: () => setState(() => section = Section.settings),
         ),
       Section.calendar => const CalendarPage(),
+      Section.done => const DonePage(),
       Section.settings => const SettingsPage(),
     };
 
@@ -70,6 +72,7 @@ class _ShellState extends State<Shell> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Pinnwand'),
           NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Kalender'),
+          NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt), label: 'Erledigt'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Einstellungen'),
         ],
       ),
@@ -129,6 +132,13 @@ class _Sidebar extends StatelessWidget {
             label: 'Kalender',
             selected: section == Section.calendar,
             onTap: () => onSection(Section.calendar),
+          ),
+          _NavTile(
+            icon: Icons.task_alt_outlined,
+            label: 'Erledigt',
+            selected: section == Section.done,
+            onTap: () => onSection(Section.done),
+            trailing: '${store.doneItems.length}',
           ),
           const SizedBox(height: 20),
           Padding(
