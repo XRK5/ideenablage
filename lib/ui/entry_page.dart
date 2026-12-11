@@ -9,8 +9,10 @@ import 'package:open_filex/open_filex.dart';
 import '../main.dart';
 import '../models.dart';
 import '../store.dart';
+import '../storyboard_model.dart';
 import 'board.dart';
 import 'calendar.dart';
+import 'storyboard.dart';
 import 'theme.dart';
 
 /// Ansicht und Bearbeitung eines Eintrags. Änderungen werden automatisch gespeichert.
@@ -187,6 +189,10 @@ class _EntryPageState extends State<EntryPage> {
         _LinksCard(entry: e),
         const SizedBox(height: 16),
         _EventsCard(entry: e),
+        if (store.boardsOfEntry(e.id).isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _BoardsCard(entry: e),
+        ],
         const SizedBox(height: 16),
         Card(
           child: Padding(
@@ -347,6 +353,59 @@ class _LinksCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Rückverweis: auf welchen Storyboards die Idee liegt. Ein Tipp öffnet das Board.
+class _BoardsCard extends StatelessWidget {
+  const _BoardsCard({required this.entry});
+  final Entry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final boards = store.boardsOfEntry(entry.id);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Liegt auf', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+            const SizedBox(height: 8),
+            for (final b in boards)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: Colors.transparent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: p.line)),
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.account_tree_outlined, color: p.accent),
+                    title: Text(b.name, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(_where(b), overflow: TextOverflow.ellipsis),
+                    onTap: () {
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                      storyboardRequest.value = b.id;
+                    },
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Name des Abschnitts, in dem die Karte liegt (oder „Storyboard“).
+  String _where(Board b) {
+    final names = <String>{};
+    for (final c in b.cards.where((c) => c.kind == CardKind.idea && c.entryId == entry.id)) {
+      final g = b.groupAt(c);
+      names.add(g == null ? 'Ohne Abschnitt' : (g.title.isEmpty ? 'Abschnitt' : g.title));
+    }
+    return names.join(', ');
   }
 }
 
