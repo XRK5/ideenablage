@@ -16,6 +16,7 @@ import 'entry_filter.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
+import 'storyboard_model.dart';
 import 'sync/sync_service.dart';
 
 const _uuid = Uuid();
@@ -44,6 +45,7 @@ bool isImageFile(String name) => imageExtensions.contains(p.extension(name).toLo
 ///   `events/<id>.json`
 ///   `tags/<hash>.json`   (Tag-Farben)
 ///   `done/<hash>.json`   (Erledigt-Haken für Google-/Abo-Termine)
+///   `boards/<id>.json`   (Storyboards)
 class AppStore extends ChangeNotifier {
   late Directory root;
   late Directory cacheDir;
@@ -61,6 +63,7 @@ class AppStore extends ChangeNotifier {
   final Map<String, CalEvent> _events = {};
   final Map<String, TagStyle> _tagStyles = {};
   final Map<String, ExternalDone> _externalDone = {};
+  final Map<String, Board> _boards = {};
   List<ExternalEvent> externalEvents = [];
   DateTime? lastFeedRefresh;
   String? feedError;
@@ -122,7 +125,7 @@ class AppStore extends ChangeNotifier {
     prefs = await SharedPreferences.getInstance();
     root = Directory(p.join(await _documentsPath(), 'Ideenablage'));
     cacheDir = Directory(p.join((await getApplicationSupportDirectory()).path, 'ics_cache'));
-    for (final d in ['categories', 'entries', 'events', 'tags', 'done']) {
+    for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
       await Directory(p.join(root.path, d)).create(recursive: true);
     }
     await cacheDir.create(recursive: true);
@@ -159,6 +162,7 @@ class AppStore extends ChangeNotifier {
     final events = <String, CalEvent>{};
     final tagStyles = <String, TagStyle>{};
     final externalDone = <String, ExternalDone>{};
+    final boards = <String, Board>{};
     await for (final f in Directory(p.join(root.path, 'categories')).list()) {
       final c = await _readJson(f, IdeaCategory.fromJson);
       if (c != null) categories[c.id] = c;
@@ -201,9 +205,19 @@ class AppStore extends ChangeNotifier {
     _events
       ..clear()
       ..addAll(events);
+    final boardsDir = Directory(p.join(root.path, 'boards'));
+    if (await boardsDir.exists()) {
+      await for (final f in boardsDir.list()) {
+        final b = await _readJson(f, Board.fromJson);
+        if (b != null) boards[b.id] = b;
+      }
+    }
     _tagStyles
       ..clear()
       ..addAll(tagStyles);
+    _boards
+      ..clear()
+      ..addAll(boards);
     _externalDone
       ..clear()
       ..addAll(externalDone);
@@ -540,6 +554,59 @@ class AppStore extends ChangeNotifier {
     if (!ev.entryIds.contains(e.id)) return;
     ev.entryIds = ev.entryIds.where((x) => x != e.id).toList();
     await saveEvent(ev);
+  }
+
+  // ---- Storyboard ----
+  List<Board> get boards => _boards.values.where((b) => !b.deleted).toList()
+    ..sort((a, b) => a.order != b.order ? a.order.compareTo(b.order) : a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  Board? board(String id) {
+    final b = _boards[id];
+    return b == null || b.deleted ? null : b;
+  }
+
+  String newId() => _uuid.v4();
+
+  Future<Board> createBoard(String name, BoardTemplate template) async {
+    final order = boards.isEmpty ? 0 : boards.map((b) => b.order).reduce((a, b) => a > b ? a : b) + 1;
+    final b = Board(id: newId(), name: name.trim().isEmpty ? 'Neues Board' : name.trim(), order: order,
+        groups: templateGroups(template, categoryColors, newId));
+    await saveBoard(b);
+    return b;
+  }
+
+  Future<void> saveBoard(Board b) async {
+    b.updatedAt = DateTime.now();
+    _boards[b.id] = b;
+    await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), b.toJson());
+    _changed();
+    notifyListeners();
+  }
+
+  /// Löschen hinterlässt eine Markierung, damit der Abgleich es weitergibt.
+  Future<void> deleteBoard(Board b) async {
+    b.deleted = true;
+    b.cards = [];
+    b.groups = [];
+    b.lines = [];
+    await saveBoard(b);
+  }
+
+  /// Boards, auf denen eine Idee liegt (für den Rückverweis in der Idee).
+  List<Board> boardsOfEntry(String entryId) =>
+      boards.where((b) => b.cards.any((c) => c.kind == CardKind.idea && c.entryId == entryId)).toList();
+
+  /// Macht aus einer Notizkarte eine Idee (erste Zeile = Titel, Rest = Text). Sie bleibt an ihrer Stelle.
+  Future<Entry> convertNoteToIdea(Board b, BoardCard c, {String? categoryId}) async {
+    final lines = c.text.trim().split('\n');
+    final e = Entry(id: newId(), categoryId: categoryId ?? (category(defaultWorldbuildingId)?.id ?? categories.first.id),
+        title: lines.first.trim(), text: lines.skip(1).join('\n').trim());
+    await saveEntry(e);
+    c.kind = CardKind.idea;
+    c.entryId = e.id;
+    c.text = '';
+    await saveBoard(b);
+    return e;
   }
 
   // ---- Erledigt ----

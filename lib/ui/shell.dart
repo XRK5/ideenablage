@@ -8,10 +8,11 @@ import 'board.dart';
 import 'calendar.dart';
 import 'done_page.dart';
 import 'settings_page.dart';
+import 'storyboard.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
 
-enum Section { board, calendar, done, settings }
+enum Section { board, calendar, storyboard, done, settings }
 
 /// Grundgerüst: Seitenleiste am PC, untere Navigationsleiste am Handy.
 class Shell extends StatefulWidget {
@@ -24,6 +25,34 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   Section section = Section.board;
   String? categoryId; // null = alle Ideen
+  String? boardId; // gewähltes Storyboard
+
+  @override
+  void initState() {
+    super.initState();
+    storyboardRequest.addListener(_onBoardRequest);
+  }
+
+  @override
+  void dispose() {
+    storyboardRequest.removeListener(_onBoardRequest);
+    super.dispose();
+  }
+
+  void _onBoardRequest() {
+    final id = storyboardRequest.value;
+    if (id == null) return;
+    storyboardRequest.value = null;
+    setState(() {
+      boardId = id;
+      section = Section.storyboard;
+    });
+  }
+
+  void _pickBoard(String? id) => setState(() {
+        boardId = id;
+        section = Section.storyboard;
+      });
 
   void _pickCategory(String? id) => setState(() {
         categoryId = id;
@@ -41,6 +70,7 @@ class _ShellState extends State<Shell> {
           openSettings: () => setState(() => section = Section.settings),
         ),
       Section.calendar => const CalendarPage(),
+      Section.storyboard => StoryboardPage(boardId: boardId, onBoard: (id) => setState(() => boardId = id)),
       Section.done => const DonePage(),
       Section.settings => const SettingsPage(),
     };
@@ -55,8 +85,10 @@ class _ShellState extends State<Shell> {
               child: _Sidebar(
                 section: section,
                 categoryId: categoryId,
+                boardId: boardId,
                 onSection: (s) => setState(() => section = s),
                 onCategory: _pickCategory,
+                onBoard: _pickBoard,
               ),
             ),
             Expanded(child: SafeArea(child: body)),
@@ -66,26 +98,40 @@ class _ShellState extends State<Shell> {
     }
     return Scaffold(
       body: SafeArea(child: body),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: NavigationBarTheme(
+        data: NavigationBarTheme.of(context).copyWith(
+            labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11, fontWeight: FontWeight.w500))),
+        child: NavigationBar(
         selectedIndex: section.index,
         onDestinationSelected: (i) => setState(() => section = Section.values[i]),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Pinnwand'),
           NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Kalender'),
+          NavigationDestination(icon: Icon(Icons.account_tree_outlined), selectedIcon: Icon(Icons.account_tree), label: 'Storyboard'),
           NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt), label: 'Erledigt'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Einstellungen'),
         ],
+        ),
       ),
     );
   }
 }
 
 class _Sidebar extends StatelessWidget {
-  const _Sidebar({required this.section, required this.categoryId, required this.onSection, required this.onCategory});
+  const _Sidebar({
+    required this.section,
+    required this.categoryId,
+    required this.boardId,
+    required this.onSection,
+    required this.onCategory,
+    required this.onBoard,
+  });
   final Section section;
   final String? categoryId;
+  final String? boardId;
   final ValueChanged<Section> onSection;
   final ValueChanged<String?> onCategory;
+  final ValueChanged<String?> onBoard;
 
   @override
   Widget build(BuildContext context) {
@@ -132,6 +178,13 @@ class _Sidebar extends StatelessWidget {
             label: 'Kalender',
             selected: section == Section.calendar,
             onTap: () => onSection(Section.calendar),
+          ),
+          _NavTile(
+            icon: Icons.account_tree_outlined,
+            label: 'Storyboard',
+            selected: section == Section.storyboard,
+            onTap: () => onBoard(boardId),
+            trailing: '${store.boards.length}',
           ),
           _NavTile(
             icon: Icons.task_alt_outlined,
