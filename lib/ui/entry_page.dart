@@ -40,9 +40,27 @@ class _EntryPageState extends State<EntryPage> {
       final e = store.entry(widget.entryId)!;
       title = TextEditingController(text: e.title);
       text = TextEditingController(text: e.text);
+      _knownTitle = e.title;
+      _knownText = e.text;
       _init = true;
       store.sync.editorOpened();
+    } else {
+      _takeOverRemote();
     }
+  }
+
+  /// Stand, den dieses Fenster zuletzt gesehen bzw. gespeichert hat.
+  String _knownTitle = '', _knownText = '';
+
+  /// Kam per Abgleich eine neuere Fassung vom anderen Gerät, wird sie übernommen, solange hier
+  /// nichts getippt wurde. Vorher überschrieb beim Schließen der alte Text die neue Fassung.
+  void _takeOverRemote() {
+    final e = entry;
+    if (e == null) return;
+    if (e.title != _knownTitle && title.text == _knownTitle) title.text = e.title;
+    if (e.text != _knownText && text.text == _knownText) text.text = e.text;
+    _knownTitle = e.title;
+    _knownText = e.text;
   }
 
   Entry? get entry => store.entry(widget.entryId);
@@ -55,9 +73,13 @@ class _EntryPageState extends State<EntryPage> {
   Future<void> _save() async {
     final e = entry;
     if (e == null || e.deleted) return;
+    // Nur speichern, was hier wirklich getippt wurde.
+    if (title.text == _knownTitle && text.text == _knownText) return;
     if (e.title == title.text && e.text == text.text) return;
     e.title = title.text;
     e.text = text.text;
+    _knownTitle = e.title;
+    _knownText = e.text;
     await store.saveEntry(e);
   }
 

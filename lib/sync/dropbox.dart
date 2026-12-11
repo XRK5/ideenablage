@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
@@ -86,7 +87,7 @@ class DropboxRemote implements Remote {
       'client_id': appKey,
     });
     if (res.statusCode != 200) {
-      throw DropboxException('Dropbox-Zugang ungültig, bitte in den Einstellungen neu verbinden.');
+      throw FatalSyncException('Dropbox-Zugang ungültig, bitte in den Einstellungen neu verbinden.');
     }
     final j = jsonDecode(res.body) as Map<String, dynamic>;
     _access = j['access_token'] as String;
@@ -140,6 +141,27 @@ class DropboxRemote implements Remote {
     return out;
   }
 
+  /// Verbindung schließen (wenn die Anmeldung wechselt).
+  void close() => _http.close();
+
+  @override
+  Future<void> downloadTo(String path, File target) async {
+    final req = http.Request('POST', Uri.parse('https://content.dropboxapi.com/2/files/download'))
+      ..headers.addAll({'Authorization': 'Bearer ${await _token()}', 'Dropbox-API-Arg': _headerJson({'path': path})});
+    final res = await _http.send(req);
+    if (res.statusCode != 200) {
+      await res.stream.drain<void>();
+      throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}');
+    }
+    final sink = target.openWrite();
+    try {
+      await res.stream.pipe(sink);
+    } catch (_) {
+      await sink.close();
+      rethrow;
+    }
+  }
+
   @override
   Future<List<int>> download(String path) async {
     final res = await _http.post(
@@ -150,19 +172,78 @@ class DropboxRemote implements Remote {
     return res.bodyBytes;
   }
 
+  /// Bis zu dieser Größe in einem Rutsch hochladen, darüber in Stücken (Dropbox erlaubt pro Anfrage höchstens 150 MB).
+  static const _single = 64 * 1024 * 1024;
+  static const _chunk = 32 * 1024 * 1024;
+
   @override
-  Future<String> upload(String path, List<int> bytes) async {
+  Future<String> upload(String path, File file) async {
+    final size = await file.length();
+    if (size <= _single) {
+      final req = http.StreamedRequest('POST', Uri.parse('https://content.dropboxapi.com/2/files/upload'))
+        ..contentLength = size
+        ..headers.addAll({
+          'Authorization': 'Bearer ${await _token()}',
+          'Content-Type': 'application/octet-stream',
+          'Dropbox-API-Arg': _headerJson({'path': path, 'mode': 'overwrite', 'mute': true}),
+        });
+      final sending = _http.send(req);
+      await req.sink.addStream(file.openRead());
+      await req.sink.close();
+      final res = await http.Response.fromStream(await sending);
+      if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen ($path): ${res.statusCode} ${res.body}');
+      return (jsonDecode(res.body) as Map<String, dynamic>)['content_hash'] as String;
+    }
+    // Große Datei (z. B. Video): in Stücken hochladen.
+    final raf = await file.open();
+    try {
+      var offset = 0;
+      String? session;
+      while (true) {
+        final bytes = await raf.read(_chunk);
+        final last = offset + bytes.length >= size;
+        if (session == null) {
+          final j = await _content('files/upload_session/start', {'close': false}, bytes);
+          session = j['session_id'] as String;
+        } else if (!last) {
+          await _content('files/upload_session/append_v2', {
+            'cursor': {'session_id': session, 'offset': offset},
+            'close': false,
+          }, bytes);
+        } else {
+          final j = await _content('files/upload_session/finish', {
+            'cursor': {'session_id': session, 'offset': offset},
+            'commit': {'path': path, 'mode': 'overwrite', 'mute': true},
+          }, bytes);
+          return j['content_hash'] as String;
+        }
+        offset += bytes.length;
+        if (last) {
+          // Erstes Stück war schon das letzte (kommt bei dieser Größe nicht vor).
+          final j = await _content('files/upload_session/finish', {
+            'cursor': {'session_id': session, 'offset': offset},
+            'commit': {'path': path, 'mode': 'overwrite', 'mute': true},
+          }, const []);
+          return j['content_hash'] as String;
+        }
+      }
+    } finally {
+      await raf.close();
+    }
+  }
+
+  Future<Map<String, dynamic>> _content(String endpoint, Map<String, dynamic> arg, List<int> body) async {
     final res = await _http.post(
-      Uri.parse('https://content.dropboxapi.com/2/files/upload'),
+      Uri.parse('https://content.dropboxapi.com/2/$endpoint'),
       headers: {
         'Authorization': 'Bearer ${await _token()}',
         'Content-Type': 'application/octet-stream',
-        'Dropbox-API-Arg': _headerJson({'path': path, 'mode': 'overwrite', 'mute': true}),
+        'Dropbox-API-Arg': _headerJson(arg),
       },
-      body: bytes,
+      body: body,
     );
-    if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen ($path): ${res.statusCode} ${res.body}');
-    return (jsonDecode(res.body) as Map<String, dynamic>)['content_hash'] as String;
+    if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen: ${res.statusCode} ${res.body}');
+    return res.body.isEmpty || res.body == 'null' ? const {} : jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   @override

@@ -72,7 +72,36 @@ class AppStore extends ChangeNotifier {
   ThemeModeSetting get themeMode => ThemeModeSetting.values.byName(prefs.getString('themeMode') ?? 'system');
   set themeMode(ThemeModeSetting m) {
     prefs.setString('themeMode', m.name);
+    themeModeNotifier.value = m;
     notifyListeners();
+  }
+
+  /// Nur für das Farbschema: so muss nicht bei jeder Änderung die ganze App neu aufgebaut werden.
+  late final themeModeNotifier = ValueNotifier<ThemeModeSetting>(themeMode);
+
+  /// Zählt jede Änderung hoch (für Zwischenspeicher wie den Kalender-Tagesindex).
+  int _version = 0;
+  int get version => _version;
+
+  @override
+  void notifyListeners() {
+    _version++;
+    _dayIndex = null;
+    super.notifyListeners();
+    _touchStamp();
+  }
+
+  /// Datei, an der der Mini-Kalender erkennt, dass sich etwas geändert hat (statt alle 30 s alles neu zu lesen).
+  File get changeStamp => File(p.join(cacheDir.path, '..', 'geaendert.stamp'));
+  Timer? _stampTimer;
+  void _touchStamp() {
+    if (widgetMode || !_initDone) return;
+    _stampTimer?.cancel();
+    _stampTimer = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        await changeStamp.writeAsString('$_version');
+      } catch (_) {}
+    });
   }
 
   /// Kategorie für Schnell-Notizen und geteilte Inhalte (pro Gerät). Standard: Inspiration.
@@ -120,6 +149,8 @@ class AppStore extends ChangeNotifier {
   /// Läuft als Mini-Kalender auf dem Desktop: nur lesen, kein Dropbox-Abgleich (das macht die große App).
   bool widgetMode = false;
 
+  bool _initDone = false;
+
   Future<void> init({bool widgetMode = false}) async {
     this.widgetMode = widgetMode;
     prefs = await SharedPreferences.getInstance();
@@ -135,8 +166,10 @@ class AppStore extends ChangeNotifier {
       await saveCategory(IdeaCategory(id: defaultInspirationId, name: 'Inspiration', color: categoryColors[3], order: 1));
     }
     await _loadFeedsFromCache();
-    unawaited(refreshFeeds());
+    // Der Mini-Kalender lädt nur, wenn die große App nicht kürzlich geladen hat.
+    unawaited(refreshFeeds(ifOlderThan: widgetMode ? feedMaxAge : null));
     sync = SyncService(this)..addListener(notifyListeners);
+    _initDone = true;
     if (widgetMode) return;
     _syncReady = true;
     if (sync.connected && sync.autoSync) unawaited(sync.sync());
@@ -215,6 +248,11 @@ class AppStore extends ChangeNotifier {
     _tagStyles
       ..clear()
       ..addAll(tagStyles);
+    // Ungespeicherte Storyboard-Änderungen bleiben erhalten (gespeichert wird beim Verlassen oder per Knopf).
+    for (final id in _dirtyBoards) {
+      final b = _boards[id];
+      if (b != null) boards[id] = b;
+    }
     _boards
       ..clear()
       ..addAll(boards);
@@ -228,6 +266,8 @@ class AppStore extends ChangeNotifier {
   /// Führt gleichnamige Kategorien zusammen (z. B. doppelte Standardkategorien nach dem Sync).
   /// Ideen der doppelten Kategorie wandern in die behaltene, die doppelte wird gelöscht.
   Future<void> _mergeDuplicateCategories() async {
+    // Der Mini-Kalender liest nur und schreibt nie (sonst schreiben zwei Programme gleichzeitig).
+    if (widgetMode) return;
     final redirects = findDuplicateCategories(_categories.values);
     if (redirects.isEmpty) return;
     for (final e in _entries.values.toList()) {
@@ -578,9 +618,35 @@ class AppStore extends ChangeNotifier {
   Future<void> saveBoard(Board b) async {
     b.updatedAt = DateTime.now();
     _boards[b.id] = b;
+    _dirtyBoards.remove(b.id);
     await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), b.toJson());
     _changed();
     notifyListeners();
+  }
+
+  /// Boards mit Änderungen, die noch nicht gespeichert sind.
+  final Set<String> _dirtyBoards = {};
+  bool get hasUnsavedBoards => _dirtyBoards.isNotEmpty;
+  bool isBoardDirty(String id) => _dirtyBoards.contains(id);
+
+  /// Merkt eine Änderung am Board nur vor: Gespeichert (und abgeglichen) wird erst beim Verlassen
+  /// des Storyboards oder mit dem Speichern-Knopf.
+  void touchBoard(Board b, {bool notify = false}) {
+    _boards[b.id] = b;
+    final first = _dirtyBoards.add(b.id);
+    if (first || notify) notifyListeners();
+  }
+
+  /// Speichert alle vorgemerkten Board-Änderungen.
+  Future<void> commitBoards() async {
+    for (final id in _dirtyBoards.toList()) {
+      final b = _boards[id];
+      if (b == null) {
+        _dirtyBoards.remove(id);
+        continue;
+      }
+      await saveBoard(b);
+    }
   }
 
   /// Löschen hinterlässt eine Markierung, damit der Abgleich es weitergibt.
@@ -605,7 +671,8 @@ class AppStore extends ChangeNotifier {
     c.kind = CardKind.idea;
     c.entryId = e.id;
     c.text = '';
-    await saveBoard(b);
+    touchBoard(b);
+    notifyListeners();
     return e;
   }
 
@@ -672,12 +739,14 @@ class AppStore extends ChangeNotifier {
   List<Holiday> holidays(int year) => _holidayCache.putIfAbsent(year, () => holidaysFor(year, bundesland));
 
   // ---- Kalender-Abos (iCal) ----
-  String _cacheFile(IcsFeed f) => p.join(cacheDir.path, '${f.url.hashCode.toUnsigned(32)}.ics');
+  /// Fester Dateiname je Adresse (String.hashCode kann sich zwischen Versionen ändern).
+  String _cacheFile(IcsFeed f) => p.join(cacheDir.path, '${_fileKey(f.url)}.ics');
 
   /// Liest Einstellungen, Daten und abonnierte Kalender neu von der Platte (Mini-Kalender:
   /// die große App ändert sie nebenher).
   Future<void> reloadAll() async {
     await prefs.reload();
+    themeModeNotifier.value = themeMode;
     _holidayCache.clear();
     await reload();
     await _loadFeedsFromCache();
@@ -702,9 +771,36 @@ class AppStore extends ChangeNotifier {
 
   bool refreshing = false;
 
+  /// So alt dürfen abonnierte Kalender werden, bevor sie automatisch neu geladen werden.
+  static const feedMaxAge = Duration(minutes: 30);
+
+  /// Wann die Kalender zuletzt geladen wurden (auch von der anderen App: Datum der Zwischenspeicher-Dateien).
+  Future<DateTime?> _feedsLoadedAt() async {
+    DateTime? oldest;
+    for (final f in feeds) {
+      final file = File(_cacheFile(f));
+      if (!await file.exists()) return null;
+      final m = await file.lastModified();
+      if (oldest == null || m.isBefore(oldest)) oldest = m;
+    }
+    return oldest;
+  }
+
   /// Lädt alle abonnierten Kalender neu. Fehler werden gemerkt, alte Daten bleiben.
-  Future<void> refreshFeeds() async {
-    if (refreshing) return;
+  /// Mit [ifOlderThan] nur, wenn der letzte Stand älter ist (spart Internet).
+  Future<void> refreshFeeds({Duration? ifOlderThan}) async {
+    if (refreshing || feeds.isEmpty) return;
+    if (ifOlderThan != null) {
+      final at = await _feedsLoadedAt();
+      if (at != null && DateTime.now().difference(at) < ifOlderThan) {
+        // Andere App hat schon geladen: nur deren Stand übernehmen.
+        if (lastFeedRefresh == null || at.isAfter(lastFeedRefresh!)) {
+          lastFeedRefresh = at;
+          await _loadFeedsFromCache();
+        }
+        return;
+      }
+    }
     refreshing = true;
     feedError = null;
     notifyListeners();
@@ -726,39 +822,65 @@ class AppStore extends ChangeNotifier {
     }
     externalEvents = list;
     lastFeedRefresh = DateTime.now();
+    // Zwischenspeicher abbestellter Kalender (und alte Dateinamen) aufräumen.
+    try {
+      final keep = {for (final f in feeds) p.basename(_cacheFile(f))};
+      await for (final f in cacheDir.list()) {
+        if (f is File && f.path.endsWith('.ics') && !keep.contains(p.basename(f.path))) await f.delete();
+      }
+    } catch (_) {}
     refreshing = false;
     notifyListeners();
   }
 
   // ---- Kalender-Abfrage ----
-  List<DayItem> itemsOn(DateTime day) {
-    bool same(DateTime a) => a.year == day.year && a.month == day.month && a.day == day.day;
-    final items = <DayItem>[];
-    for (final h in holidays(day.year)) {
-      if (same(h.date)) items.add(DayItem(DayItemKind.holiday, h.name, official: h.official));
-    }
+  /// Alle Kalender-Einträge nach Tag sortiert. Wird nur nach einer Änderung neu aufgebaut,
+  /// statt für jeden angezeigten Tag alle Termine durchzugehen.
+  Map<int, List<DayItem>>? _dayIndex;
+  static int _dayKey(DateTime d) => d.year * 10000 + d.month * 100 + d.day;
+
+  Map<int, List<DayItem>> _buildDayIndex() {
+    final idx = <int, List<DayItem>>{};
+    void add(DateTime d, DayItem it) => idx.putIfAbsent(_dayKey(d), () => []).add(it);
     for (final ev in events) {
-      if (same(ev.start)) items.add(DayItem(DayItemKind.event, ev.title, event: ev, time: ev.allDay ? null : ev.start, done: ev.done));
+      add(ev.start, DayItem(DayItemKind.event, ev.title, event: ev, time: ev.allDay ? null : ev.start, done: ev.done));
     }
     for (final ex in externalEvents) {
       final endDay = ex.allDay && ex.end != null ? ex.end!.subtract(const Duration(days: 1)) : ex.start;
-      final d0 = DateTime(ex.start.year, ex.start.month, ex.start.day);
-      final d1 = DateTime(endDay.year, endDay.month, endDay.day);
-      if (!day.isBefore(d0) && !day.isAfter(d1)) {
-        items.add(DayItem(DayItemKind.external, ex.title,
-            external: ex, time: ex.allDay ? null : ex.start, done: isExternalDone(ex.key)));
+      final item = DayItem(DayItemKind.external, ex.title,
+          external: ex, time: ex.allDay ? null : ex.start, done: isExternalDone(ex.key));
+      var d = DateTime(ex.start.year, ex.start.month, ex.start.day);
+      final last = DateTime(endDay.year, endDay.month, endDay.day);
+      for (var i = 0; i < 366 && !d.isAfter(last); i++) {
+        add(d, item);
+        d = DateTime(d.year, d.month, d.day + 1);
       }
     }
-    for (final e in entries) {
-      if (e.reminderAt != null && same(e.reminderAt!)) {
-        items.add(DayItem(DayItemKind.reminder, e.title.isEmpty ? 'Ohne Titel' : e.title,
+    final list = entries;
+    for (final e in list) {
+      if (e.reminderAt != null) {
+        add(e.reminderAt!, DayItem(DayItemKind.reminder, e.title.isEmpty ? 'Ohne Titel' : e.title,
             entry: e, time: e.reminderAt, done: e.done));
       }
     }
-    for (final e in entries) {
-      if (same(e.createdAt)) {
-        items.add(DayItem(DayItemKind.idea, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e, done: e.done));
-      }
+    for (final e in list) {
+      add(e.createdAt, DayItem(DayItemKind.idea, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e, done: e.done));
+    }
+    return idx;
+  }
+
+  List<DayItem> itemsOn(DateTime day) {
+    final items = <DayItem>[
+      for (final h in holidays(day.year))
+        if (h.date.year == day.year && h.date.month == day.month && h.date.day == day.day)
+          DayItem(DayItemKind.holiday, h.name, official: h.official),
+    ];
+    final idx = _dayIndex ??= _buildDayIndex();
+    final rest = idx[_dayKey(day)];
+    if (rest == null) return items;
+    // Reihenfolge wie bisher: Termine, Abo-Termine, Erinnerungen, Ideen.
+    for (final kind in const [DayItemKind.event, DayItemKind.external, DayItemKind.reminder, DayItemKind.idea]) {
+      items.addAll(rest.where((it) => it.kind == kind));
     }
     return items;
   }

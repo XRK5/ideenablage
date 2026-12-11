@@ -54,6 +54,17 @@ class LinuxDesktop {
 
   static Future<void> openMiniCalendar() => _start(['--widget']);
 
+  /// Startet den Mini-Kalender neu: Es darf immer nur einer laufen, deshalb startet der neue erst,
+  /// wenn dieser beendet ist.
+  static Future<void> restartMiniCalendar() async {
+    try {
+      await Process.start('sh', ['-c', 'sleep 1; exec "\$0" --widget', Platform.resolvedExecutable],
+          mode: ProcessStartMode.detached);
+    } catch (e) {
+      debugPrint('Neustart fehlgeschlagen: $e');
+    }
+  }
+
   static Future<void> _start(List<String> args) async {
     try {
       await Process.start(Platform.resolvedExecutable, args, mode: ProcessStartMode.detached);

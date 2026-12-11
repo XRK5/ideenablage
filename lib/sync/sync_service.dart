@@ -44,11 +44,23 @@ class SyncService extends ChangeNotifier {
   /// Warum der Speicherplatz nicht abgefragt werden konnte (z. B. fehlende Berechtigung).
   String? spaceError;
 
+  DateTime? _spaceAt;
+
+  /// Eine Verbindung für alle Abgleiche: so wird die Anmeldung (gilt 4 Stunden) wiederverwendet.
+  DropboxRemote? _remote;
+  DropboxRemote _remoteFor() {
+    final r = _remote;
+    if (r != null && r.appKey == appKey && r.refreshToken == _refreshToken) return r;
+    r?.close();
+    return _remote = DropboxRemote(appKey: appKey, refreshToken: _refreshToken!);
+  }
+
   /// Fragt den freien Dropbox-Speicher ab. Fehler stören den Abgleich nicht.
   Future<void> refreshSpace([DropboxRemote? remote]) async {
     if (!connected) return;
+    _spaceAt = DateTime.now();
     try {
-      final s = await (remote ?? DropboxRemote(appKey: appKey, refreshToken: _refreshToken!)).spaceUsage();
+      final s = await (remote ?? _remoteFor()).spaceUsage();
       await store.prefs.setInt('dropboxSpaceUsed', s.used);
       await store.prefs.setInt('dropboxSpaceAllocated', s.allocated);
       spaceError = null;
@@ -85,6 +97,8 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<void> disconnect() async {
+    _remote?.close();
+    _remote = null;
     await store.prefs.remove('dropboxRefreshToken');
     await store.prefs.remove('dropboxLastSync');
     await store.prefs.remove('dropboxSpaceUsed');
@@ -131,6 +145,13 @@ class SyncService extends ChangeNotifier {
     _autoTimer = Timer(const Duration(seconds: 1), () => sync());
   }
 
+  /// Vorgemerktes sofort abgleichen (Speichern-Knopf im Storyboard), auch wenn noch etwas offen ist.
+  void flush() {
+    if (!_pending || !connected || !autoSync) return;
+    _autoTimer?.cancel();
+    unawaited(sync());
+  }
+
   void _schedule() {
     _autoTimer?.cancel();
     if (!_pending || _openEditors > 0 || !connected || !autoSync) return;
@@ -146,27 +167,38 @@ class SyncService extends ChangeNotifier {
     _pending = false;
     syncing = true;
     lastError = null;
+    var hardError = false;
     notifyListeners();
     try {
-      final remote = DropboxRemote(appKey: appKey, refreshToken: _refreshToken!);
+      final remote = _remoteFor();
       final engine = SyncEngine(root: store.root, stateFile: await _stateFile(), remote: remote);
       final result = await engine.run();
       lastResult = result.toString();
       await store.prefs.setInt('dropboxLastSync', DateTime.now().millisecondsSinceEpoch);
-      if (!result.nothingChanged) await store.reload();
-      await refreshSpace(remote);
+      // Nur neu einlesen, wenn sich hier etwas geändert hat (reines Hochladen ändert nichts auf dem Gerät).
+      if (result.downloaded + result.deletedLocal > 0) await store.reload();
+      if (result.failed.isNotEmpty) {
+        lastError = '${result.failed.length == 1 ? 'Eine Datei konnte' : '${result.failed.length} Dateien konnten'} '
+            'nicht abgeglichen werden, alles andere ist aktuell:\n${result.failed.take(3).join('\n')}';
+      }
+      // Speicherplatz höchstens einmal pro Stunde abfragen.
+      if (_spaceAt == null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
+        await refreshSpace(remote);
+      }
     } on SocketException {
       lastError = 'Keine Internetverbindung.';
+      hardError = true;
       _pending = true;
     } catch (e) {
       lastError = e.toString();
+      hardError = true;
       debugPrint('Sync-Fehler: $e');
       _pending = true; // beim nächsten Anlass erneut versuchen
     } finally {
       syncing = false;
       notifyListeners();
       // Während des Abgleichs Geändertes gleich hinterher abgleichen.
-      if (_pending && lastError == null) _schedule();
+      if (_pending && !hardError) _schedule();
     }
   }
 }

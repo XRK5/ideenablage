@@ -11,11 +11,25 @@ class FakeRemote implements Remote {
   Future<List<RemoteFile>> listAll() async =>
       [for (final e in files.entries) RemoteFile(e.key, dropboxContentHash(e.value.$1), e.value.$2)];
 
-  @override
-  Future<List<int>> download(String path) async => files[path]!.$1;
+  final failing = <String>{};
+  int downloads = 0;
 
   @override
-  Future<String> upload(String path, List<int> bytes) async {
+  Future<List<int>> download(String path) async {
+    downloads++;
+    return files[path]!.$1;
+  }
+
+  @override
+  Future<void> downloadTo(String path, File target) async {
+    downloads++;
+    await target.writeAsBytes(files[path]!.$1);
+  }
+
+  @override
+  Future<String> upload(String path, File file) async {
+    if (failing.contains(path)) throw Exception('Datei zu groß');
+    final bytes = await file.readAsBytes();
     files[path] = (bytes, DateTime.now());
     return dropboxContentHash(bytes);
   }
@@ -111,5 +125,32 @@ void main() {
     expect(r.deletedLocal, 0);
     expect(r.uploaded, 1);
     expect(f('pc', 'entries/e1/entry.json').existsSync(), isTrue);
+  });
+
+  test('Eine Problemdatei hält den Rest des Abgleichs nicht auf', () async {
+    write('pc', 'entries/e1/files/riesig.mp4', 'video');
+    write('pc', 'entries/e1/entry.json', entry('X', DateTime(2026)));
+    remote.failing.add('/entries/e1/files/riesig.mp4');
+    final r = await device('pc').run();
+    expect(r.uploaded, 1);
+    expect(r.failed.single, contains('riesig.mp4'));
+    expect(remote.get('/entries/e1/entry.json'), contains('X'));
+    remote.failing.clear();
+    final r2 = await device('pc').run();
+    expect(r2.uploaded, 1);
+    expect(r2.failed, isEmpty);
+  });
+
+  test('Konflikt: Dropbox-Fassung wird nur einmal geladen', () async {
+    write('pc', 'entries/e1/entry.json', entry('Start', DateTime(2026, 12, 1)));
+    await device('pc').run();
+    await device('handy').run();
+    write('pc', 'entries/e1/entry.json', entry('PC alt', DateTime(2026, 12, 2)));
+    write('handy', 'entries/e1/entry.json', entry('Handy neu', DateTime(2026, 12, 3)));
+    await device('handy').run();
+    remote.downloads = 0;
+    await device('pc').run();
+    expect(remote.downloads, 1);
+    expect(f('pc', 'entries/e1/entry.json').readAsStringSync(), contains('Handy neu'));
   });
 }

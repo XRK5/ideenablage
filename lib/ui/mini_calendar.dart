@@ -21,9 +21,9 @@ class MiniCalendarApp extends StatelessWidget {
     return AppScope(
       store: store,
       reminders: Reminders(store),
-      child: ListenableBuilder(
-        listenable: store,
-        builder: (context, _) => MaterialApp(
+      child: ValueListenableBuilder(
+        valueListenable: store.themeModeNotifier,
+        builder: (context, _, _) => MaterialApp(
           title: 'Ideenablage Mini-Kalender',
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Palette.light),
@@ -69,10 +69,13 @@ class _MiniCalendarState extends State<MiniCalendar> {
       // Regel aus älteren Versionen auffrischen (dort hielt KWin die Größe fest).
       LinuxDesktop.updatePinRule();
     }
-    // Die große App ändert die Daten nebenher: regelmäßig neu einlesen, dabei auch den Tageswechsel bemerken.
-    _reloadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _reload());
-    // Abonnierte Kalender (z. B. Google) ab und zu selbst aktualisieren, falls die große App nicht läuft.
-    _feedTimer = Timer.periodic(const Duration(minutes: 30), (_) => AppScope.of(context).refreshFeeds());
+    // Die große App ändert die Daten nebenher. Alle 30 s wird nur geprüft, ob sie etwas geändert hat
+    // (eine Datei, die sie dann anfasst); nur dann wird neu eingelesen. Dabei fällt auch der Tageswechsel auf.
+    _reloadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _check());
+    // Abonnierte Kalender (z. B. Google) selbst auffrischen, aber nur wenn die große App das nicht
+    // in der letzten halben Stunde getan hat.
+    _feedTimer = Timer.periodic(const Duration(minutes: 10),
+        (_) => AppScope.of(context).refreshFeeds(ifOlderThan: AppStore.feedMaxAge));
   }
 
   @override
@@ -96,9 +99,24 @@ class _MiniCalendarState extends State<MiniCalendar> {
     }
   }
 
-  Future<void> _reload() async {
-    await AppScope.of(context).reloadAll();
-    if (mounted) setState(_setToday);
+  DateTime? _stamp;
+
+  Future<void> _check() async {
+    final store = AppScope.of(context);
+    DateTime? stamp;
+    try {
+      stamp = await store.changeStamp.lastModified();
+    } catch (_) {}
+    final changed = stamp != _stamp;
+    if (changed) {
+      _stamp = stamp;
+      await store.reloadAll();
+    }
+    if (!mounted) return;
+    final before = today;
+    _setToday();
+    // Sonst nichts neu zeichnen (die Daten melden sich selbst, wenn sie neu eingelesen wurden).
+    if (changed || today != before) setState(() {});
   }
 
   /// Monat wechseln: ausgewählt wird der 1., im aktuellen Monat heute.
@@ -110,7 +128,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
   Future<void> _togglePinned() async {
     await LinuxDesktop.setPinned(!pinned);
     // Neu starten, damit KDE die Regel sicher auf das Fenster anwendet.
-    await LinuxDesktop.openMiniCalendar();
+    await LinuxDesktop.restartMiniCalendar();
     exit(0);
   }
 
