@@ -1,3 +1,4 @@
+import 'data_actions.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -453,6 +454,12 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                   }
                 },
                 child: const Text('Löschen'),
+              ),
+            if (existing != null)
+              TextButton(
+                onPressed: () => exportEntriesFlow(
+                    ctx, store.entries.where((e) => e.categoryId == existing.id).toList(), existing.name),
+                child: const Text('Exportieren'),
               ),
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
             FilledButton(onPressed: save, child: const Text('Speichern')),

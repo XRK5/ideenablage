@@ -160,7 +160,13 @@ class SyncService extends ChangeNotifier {
 
   /// Gleicht mit Dropbox ab (Knopf, App-Start oder automatisch nach Änderungen).
   Future<void> sync() async {
-    if (!connected) return;
+    if (!connected || store.swappingData) return;
+    if (store.formatTooNew) {
+      lastError = 'Die Daten stammen von einer neueren Version der App. Bitte aktualisiere die App auf diesem Gerät, '
+          'erst dann wird wieder abgeglichen.';
+      notifyListeners();
+      return;
+    }
     // Läuft schon: Vorgemerktes wird danach abgeglichen (siehe finally).
     if (syncing) return;
     _autoTimer?.cancel();

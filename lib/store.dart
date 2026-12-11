@@ -11,7 +11,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'app_info.dart';
+import 'backup.dart';
 import 'category_merge.dart';
+import 'export.dart';
 import 'entry_filter.dart';
 import 'holidays.dart';
 import 'ics.dart';
@@ -49,6 +52,10 @@ bool isImageFile(String name) => imageExtensions.contains(p.extension(name).toLo
 class AppStore extends ChangeNotifier {
   late Directory root;
   late Directory cacheDir;
+  late AutoBackups autoBackups;
+
+  /// Die Daten stammen von einer neueren App-Version (format.json). Dann wird nicht abgeglichen.
+  bool formatTooNew = false;
   late SharedPreferences prefs;
   late final SyncService sync;
   bool _syncReady = false;
@@ -155,7 +162,9 @@ class AppStore extends ChangeNotifier {
     this.widgetMode = widgetMode;
     prefs = await SharedPreferences.getInstance();
     root = Directory(p.join(await _documentsPath(), 'Ideenablage'));
-    cacheDir = Directory(p.join((await getApplicationSupportDirectory()).path, 'ics_cache'));
+    final support = (await getApplicationSupportDirectory()).path;
+    cacheDir = Directory(p.join(support, 'ics_cache'));
+    autoBackups = AutoBackups(Directory(p.join(support, 'backups')));
     for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
       await Directory(p.join(root.path, d)).create(recursive: true);
     }
@@ -171,8 +180,32 @@ class AppStore extends ChangeNotifier {
     sync = SyncService(this)..addListener(notifyListeners);
     _initDone = true;
     if (widgetMode) return;
+    await _writeFormatFile();
     _syncReady = true;
-    if (sync.connected && sync.autoSync) unawaited(sync.sync());
+    unawaited(_startup());
+  }
+
+  /// Nach einem App-Update erst ein automatisches Backup, dann der erste Abgleich.
+  Future<void> _startup() async {
+    final last = prefs.getString('lastAppVersion');
+    if (last != appVersion) {
+      if (_entries.isNotEmpty) {
+        try {
+          await autoBackups.create(root.path, last == null ? 'Erster Start mit Version $appVersion' : 'Update $last → $appVersion');
+        } catch (e) {
+          debugPrint('Automatisches Backup fehlgeschlagen: $e');
+        }
+      }
+      await prefs.setString('lastAppVersion', appVersion);
+    }
+    if (sync.connected && sync.autoSync) await sync.sync();
+  }
+
+  /// Legt `format.json` an, damit spätere Versionen erkennen, welchen Aufbau die Daten haben.
+  Future<void> _writeFormatFile() async {
+    final f = File(p.join(root.path, 'format.json'));
+    if (await f.exists()) return;
+    await _writeJson(f.path, {'format': dataFormat, 'app': appVersion});
   }
 
   /// Dokumente-Ordner; unter Linux ohne xdg-user-dirs fällt er auf ~/Documents zurück.
@@ -259,6 +292,7 @@ class AppStore extends ChangeNotifier {
     _externalDone
       ..clear()
       ..addAll(externalDone);
+    formatTooNew = await readDataFormat(root.path) > dataFormat;
     await _mergeDuplicateCategories();
     notifyListeners();
   }
@@ -299,6 +333,69 @@ class AppStore extends ChangeNotifier {
     final tmp = File('$path.tmp');
     await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json));
     await tmp.rename(path);
+  }
+
+  // ---- Backup und Export ----
+  bool restoring = false;
+
+  /// Während der Datenordner getauscht wird, darf nichts abgeglichen werden.
+  bool swappingData = false;
+
+  /// Speichert ein Backup des ganzen Datenordners nach [zipPath].
+  Future<BackupInfo> backupTo(String zipPath) async {
+    await commitBoards();
+    return createBackup(root.path, zipPath);
+  }
+
+  /// Spielt ein Backup zurück. Vorher wird abgeglichen und der jetzige Stand automatisch gesichert,
+  /// danach wird der zurückgespielte Stand in die Dropbox übernommen.
+  Future<BackupInfo> restoreFrom(String zipPath) async {
+    restoring = true;
+    notifyListeners();
+    try {
+      await commitBoards();
+      while (sync.syncing) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+      // Erst abgleichen: dann ist Dropbox auf dem Stand dieses Geräts und das Backup gewinnt danach.
+      if (sync.connected) await sync.sync();
+      await autoBackups.create(root.path, 'Vor dem Zurückspielen eines Backups');
+      final BackupInfo info;
+      swappingData = true;
+      try {
+        info = await restoreBackup(root.path, zipPath);
+        _dirtyBoards.clear();
+        await reload();
+        await _writeFormatFile();
+      } finally {
+        swappingData = false;
+      }
+      if (sync.connected) await sync.sync();
+      return info;
+    } finally {
+      restoring = false;
+      notifyListeners();
+    }
+  }
+
+  /// Ideen für den Markdown-Export. Mit [byCategory] kommt jede Idee in den Ordner ihrer Kategorie.
+  List<ExportItem> exportItems(List<Entry> list, {bool byCategory = false}) {
+    final sorted = [...list]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final folders = <String>[];
+    for (final e in sorted) {
+      final name = safeFileName(e.title);
+      folders.add(byCategory ? '${safeFileName(category(e.categoryId)?.name ?? 'Ohne Kategorie')}/$name' : name);
+    }
+    final unique = uniqueNames(folders);
+    final titles = {for (final e in _entries.values) e.id: e.title.trim().isEmpty ? 'Ohne Titel' : e.title.trim()};
+    return [
+      for (var i = 0; i < sorted.length; i++)
+        ExportItem(
+          unique[i],
+          entryToMarkdown(sorted[i], categoryName: category(sorted[i].categoryId)?.name, linkTitles: titles),
+          {for (final f in sorted[i].files) f: filePath(sorted[i], f)},
+        ),
+    ];
   }
 
   // ---- Kategorien ----
