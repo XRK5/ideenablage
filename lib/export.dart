@@ -1,0 +1,169 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:archive/archive_io.dart';
+import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
+
+import 'models.dart';
+
+/// Macht aus einem Titel einen Datei-/Ordnernamen, der auf Linux, Android und Windows geht.
+String safeFileName(String name, {String fallback = 'Ohne Titel'}) {
+  var s = name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  s = s.replaceAll(RegExp(r'^\.+'), '').trim();
+  if (s.length > 80) s = s.substring(0, 80).trim();
+  return s.isEmpty ? fallback : s;
+}
+
+/// Eine Idee als lesbarer Markdown-Text (Anhänge liegen daneben im selben Ordner).
+String entryToMarkdown(Entry e, {String? categoryName, Map<String, String> linkTitles = const {}}) {
+  final d = DateFormat('d.M.yyyy', 'de');
+  final b = StringBuffer()..writeln('# ${e.title.trim().isEmpty ? 'Ohne Titel' : e.title.trim()}')..writeln();
+  final meta = <String>[
+    if (categoryName != null) 'Kategorie: $categoryName',
+    'Angelegt: ${d.format(e.createdAt)}',
+    if (e.done) 'Erledigt: ${d.format(e.doneAt!)}',
+    if (e.pinned) 'Angeheftet',
+  ];
+  b.writeln(meta.join(' · '));
+  if (e.tags.isNotEmpty) b.writeln('\nTags: ${e.tags.map((t) => '#$t').join(' ')}');
+  if (e.text.trim().isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln(e.text.trim());
+  }
+  final links = [for (final id in e.links) ?linkTitles[id]];
+  if (links.isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln('## Verknüpfte Ideen')
+      ..writeln();
+    for (final t in links) {
+      b.writeln('- $t');
+    }
+  }
+  if (e.files.isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln('## Anhänge')
+      ..writeln();
+    for (final f in e.files) {
+      b.writeln('- [$f](${Uri.encodeComponent(f)})');
+    }
+  }
+  return b.toString();
+}
+
+/// Was in eine Export-ZIP kommt: Ordnername, Markdown-Text und Anhänge (Name → Pfad auf der Platte).
+class ExportItem {
+  ExportItem(this.folder, this.markdown, this.files);
+  final String folder;
+  final String markdown;
+  final Map<String, String> files;
+}
+
+/// Baut die Ordnernamen so, dass gleichnamige Ideen nicht kollidieren („Titel“, „Titel (2)“, …).
+List<String> uniqueNames(List<String> names) {
+  final seen = <String, int>{};
+  return [
+    for (final n in names)
+      () {
+        final key = n.toLowerCase();
+        final c = (seen[key] ?? 0) + 1;
+        seen[key] = c;
+        return c == 1 ? n : '$n ($c)';
+      }(),
+  ];
+}
+
+/// Schreibt die Ideen als Markdown samt Anhängen in die ZIP-Datei [zipPath].
+Future<void> writeMarkdownZip(String zipPath, List<ExportItem> items) => Isolate.run(() async {
+      final tmp = '$zipPath.tmp';
+      final enc = ZipFileEncoder()..create(tmp);
+      try {
+        for (final it in items) {
+          final base = p.posix.basename(it.folder);
+          enc.addArchiveFile(ArchiveFile.string('${it.folder}/$base.md', it.markdown));
+          for (final f in it.files.entries) {
+            final file = File(f.value);
+            if (await file.exists()) await enc.addFile(file, '${it.folder}/${f.key}');
+          }
+        }
+      } finally {
+        await enc.close();
+      }
+      await File(tmp).rename(zipPath);
+    });
+
+/// Eigene Termine als iCalendar-Datei (.ics), lesbar von Google, Thunderbird, Handy-Kalendern usw.
+String eventsToIcs(List<CalEvent> events, {DateTime? now}) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  String date(DateTime d) => '${d.year.toString().padLeft(4, '0')}${two(d.month)}${two(d.day)}';
+  String utc(DateTime d) {
+    final u = d.toUtc();
+    return '${date(u)}T${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
+  }
+
+  String esc(String s) =>
+      s.replaceAll('\\', '\\\\').replaceAll(';', '\\;').replaceAll(',', '\\,').replaceAll('\r\n', '\\n').replaceAll('\n', '\\n');
+
+  final lines = <String>[
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Ideenablage//DE',
+    'CALSCALE:GREGORIAN',
+  ];
+  final stamp = utc(now ?? DateTime.now());
+  for (final ev in events) {
+    if (ev.deleted) continue;
+    lines
+      ..add('BEGIN:VEVENT')
+      ..add('UID:${ev.id}@ideenablage')
+      ..add('DTSTAMP:$stamp');
+    if (ev.allDay) {
+      final s = DateTime(ev.start.year, ev.start.month, ev.start.day);
+      lines
+        ..add('DTSTART;VALUE=DATE:${date(s)}')
+        ..add('DTEND;VALUE=DATE:${date(DateTime(s.year, s.month, s.day + 1))}');
+    } else {
+      lines
+        ..add('DTSTART:${utc(ev.start)}')
+        ..add('DTEND:${utc(ev.start.add(const Duration(hours: 1)))}');
+    }
+    lines.add('SUMMARY:${esc(ev.title)}');
+    if (ev.note.trim().isNotEmpty) lines.add('DESCRIPTION:${esc(ev.note.trim())}');
+    if (ev.reminderMinutes != null) {
+      lines
+        ..add('BEGIN:VALARM')
+        ..add('ACTION:DISPLAY')
+        ..add('DESCRIPTION:${esc(ev.title)}')
+        ..add(_trigger(ev.allDay ? 9 * 60 - ev.reminderMinutes! : -ev.reminderMinutes!))
+        ..add('END:VALARM');
+    }
+    lines.add('END:VEVENT');
+  }
+  lines.add('END:VCALENDAR');
+  return '${lines.map(_fold).join('\r\n')}\r\n';
+}
+
+/// Erinnerung relativ zum Beginn in Minuten (ganztägig erinnert die App um 9 Uhr, minus die eingestellte Zeit).
+String _trigger(int minutes) => minutes >= 0 ? 'TRIGGER:PT${minutes}M' : 'TRIGGER:-PT${-minutes}M';
+
+/// iCalendar verlangt Zeilen bis höchstens 75 Bytes; längere werden umgebrochen und mit Leerzeichen fortgesetzt.
+String _fold(String line) {
+  if (utf8.encode(line).length <= 75) return line;
+  final out = StringBuffer();
+  var count = 0;
+  for (final r in line.runes) {
+    final ch = String.fromCharCode(r);
+    final len = ch.codeUnits.length > 1 ? 4 : (r < 0x80 ? 1 : (r < 0x800 ? 2 : 3));
+    if (count + len > 74) {
+      out.write('\r\n ');
+      count = 1;
+    }
+    out.write(ch);
+    count += len;
+  }
+  return out.toString();
+}

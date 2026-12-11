@@ -1,3 +1,4 @@
+import 'data_actions.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -295,6 +296,11 @@ class _EntryPageState extends State<EntryPage> {
             tooltip: e.pinned ? 'Nicht mehr anheften' : 'Anheften (steht dann oben)',
             onPressed: () => store.togglePinned(e),
             icon: Icon(e.pinned ? Icons.push_pin : Icons.push_pin_outlined),
+          ),
+          IconButton(
+            tooltip: 'Exportieren (Markdown mit Anhängen)',
+            onPressed: () => exportEntriesFlow(context, [e], e.title.trim().isEmpty ? 'Idee' : e.title),
+            icon: const Icon(Icons.ios_share_outlined),
           ),
           IconButton(tooltip: 'Eintrag löschen', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
           const SizedBox(width: 8),

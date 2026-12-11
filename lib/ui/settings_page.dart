@@ -9,6 +9,7 @@ import '../models.dart';
 import '../store.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../linux_desktop.dart';
+import 'data_actions.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
@@ -154,6 +155,7 @@ class SettingsPage extends StatelessWidget {
                 ]),
               if (Platform.isLinux) section('Mini-Kalender auf dem Desktop', [const _MiniCalendarSettings()]),
               section('Dropbox-Abgleich', [const DropboxSection()]),
+              section('Backup und Export', [const BackupSection()]),
               section('Daten', [
                 Text('Alle Ideen und Dateien liegen in diesem Ordner:', style: TextStyle(fontSize: 13, color: p.muted)),
                 const SizedBox(height: 6),
