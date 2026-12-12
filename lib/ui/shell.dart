@@ -70,11 +70,24 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     storyboardRequest.addListener(_onBoardRequest);
+    calendarRequest.addListener(_onCalendarRequest);
   }
+
+  void _onCalendarRequest() {
+    if (calendarRequest.value == null) return;
+    // Kalender neu aufbauen, damit er den gewünschten Tag übernimmt.
+    setState(() {
+      section = Section.calendar;
+      _calendarKey = UniqueKey();
+    });
+  }
+
+  Key _calendarKey = UniqueKey();
 
   @override
   void dispose() {
     storyboardRequest.removeListener(_onBoardRequest);
+    calendarRequest.removeListener(_onCalendarRequest);
     super.dispose();
   }
 
@@ -116,7 +129,7 @@ class _ShellState extends State<Shell> {
           showCategoryChips: !wide,
           openSettings: () => setState(() => section = Section.settings),
         ),
-      Section.calendar => const CalendarPage(),
+      Section.calendar => CalendarPage(key: _calendarKey),
       Section.storyboard => StoryboardPage(boardId: boardId, onBoard: (id) => setState(() => boardId = id)),
       Section.done => const DonePage(),
       Section.settings => const SettingsPage(),

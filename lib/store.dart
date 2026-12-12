@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:convert';
 import 'dart:io';
 
@@ -94,6 +95,7 @@ class AppStore extends ChangeNotifier {
   void notifyListeners() {
     _version++;
     _dayIndex = null;
+    _seriesMonths.clear();
     super.notifyListeners();
     _touchStamp();
   }
@@ -121,6 +123,14 @@ class AppStore extends ChangeNotifier {
 
   set quickNoteCategoryId(String id) {
     prefs.setString('quickNoteCategory', id);
+    notifyListeners();
+  }
+
+  /// Neu angelegte Ideen am Anlegetag im Kalender zeigen (seit 1.11.0 standardmäßig aus;
+  /// verknüpfte Ideen sieht man weiterhin am Termin).
+  bool get showIdeasInCalendar => prefs.getBool('showIdeasInCalendar') ?? false;
+  set showIdeasInCalendar(bool v) {
+    prefs.setBool('showIdeasInCalendar', v);
     notifyListeners();
   }
 
@@ -204,7 +214,9 @@ class AppStore extends ChangeNotifier {
   /// Legt `format.json` an, damit spätere Versionen erkennen, welchen Aufbau die Daten haben.
   Future<void> _writeFormatFile() async {
     final f = File(p.join(root.path, 'format.json'));
-    if (await f.exists()) return;
+    // Ältere Formatnummer hochsetzen: dann gleichen ältere App-Versionen nicht mehr ab und
+    // können nichts kaputt machen, was sie nicht verstehen.
+    if (await f.exists() && await readDataFormat(root.path) >= dataFormat) return;
     await _writeJson(f.path, {'format': dataFormat, 'app': appVersion});
   }
 
@@ -460,6 +472,7 @@ class AppStore extends ChangeNotifier {
   Future<void> deleteEntry(Entry e) async {
     final filesDir = Directory(p.join(root.path, 'entries', e.id, 'files'));
     if (await filesDir.exists()) await filesDir.delete(recursive: true);
+    final oldTags = e.tags;
     e.files = [];
     e.title = '';
     e.text = '';
@@ -470,6 +483,7 @@ class AppStore extends ChangeNotifier {
     e.pinned = false;
     e.deleted = true;
     await saveEntry(e);
+    await _forgetUnusedTags(oldTags);
   }
 
   Future<void> togglePinned(Entry e) async {
@@ -519,13 +533,47 @@ class AppStore extends ChangeNotifier {
   Future<void> addTag(Entry e, String raw) async {
     final t = normalizeTag(raw);
     if (t.isEmpty || e.tags.contains(t)) return;
+    final isNew = !tagCounts.containsKey(t);
     e.tags = [...e.tags, t];
     await saveEntry(e);
+    // Neue Tags bekommen gleich eine zufällige Farbe (bevorzugt eine, die noch kein Tag hat).
+    if (isNew && tagColor(t) == null) await setTagColor(t, randomTagColor());
+  }
+
+  /// Zufällige Farbe aus der Palette, möglichst eine, die noch kein Tag benutzt.
+  int randomTagColor() {
+    final used = {for (final s in _tagStyles.values) if (!s.deleted) s.color};
+    final free = categoryColors.where((c) => !used.contains(c)).toList();
+    final pool = free.isEmpty ? categoryColors : free;
+    return pool[Random().nextInt(pool.length)];
   }
 
   Future<void> removeTag(Entry e, String tag) async {
     e.tags = e.tags.where((t) => t != tag).toList();
     await saveEntry(e);
+    await _forgetUnusedTags([tag]);
+  }
+
+  /// Tags, die keine Idee mehr benutzt, verschwinden ganz: aus Filter, Zeitleisten und Farben.
+  Future<void> _forgetUnusedTags(Iterable<String> candidates) async {
+    final used = tagCounts;
+    final gone = candidates.where((t) => !used.containsKey(t)).toSet();
+    if (gone.isEmpty) return;
+    filter.tags.removeAll(gone);
+    for (final b in boards) {
+      if (b.strands.any(gone.contains)) {
+        b.strands = b.strands.where((x) => !gone.contains(x)).toList();
+        if (isBoardDirty(b.id)) {
+          touchBoard(b);
+        } else {
+          await saveBoard(b);
+        }
+      }
+    }
+    for (final t in gone) {
+      if (tagColor(t) != null) await setTagColor(t, null);
+    }
+    notifyListeners();
   }
 
   /// Benennt einen Tag in allen Ideen um. Gibt es den neuen Namen schon, werden beide zusammengelegt.
@@ -537,6 +585,14 @@ class AppStore extends ChangeNotifier {
       await saveEntry(e);
     }
     if (filter.tags.remove(from)) filter.tags.add(t);
+    for (final b in boards.where((b) => b.strands.contains(from))) {
+      b.strands = {for (final x in b.strands) x == from ? t : x}.toList();
+      if (isBoardDirty(b.id)) {
+        touchBoard(b);
+      } else {
+        await saveBoard(b);
+      }
+    }
     final color = tagColor(from);
     if (color != null) {
       if (tagColor(t) == null) await setTagColor(t, color);
@@ -550,9 +606,7 @@ class AppStore extends ChangeNotifier {
     for (final e in entries.where((e) => e.tags.contains(tag)).toList()) {
       await removeTag(e, tag);
     }
-    filter.tags.remove(tag);
-    if (tagColor(tag) != null) await setTagColor(tag, null);
-    notifyListeners();
+    await _forgetUnusedTags([tag]);
   }
 
   // ---- Tag-Farben ----
@@ -648,6 +702,46 @@ class AppStore extends ChangeNotifier {
     ev.deleted = true;
     ev.entryIds = [];
     await saveEvent(ev);
+    // Einzeln geänderte Termine einer Serie gehören zur Serie und verschwinden mit ihr.
+    if (ev.isSeries) {
+      for (final x in events.where((x) => x.seriesId == ev.id).toList()) {
+        x.deleted = true;
+        x.entryIds = [];
+        await saveEvent(x);
+      }
+    }
+  }
+
+  /// Lässt einen Tag einer Serie aus (einzelnen Termin löschen).
+  Future<void> skipOccurrence(CalEvent series, DateTime day) async {
+    final key = dayKey(day);
+    if (series.exDates.contains(key)) return;
+    series.exDates = [...series.exDates, key];
+    series.doneDates = series.doneDates.where((x) => x != key).toList();
+    await saveEvent(series);
+  }
+
+  /// Ändert nur einen Termin einer Serie: Er wird ein eigener Termin, die Serie lässt den Tag aus.
+  Future<CalEvent> detachOccurrence(CalEvent series, DateTime day, void Function(CalEvent single) change) async {
+    final key = dayKey(day);
+    final single = CalEvent(
+      id: _uuid.v4(),
+      title: series.title,
+      start: DateTime(day.year, day.month, day.day, series.start.hour, series.start.minute),
+      allDay: series.allDay,
+      note: series.note,
+      reminderMinutes: series.reminderMinutes,
+      entryIds: [...series.entryIds],
+      location: series.location,
+      end: series.end == null ? null : DateTime(day.year, day.month, day.day, series.start.hour, series.start.minute).add(series.duration),
+      doneAt: series.doneDates.contains(key) ? DateTime.now() : null,
+      seriesId: series.id,
+      seriesDate: key,
+    );
+    change(single);
+    await skipOccurrence(series, day);
+    await saveEvent(single);
+    return single;
   }
 
   // ---- Termine mit Ideen verknüpfen ----
@@ -780,7 +874,15 @@ class AppStore extends ChangeNotifier {
     await saveEntry(e);
   }
 
-  Future<void> setEventDone(CalEvent ev, bool done) async {
+  /// Hakt einen Termin ab. Bei Serien nur das Vorkommen am Tag [on].
+  Future<void> setEventDone(CalEvent ev, bool done, {DateTime? on}) async {
+    if (ev.isSeries) {
+      final key = dayKey(on ?? ev.start);
+      if (ev.doneDates.contains(key) == done) return;
+      ev.doneDates = done ? [...ev.doneDates, key] : ev.doneDates.where((x) => x != key).toList();
+      await saveEvent(ev);
+      return;
+    }
     if (ev.done == done) return;
     ev.doneAt = done ? DateTime.now() : null;
     await saveEvent(ev);
@@ -788,7 +890,7 @@ class AppStore extends ChangeNotifier {
 
   /// Hakt einen Kalender-Eintrag ab (Termin, Erinnerung/Idee oder Abo-Termin).
   Future<void> setItemDone(DayItem it, bool done) async {
-    if (it.event != null) return setEventDone(it.event!, done);
+    if (it.event != null) return setEventDone(it.event!, done, on: it.occurrence);
     if (it.external != null) return setExternalDone(it.external!, done);
     if (it.entry != null) return setEntryDone(it.entry!, done);
   }
@@ -823,7 +925,14 @@ class AppStore extends ChangeNotifier {
       for (final e in entries)
         if (e.doneAt != null) DoneItem(e.doneAt!, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e),
       for (final ev in events)
-        if (ev.doneAt != null) DoneItem(ev.doneAt!, ev.title.isEmpty ? 'Termin' : ev.title, event: ev),
+        if (!ev.isSeries && ev.doneAt != null) DoneItem(ev.doneAt!, ev.title.isEmpty ? 'Termin' : ev.title, event: ev),
+      for (final ev in events)
+        if (ev.isSeries)
+          for (final k in ev.doneDates)
+            if (parseDayKey(k) case final d?)
+              DoneItem(DateTime(d.year, d.month, d.day, ev.start.hour, ev.start.minute),
+                  ev.title.isEmpty ? 'Termin' : ev.title,
+                  event: ev, occurrence: d),
       for (final d in _externalDone.values)
         if (d.doneAt != null) DoneItem(d.doneAt!, d.title.isEmpty ? 'Termin' : d.title, external: d),
     ];
@@ -940,7 +1049,8 @@ class AppStore extends ChangeNotifier {
     final idx = <int, List<DayItem>>{};
     void add(DateTime d, DayItem it) => idx.putIfAbsent(_dayKey(d), () => []).add(it);
     for (final ev in events) {
-      add(ev.start, DayItem(DayItemKind.event, ev.title, event: ev, time: ev.allDay ? null : ev.start, done: ev.done));
+      if (ev.isSeries) continue; // Serien: siehe _seriesItems (monatsweise berechnet)
+      _addEventDays(ev, ev.start, add);
     }
     for (final ex in externalEvents) {
       final endDay = ex.allDay && ex.end != null ? ex.end!.subtract(const Duration(days: 1)) : ex.start;
@@ -960,10 +1070,48 @@ class AppStore extends ChangeNotifier {
             entry: e, time: e.reminderAt, done: e.done));
       }
     }
-    for (final e in list) {
+    for (final e in showIdeasInCalendar ? list : const <Entry>[]) {
       add(e.createdAt, DayItem(DayItemKind.idea, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e, done: e.done));
     }
     return idx;
+  }
+
+  /// Ein (Serien-)Termin an allen Tagen, die er belegt (mehrtägige Termine an jedem Tag).
+  void _addEventDays(CalEvent ev, DateTime occ, void Function(DateTime d, DayItem it) add) {
+    final n = ev.dayCount;
+    final occDay = DateTime(occ.year, occ.month, occ.day);
+    final done = ev.isDoneOn(occDay);
+    for (var i = 0; i < n && i < 366; i++) {
+      final d = DateTime(occDay.year, occDay.month, occDay.day + i);
+      add(d, DayItem(DayItemKind.event, ev.title,
+          event: ev,
+          occurrence: occ,
+          time: ev.allDay || i > 0 ? null : occ,
+          done: done,
+          dayNo: n > 1 ? i + 1 : 0,
+          dayCount: n));
+    }
+  }
+
+  /// Serientermine eines Monats (plus Vorlauf für mehrtägige Termine), bei Bedarf berechnet.
+  final Map<int, Map<int, List<DayItem>>> _seriesMonths = {};
+  Map<int, List<DayItem>> _seriesMonth(int year, int month) {
+    return _seriesMonths.putIfAbsent(year * 100 + month, () {
+      final idx = <int, List<DayItem>>{};
+      final first = DateTime(year, month, 1), last = DateTime(year, month + 1, 0);
+      for (final ev in events) {
+        if (!ev.isSeries) continue;
+        final lead = ev.dayCount - 1;
+        for (final occ in occurrences(ev.start, ev.repeat, DateTime(year, month, 1 - lead), last,
+            skip: ev.exDates.toSet())) {
+          _addEventDays(ev, occ, (d, it) {
+            if (d.isBefore(first) || d.isAfter(last)) return;
+            idx.putIfAbsent(d.day, () => []).add(it);
+          });
+        }
+      }
+      return idx;
+    });
   }
 
   List<DayItem> itemsOn(DateTime day) {
@@ -973,8 +1121,15 @@ class AppStore extends ChangeNotifier {
           DayItem(DayItemKind.holiday, h.name, official: h.official),
     ];
     final idx = _dayIndex ??= _buildDayIndex();
-    final rest = idx[_dayKey(day)];
-    if (rest == null) return items;
+    final series = _seriesMonth(day.year, day.month)[day.day];
+    final plain = idx[_dayKey(day)];
+    final rest = [...?plain, ...?series];
+    if (rest.isEmpty) return items;
+    rest.sort((a, b) {
+      if (a.kind != DayItemKind.event || b.kind != DayItemKind.event) return 0;
+      if (a.time == null || b.time == null) return a.time == null ? (b.time == null ? 0 : -1) : 1;
+      return a.time!.compareTo(b.time!);
+    });
     // Reihenfolge wie bisher: Termine, Abo-Termine, Erinnerungen, Ideen.
     for (final kind in const [DayItemKind.event, DayItemKind.external, DayItemKind.reminder, DayItemKind.idea]) {
       items.addAll(rest.where((it) => it.kind == kind));
@@ -989,8 +1144,23 @@ enum DayItemKind { holiday, event, external, reminder, idea }
 
 class DayItem {
   DayItem(this.kind, this.label,
-      {this.entry, this.event, this.external, this.time, this.official = true, this.done = false});
+      {this.entry,
+      this.event,
+      this.external,
+      this.time,
+      this.official = true,
+      this.done = false,
+      this.occurrence,
+      this.dayNo = 0,
+      this.dayCount = 1});
   final DayItemKind kind;
+
+  /// Eigener Termin: Beginn dieses Vorkommens (bei Serien nicht der Serienbeginn).
+  final DateTime? occurrence;
+
+  /// Mehrtägige Termine: der wievielte Tag (ab 1) von [dayCount]; 0 = eintägig.
+  final int dayNo;
+  final int dayCount;
   final String label;
   final Entry? entry;
   final CalEvent? event;
@@ -1011,8 +1181,11 @@ class DayItem {
 
 /// Eintrag der Übersicht „Erledigt“.
 class DoneItem {
-  DoneItem(this.doneAt, this.label, {this.entry, this.event, this.external});
+  DoneItem(this.doneAt, this.label, {this.entry, this.event, this.external, this.occurrence});
   final DateTime doneAt;
+
+  /// Serientermin: der abgehakte Tag.
+  final DateTime? occurrence;
   final String label;
   final Entry? entry;
   final CalEvent? event;

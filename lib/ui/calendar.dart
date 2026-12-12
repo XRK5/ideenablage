@@ -6,7 +6,11 @@ import '../models.dart';
 import '../store.dart';
 import 'board.dart';
 import 'entry_page.dart';
+import 'event_dialog.dart';
 import 'theme.dart';
+
+/// Wunsch, den Kalender an einem Tag zu öffnen (z. B. vom Widget „Heute“). Die Shell hört darauf.
+final calendarRequest = ValueNotifier<DateTime?>(null);
 
 /// Monatskalender mit Ideen, eigenen Terminen, Abos, Feiertagen und Erinnerungen.
 class CalendarPage extends StatefulWidget {
@@ -23,7 +27,8 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
+    final now = calendarRequest.value ?? DateTime.now();
+    calendarRequest.value = null;
     month = DateTime(now.year, now.month);
     selected = DateTime(now.year, now.month, now.day);
     // Kalender geöffnet: abonnierte Kalender auffrischen, falls sie älter als 30 Minuten sind.
@@ -93,7 +98,7 @@ class _CalendarPageState extends State<CalendarPage> {
       spacing: 14,
       runSpacing: 6,
       children: [
-        _legend(p, p.kind(DayItemKind.idea), 'Ideen'),
+        if (store.showIdeasInCalendar) _legend(p, p.kind(DayItemKind.idea), 'Ideen'),
         _legend(p, p.kind(DayItemKind.event), 'Termine'),
         if (store.feeds.isNotEmpty) _legend(p, p.external, 'Abonniert'),
         _legend(p, p.holiday, 'Feiertage (${store.bundesland})'),
@@ -421,7 +426,7 @@ class _DayPanel extends StatelessWidget {
                   if (it.entry != null) {
                     openEntry(context, it.entry!);
                   } else if (it.event != null) {
-                    showEventDialog(context, existing: it.event);
+                    showEventDialog(context, existing: it.event, occurrence: it.occurrence);
                   } else if (it.external != null && it.external!.key.isNotEmpty) {
                     showExternalEventDialog(context, it.external!);
                   }
@@ -473,7 +478,13 @@ class _DayPanel extends StatelessWidget {
                             ),
                             Text(
                               [
-                                if (it.time != null) '${DateFormat('HH:mm').format(it.time!)} Uhr',
+                                if (it.time != null)
+                                  it.event?.end != null && it.dayCount == 1
+                                      ? '${DateFormat('HH:mm').format(it.time!)} – ${DateFormat('HH:mm').format(it.time!.add(it.event!.duration))} Uhr'
+                                      : '${DateFormat('HH:mm').format(it.time!)} Uhr',
+                                if (it.dayNo > 0) 'Tag ${it.dayNo} von ${it.dayCount}',
+                                if (it.event?.repeat != null) 'Serie',
+                                if (it.event != null && it.event!.location.trim().isNotEmpty) it.event!.location.trim(),
                                 it.kind == DayItemKind.external
                                     ? it.external!.feed.name
                                     : (it.kind == DayItemKind.holiday && !it.official
@@ -506,13 +517,35 @@ class _DayPanel extends StatelessWidget {
 const reminderOptions = <int?, String>{
   null: 'Keine Erinnerung',
   0: 'Zur Startzeit',
+  5: '5 Minuten vorher',
   15: '15 Minuten vorher',
+  30: '30 Minuten vorher',
   60: '1 Stunde vorher',
+  120: '2 Stunden vorher',
   1440: '1 Tag vorher',
+  2880: '2 Tage vorher',
+  10080: '1 Woche vorher',
 };
 
-/// Datum eines Termins als Text, z. B. „Fr., 12. Dez. 2026, 10:00 Uhr“.
-String eventDateLabel(CalEvent ev) => dateLabel(ev.start, ev.allDay);
+/// Datum eines Termins als Text, z. B. „Fr., 12. Dez. 2026, 10:00 – 11:30 Uhr“ (mit Ende und Serie).
+String eventDateLabel(CalEvent ev) {
+  final buf = StringBuffer(dateLabel(ev.start, ev.allDay));
+  if (ev.end != null) {
+    final sameDay = ev.dayCount == 1;
+    if (ev.allDay) {
+      if (!sameDay) buf.write(' bis ${DateFormat('EE, d. MMM yyyy').format(ev.end!)}');
+    } else if (sameDay) {
+      final s = buf.toString();
+      buf
+        ..clear()
+        ..write('${s.substring(0, s.length - 4)} – ${DateFormat('HH:mm').format(ev.end!)} Uhr');
+    } else {
+      buf.write(' bis ${DateFormat('EE, d. MMM, HH:mm').format(ev.end!)} Uhr');
+    }
+  }
+  if (ev.repeat != null) buf.write(' · ${describeRepeat(ev.repeat!, ev.start)}');
+  return buf.toString();
+}
 
 String dateLabel(DateTime start, bool allDay) =>
     allDay ? DateFormat('EE, d. MMM yyyy').format(start) : '${DateFormat('EE, d. MMM yyyy, HH:mm').format(start)} Uhr';
@@ -584,171 +617,4 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
   );
 }
 
-/// Dialog für einen eigenen Termin (neu oder bearbeiten). [linkTo]: neue Termine gleich mit dieser Idee verknüpfen.
-Future<void> showEventDialog(BuildContext context, {DateTime? day, CalEvent? existing, Entry? linkTo}) {
-  final store = AppScope.of(context);
-  var linked = [...?existing?.entryIds, if (existing == null && linkTo != null) linkTo.id];
-  final title = TextEditingController(text: existing?.title ?? '');
-  final note = TextEditingController(text: existing?.note ?? '');
-  var date = existing?.start ?? day ?? DateTime.now();
-  var allDay = existing?.allDay ?? true;
-  var time = existing == null || existing.allDay
-      ? const TimeOfDay(hour: 10, minute: 0)
-      : TimeOfDay.fromDateTime(existing.start);
-  int? reminder = existing?.reminderMinutes;
-
-  return showDialog(
-    context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) {
-        Future<void> save() async {
-          if (title.text.trim().isEmpty) return;
-          final start = allDay
-              ? DateTime(date.year, date.month, date.day)
-              : DateTime(date.year, date.month, date.day, time.hour, time.minute);
-          if (existing != null) {
-            existing
-              ..title = title.text.trim()
-              ..start = start
-              ..allDay = allDay
-              ..note = note.text
-              ..reminderMinutes = reminder
-              ..entryIds = linked;
-            await store.saveEvent(existing);
-          } else {
-            await store.createEvent(
-              title.text.trim(),
-              start,
-              allDay: allDay,
-              reminderMinutes: reminder,
-              note: note.text,
-              entryIds: linked,
-            );
-          }
-          if (ctx.mounted) Navigator.pop(ctx);
-        }
-
-        return AlertDialog(
-          title: Text(existing == null ? 'Neuer Termin' : 'Termin bearbeiten'),
-          content: SizedBox(
-            width: 380,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: title,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Titel'),
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.event, size: 18),
-                    label: Text(DateFormat('EEEE, d. MMMM yyyy').format(date)),
-                    onPressed: () async {
-                      final d = await showDatePicker(
-                        context: ctx,
-                        initialDate: date,
-                        firstDate: DateTime(2000),
-                        lastDate: DateTime(2100),
-                      );
-                      if (d != null) setState(() => date = d);
-                    },
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Ganztägig'),
-                    value: allDay,
-                    onChanged: (v) => setState(() => allDay = v),
-                  ),
-                  if (!allDay)
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.schedule, size: 18),
-                      label: Text(
-                        '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')} Uhr',
-                      ),
-                      onPressed: () async {
-                        final t = await showTimePicker(context: ctx, initialTime: time);
-                        if (t != null) setState(() => time = t);
-                      },
-                    ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int?>(
-                    initialValue: reminder,
-                    decoration: const InputDecoration(labelText: 'Erinnerung'),
-                    items: [
-                      for (final e in reminderOptions.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-                    ],
-                    onChanged: (v) => setState(() => reminder = v),
-                  ),
-                  if (allDay && reminder != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        'Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.',
-                        style: TextStyle(fontSize: 12, color: Palette.of(ctx).muted),
-                      ),
-                    ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: note,
-                    maxLines: 3,
-                    decoration: const InputDecoration(labelText: 'Notiz (optional)'),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Verknüpfte Ideen',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Palette.of(ctx).ink),
-                  ),
-                  const SizedBox(height: 4),
-                  for (final id in linked)
-                    if (store.entry(id) case final e? when !e.deleted)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.lightbulb_outline, size: 20, color: Palette.of(ctx).kind(DayItemKind.idea)),
-                        title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(store.category(e.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
-                        onTap: () => openEntry(ctx, e),
-                        trailing: IconButton(
-                          tooltip: 'Verknüpfung entfernen',
-                          icon: const Icon(Icons.close, size: 18),
-                          onPressed: () => setState(() => linked = linked.where((x) => x != id).toList()),
-                        ),
-                      ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      icon: const Icon(Icons.add_link, size: 18),
-                      label: const Text('Idee verknüpfen'),
-                      onPressed: () async {
-                        final e = await showDialog<Entry>(
-                          context: ctx,
-                          builder: (_) => EntryPicker(exclude: linked.toSet()),
-                        );
-                        if (e != null) setState(() => linked = [...linked, e.id]);
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            if (existing != null)
-              TextButton(
-                onPressed: () async {
-                  await store.deleteEvent(existing);
-                  if (ctx.mounted) Navigator.pop(ctx);
-                },
-                child: const Text('Löschen'),
-              ),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
-            FilledButton(onPressed: save, child: const Text('Speichern')),
-          ],
-        );
-      },
-    ),
-  );
-}
+// Der Dialog für eigene Termine steht in event_dialog.dart.

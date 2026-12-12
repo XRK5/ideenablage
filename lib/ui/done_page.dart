@@ -5,6 +5,7 @@ import '../main.dart';
 import '../store.dart';
 import 'board.dart';
 import 'calendar.dart';
+import 'event_dialog.dart';
 import 'theme.dart';
 
 enum _DoneFilter { all, ideas, events }
@@ -124,7 +125,7 @@ class _DoneRow extends StatelessWidget {
       kind = cat == null ? 'Idee' : 'Idee · ${cat.name}';
       color = cat == null ? p.kind(DayItemKind.idea) : p.category(cat.color);
     } else if (d.event != null) {
-      kind = 'Termin am ${_date(d.event!.start, d.event!.allDay)}';
+      kind = 'Termin am ${_date(d.occurrence ?? d.event!.start, d.event!.allDay)}';
       color = p.kind(DayItemKind.event);
     } else {
       final x = d.external!;
@@ -137,7 +138,7 @@ class _DoneRow extends StatelessWidget {
         if (d.entry != null) {
           openEntry(context, d.entry!);
         } else if (d.event != null) {
-          showEventDialog(context, existing: d.event);
+          showEventDialog(context, existing: d.event, occurrence: d.occurrence);
         }
       },
       child: Padding(
@@ -175,7 +176,7 @@ class _DoneRow extends StatelessWidget {
                 if (d.entry != null) {
                   store.setEntryDone(d.entry!, false);
                 } else if (d.event != null) {
-                  store.setEventDone(d.event!, false);
+                  store.setEventDone(d.event!, false, on: d.occurrence);
                 } else {
                   store.setExternalDoneByKey(d.external!.key, false);
                 }

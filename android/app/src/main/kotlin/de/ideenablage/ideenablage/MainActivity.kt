@@ -28,6 +28,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ideenablage/widget").setMethodCallHandler { call, result ->
+            if (call.method == "updateToday") {
+                TodayWidget.save(applicationContext, call.arguments as? String ?: "{}")
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
         pending = readIntent(intent)
     }
 
@@ -49,6 +57,7 @@ class MainActivity : FlutterActivity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
         return when (intent.action) {
             QuickNoteWidget.ACTION_QUICK_NOTE -> mapOf("type" to "quick")
+            TodayWidget.ACTION_OPEN_DAY -> mapOf("type" to "day", "day" to intent.getStringExtra(TodayWidget.EXTRA_DAY))
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = mutableListOf<Uri>()
                 if (intent.action == Intent.ACTION_SEND) {

@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'models.dart';
 import 'store.dart';
 import 'ui/board.dart';
+import 'ui/calendar.dart';
 
 /// Empfängt auf Android Schnell-Notizen (Startbildschirm-Widget) und Inhalte aus „Teilen mit“.
 class Intake {
@@ -35,6 +37,9 @@ class Intake {
     navigatorKey.currentState?.popUntil((r) => r.isFirst);
     final catId = store.quickNoteCategoryId;
     switch (raw['type']) {
+      case 'day':
+        // Widget „Heute“ angetippt: Kalender an diesem Tag öffnen.
+        calendarRequest.value = parseDayKey(raw['day'] as String?) ?? DateTime.now();
       case 'quick':
         final e = await store.createEntry(catId);
         if (!ctx.mounted) return;

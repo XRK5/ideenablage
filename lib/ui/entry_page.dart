@@ -13,6 +13,7 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
 import 'calendar.dart';
+import 'event_dialog.dart';
 import 'storyboard.dart';
 import 'theme.dart';
 
@@ -180,11 +181,12 @@ class _EntryPageState extends State<EntryPage> {
               ),
             ),
             Text(
-              'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr · erscheint im Kalender an diesem Tag',
+              'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr'
+              '${store.showIdeasInCalendar ? ' · erscheint im Kalender an diesem Tag' : ''}',
               style: TextStyle(fontSize: 13, color: p.muted),
             ),
             const SizedBox(height: 12),
-            _TagEditor(entry: e),
+            TagEditor(entry: e),
             const SizedBox(height: 8),
             TextField(
               controller: text,
@@ -686,17 +688,26 @@ class _EntryPickerState extends State<EntryPicker> {
 }
 
 /// Tags einer Idee: vorhandene als Etiketten, darunter ein Eingabefeld mit Vorschlägen.
-class _TagEditor extends StatefulWidget {
-  const _TagEditor({required this.entry});
+class TagEditor extends StatefulWidget {
+  const TagEditor({super.key, required this.entry, this.autofocus = false});
   final Entry entry;
+  final bool autofocus;
 
   @override
-  State<_TagEditor> createState() => _TagEditorState();
+  State<TagEditor> createState() => TagEditorState();
 }
 
-class _TagEditorState extends State<_TagEditor> {
+class TagEditorState extends State<TagEditor> {
   final input = TextEditingController();
   final focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    focus.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
 
   @override
   void dispose() {
@@ -721,9 +732,13 @@ class _TagEditorState extends State<_TagEditor> {
     final p = Palette.of(context);
     final e = widget.entry;
     final typed = normalizeTag(input.text);
+    // Schon vor dem Tippen: die meistbenutzten Tags als Vorschläge.
+    final counts = store.tagCounts;
     final suggestions = typed.isEmpty
-        ? <String>[]
-        : store.tagCounts.keys.where((t) => t.contains(typed) && !e.tags.contains(t)).take(6).toList();
+        ? ((counts.keys.where((t) => !e.tags.contains(t)).toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!)))
+            .take(8)
+            .toList())
+        : counts.keys.where((t) => t.contains(typed) && !e.tags.contains(t)).take(8).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -771,15 +786,21 @@ class _TagEditorState extends State<_TagEditor> {
             ),
           ],
         ),
-        if (suggestions.isNotEmpty || typed.isNotEmpty)
-          Padding(
+        if ((focus.hasFocus || typed.isNotEmpty) && (suggestions.isNotEmpty || typed.isNotEmpty))
+          TextFieldTapRegion(
+            child: Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
                 for (final t in suggestions)
-                  ActionChip(label: Text('#$t'), visualDensity: VisualDensity.compact, onPressed: () => _add(t)),
+                  ActionChip(
+                    avatar: TagColorDot(tag: t, size: 10),
+                    label: Text('#$t'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _add(t),
+                  ),
                 if (typed.isNotEmpty && !suggestions.contains(typed) && !e.tags.contains(typed))
                   ActionChip(
                     avatar: const Icon(Icons.add, size: 16),
@@ -789,6 +810,7 @@ class _TagEditorState extends State<_TagEditor> {
                   ),
               ],
             ),
+          ),
           ),
       ],
     );

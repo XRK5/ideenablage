@@ -125,12 +125,46 @@ String eventsToIcs(List<CalEvent> events, {DateTime? now}) {
       final s = DateTime(ev.start.year, ev.start.month, ev.start.day);
       lines
         ..add('DTSTART;VALUE=DATE:${date(s)}')
-        ..add('DTEND;VALUE=DATE:${date(DateTime(s.year, s.month, s.day + 1))}');
+        ..add('DTEND;VALUE=DATE:${date(DateTime(s.year, s.month, s.day + ev.dayCount))}');
     } else {
+      final d = ev.duration == Duration.zero ? const Duration(hours: 1) : ev.duration;
       lines
         ..add('DTSTART:${utc(ev.start)}')
-        ..add('DTEND:${utc(ev.start.add(const Duration(hours: 1)))}');
+        ..add('DTEND:${utc(ev.start.add(d))}');
     }
+    if (ev.repeat case final r?) {
+      final parts = [
+        'FREQ=${r.freq.name.toUpperCase()}',
+        if (r.interval > 1) 'INTERVAL=${r.interval}',
+        if (r.freq == RepeatFreq.weekly)
+          'BYDAY=${(r.weekdays.isEmpty ? [ev.start.weekday] : r.weekdays).map((d) => const ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][d - 1]).join(',')}',
+        if (r.freq == RepeatFreq.monthly && r.monthMode == MonthMode.weekdayOfMonth)
+          'BYDAY=${ev.start.day + 7 > DateTime(ev.start.year, ev.start.month + 1, 0).day ? -1 : (ev.start.day - 1) ~/ 7 + 1}'
+              '${const ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][ev.start.weekday - 1]}',
+        if (r.until != null) 'UNTIL=${date(r.until!)}${ev.allDay ? '' : 'T235959Z'}',
+        if (r.count != null) 'COUNT=${r.count}',
+      ];
+      lines.add('RRULE:${parts.join(';')}');
+      for (final k in ev.exDates) {
+        final x = parseDayKey(k);
+        if (x == null) continue;
+        lines.add(ev.allDay
+            ? 'EXDATE;VALUE=DATE:${date(x)}'
+            : 'EXDATE:${utc(DateTime(x.year, x.month, x.day, ev.start.hour, ev.start.minute))}');
+      }
+    }
+    if (ev.seriesId != null && ev.seriesDate != null) {
+      // Einzeln geänderter Termin einer Serie: gleicher Kalender-Schlüssel wie die Serie.
+      final x = parseDayKey(ev.seriesDate!);
+      final series = events.where((s) => s.id == ev.seriesId).firstOrNull;
+      if (x != null && series != null && !series.deleted) {
+        lines[lines.indexWhere((l) => l == 'UID:${ev.id}@ideenablage')] = 'UID:${ev.seriesId}@ideenablage';
+        lines.add(series.allDay
+            ? 'RECURRENCE-ID;VALUE=DATE:${date(x)}'
+            : 'RECURRENCE-ID:${utc(DateTime(x.year, x.month, x.day, series.start.hour, series.start.minute))}');
+      }
+    }
+    if (ev.location.trim().isNotEmpty) lines.add('LOCATION:${esc(ev.location.trim())}');
     lines.add('SUMMARY:${esc(ev.title)}');
     if (ev.note.trim().isNotEmpty) lines.add('DESCRIPTION:${esc(ev.note.trim())}');
     if (ev.reminderMinutes != null) {
