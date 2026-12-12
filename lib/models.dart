@@ -1,3 +1,6 @@
+import 'recurrence.dart';
+export 'recurrence.dart';
+
 // Datenmodelle der App. Jedes Objekt wird als eigene JSON-Datei gespeichert,
 // damit der Dropbox-Abgleich pro Eintrag funktioniert.
 //
@@ -166,12 +169,24 @@ class CalEvent {
     this.deleted = false,
     this.doneAt,
     List<String>? entryIds,
+    this.end,
+    this.location = '',
+    this.repeat,
+    List<String>? exDates,
+    List<String>? doneDates,
+    this.seriesId,
+    this.seriesDate,
     Map<String, dynamic>? extra,
   })  : updatedAt = updatedAt ?? DateTime.now(),
         entryIds = entryIds ?? [],
+        exDates = exDates ?? [],
+        doneDates = doneDates ?? [],
         extra = extra ?? {};
 
-  static const _known = {'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted', 'entryIds', 'doneAt'};
+  static const _known = {
+    'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted', 'entryIds', 'doneAt',
+    'end', 'location', 'repeat', 'exDates', 'doneDates', 'seriesId', 'seriesDate',
+  };
   final Map<String, dynamic> extra;
 
   final String id;
@@ -188,9 +203,54 @@ class CalEvent {
   /// Verknüpfte Ideen (IDs).
   List<String> entryIds;
 
-  /// Wann der Termin abgehakt wurde; null = nicht erledigt.
+  /// Wann der Termin abgehakt wurde; null = nicht erledigt. (Bei Serien: [doneDates].)
   DateTime? doneAt;
   bool get done => doneAt != null;
+
+  /// Ende: bei ganztägigen Terminen der letzte Tag (einschließlich), sonst Datum + Uhrzeit.
+  /// null = eintägig bzw. ohne Endzeit.
+  DateTime? end;
+
+  /// Ort (frei eingegeben).
+  String location;
+
+  /// Wiederholung, null = einmalig.
+  Repeat? repeat;
+
+  /// Serie: ausgelassene Tage (z. B. „2026-12-24“), weil gelöscht oder einzeln geändert.
+  List<String> exDates;
+
+  /// Serie: abgehakte Tage.
+  List<String> doneDates;
+
+  /// Einzeln geänderter Termin einer Serie: ID der Serie und ursprünglicher Tag.
+  String? seriesId;
+  String? seriesDate;
+
+  bool get isSeries => repeat != null;
+
+  /// Dauer des Termins (0 = ohne Ende).
+  Duration get duration {
+    if (end == null) return Duration.zero;
+    if (allDay) {
+      final a = DateTime(start.year, start.month, start.day), b = DateTime(end!.year, end!.month, end!.day);
+      return b.isAfter(a) ? Duration(days: b.difference(a).inDays) : Duration.zero;
+    }
+    return end!.isAfter(start) ? end!.difference(start) : Duration.zero;
+  }
+
+  /// Anzahl der Kalendertage, die ein Termin belegt (mindestens 1).
+  int get dayCount {
+    if (end == null) return 1;
+    final a = DateTime(start.year, start.month, start.day), b = DateTime(end!.year, end!.month, end!.day);
+    if (!b.isAfter(a)) return 1;
+    var days = b.difference(a).inHours ~/ 24 + 1;
+    // Endet um Mitternacht: zählt nicht als eigener Tag.
+    if (!allDay && end!.hour == 0 && end!.minute == 0) days--;
+    return days < 1 ? 1 : days;
+  }
+
+  bool isDoneOn(DateTime day) => repeat == null ? done : doneDates.contains(dayKey(day));
 
   DateTime? get reminderAt {
     if (reminderMinutes == null) return null;
@@ -210,6 +270,13 @@ class CalEvent {
         'deleted': deleted,
         'entryIds': entryIds,
         'doneAt': doneAt?.toUtc().toIso8601String(),
+        if (end != null) 'end': end!.toUtc().toIso8601String(),
+        if (location.isNotEmpty) 'location': location,
+        if (repeat != null) 'repeat': repeat!.toJson(),
+        if (exDates.isNotEmpty) 'exDates': exDates,
+        if (doneDates.isNotEmpty) 'doneDates': doneDates,
+        if (seriesId != null) 'seriesId': seriesId,
+        if (seriesDate != null) 'seriesDate': seriesDate,
       };
 
   factory CalEvent.fromJson(Map<String, dynamic> j) => CalEvent(
@@ -223,6 +290,13 @@ class CalEvent {
         deleted: j['deleted'] as bool? ?? false,
         entryIds: _stringList(j['entryIds']).toSet().toList(),
         doneAt: DateTime.tryParse(j['doneAt'] as String? ?? '')?.toLocal(),
+        end: DateTime.tryParse(j['end'] as String? ?? '')?.toLocal(),
+        location: j['location'] as String? ?? '',
+        repeat: Repeat.fromJson(j['repeat']),
+        exDates: _stringList(j['exDates']).toSet().toList(),
+        doneDates: _stringList(j['doneDates']).toSet().toList(),
+        seriesId: j['seriesId'] as String?,
+        seriesDate: j['seriesDate'] as String?,
         extra: _unknown(j, _known),
       );
 }

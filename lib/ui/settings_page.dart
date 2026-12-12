@@ -63,6 +63,16 @@ class SettingsPage extends StatelessWidget {
                 ),
               ]),
               section('Tags', [const _TagSettings()]),
+              section('Kalender', [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Neue Ideen im Kalender zeigen'),
+                  subtitle: const Text('Zeigt jede Idee an dem Tag, an dem sie angelegt wurde. '
+                      'Mit Terminen verknüpfte Ideen siehst du immer beim Termin.'),
+                  value: store.showIdeasInCalendar,
+                  onChanged: (v) => store.showIdeasInCalendar = v,
+                ),
+              ]),
               section('Feiertage', [
                 DropdownButtonFormField<String>(
                   initialValue: store.bundesland,

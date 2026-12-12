@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'models.dart';
 import 'store.dart';
 
 /// Erinnerungen als Push-Benachrichtigung.
@@ -72,12 +73,21 @@ class Reminders {
     for (final e in store.entries) {
       if (e.reminderAt != null && !e.done) list.add((e.reminderAt!, e.title.isEmpty ? 'Erinnerung' : e.title, 'Erinnerung an deine Idee'));
     }
+    final now = DateTime.now();
     for (final ev in store.events) {
-      final r = ev.reminderAt;
-      // Schon Erledigtes braucht keine Erinnerung mehr.
-      if (r != null && !ev.done) {
-        final when = ev.allDay ? 'heute' : 'um ${ev.start.hour.toString().padLeft(2, '0')}:${ev.start.minute.toString().padLeft(2, '0')} Uhr';
-        list.add((r, ev.title, 'Termin $when'));
+      if (ev.reminderMinutes == null) continue;
+      final when = ev.allDay ? 'heute' : 'um ${ev.start.hour.toString().padLeft(2, '0')}:${ev.start.minute.toString().padLeft(2, '0')} Uhr';
+      final where = ev.location.trim().isEmpty ? '' : ' · ${ev.location.trim()}';
+      // Serien: die Termine der nächsten 60 Tage (und der letzten 12 Stunden zum Nachholen).
+      final starts = ev.isSeries
+          ? occurrences(ev.start, ev.repeat, now.subtract(const Duration(days: 1)), now.add(const Duration(days: 60)),
+              skip: ev.exDates.toSet())
+          : [ev.start];
+      for (final s in starts) {
+        // Schon Erledigtes braucht keine Erinnerung mehr.
+        if (ev.isDoneOn(s)) continue;
+        final base = ev.allDay ? DateTime(s.year, s.month, s.day, 9) : s;
+        list.add((base.subtract(Duration(minutes: ev.reminderMinutes!)), ev.title, 'Termin $when$where'));
       }
     }
     list.sort((a, b) => a.$1.compareTo(b.$1));

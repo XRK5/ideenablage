@@ -13,6 +13,7 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
 import 'calendar.dart';
+import 'event_dialog.dart';
 import 'storyboard.dart';
 import 'theme.dart';
 
@@ -699,6 +700,14 @@ class _TagEditorState extends State<_TagEditor> {
   final focus = FocusNode();
 
   @override
+  void initState() {
+    super.initState();
+    focus.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
   void dispose() {
     input.dispose();
     focus.dispose();
@@ -721,9 +730,13 @@ class _TagEditorState extends State<_TagEditor> {
     final p = Palette.of(context);
     final e = widget.entry;
     final typed = normalizeTag(input.text);
+    // Schon vor dem Tippen: die meistbenutzten Tags als Vorschläge.
+    final counts = store.tagCounts;
     final suggestions = typed.isEmpty
-        ? <String>[]
-        : store.tagCounts.keys.where((t) => t.contains(typed) && !e.tags.contains(t)).take(6).toList();
+        ? ((counts.keys.where((t) => !e.tags.contains(t)).toList()..sort((a, b) => counts[b]!.compareTo(counts[a]!)))
+            .take(8)
+            .toList())
+        : counts.keys.where((t) => t.contains(typed) && !e.tags.contains(t)).take(8).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -771,15 +784,21 @@ class _TagEditorState extends State<_TagEditor> {
             ),
           ],
         ),
-        if (suggestions.isNotEmpty || typed.isNotEmpty)
-          Padding(
+        if ((focus.hasFocus || typed.isNotEmpty) && (suggestions.isNotEmpty || typed.isNotEmpty))
+          TextFieldTapRegion(
+            child: Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Wrap(
               spacing: 6,
               runSpacing: 6,
               children: [
                 for (final t in suggestions)
-                  ActionChip(label: Text('#$t'), visualDensity: VisualDensity.compact, onPressed: () => _add(t)),
+                  ActionChip(
+                    avatar: TagColorDot(tag: t, size: 10),
+                    label: Text('#$t'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _add(t),
+                  ),
                 if (typed.isNotEmpty && !suggestions.contains(typed) && !e.tags.contains(typed))
                   ActionChip(
                     avatar: const Icon(Icons.add, size: 16),
@@ -789,6 +808,7 @@ class _TagEditorState extends State<_TagEditor> {
                   ),
               ],
             ),
+          ),
           ),
       ],
     );

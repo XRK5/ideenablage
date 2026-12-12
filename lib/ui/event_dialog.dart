@@ -1,0 +1,458 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../main.dart';
+import '../models.dart';
+import '../store.dart';
+import 'board.dart';
+import 'calendar.dart';
+import 'entry_page.dart';
+import 'theme.dart';
+
+enum _Scope { one, all }
+
+enum _EndKind { never, date, count }
+
+/// Fragt bei Serien, ob nur dieser Termin oder die ganze Serie gemeint ist.
+Future<_Scope?> _askScope(BuildContext context, {required bool delete}) => showDialog<_Scope>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(delete ? 'Serientermin löschen' : 'Serientermin ändern'),
+        content: Text(delete
+            ? 'Möchtest du nur diesen einen Termin löschen oder die ganze Serie?'
+            : 'Soll die Änderung nur für diesen einen Termin gelten oder für alle Termine der Serie?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
+          OutlinedButton(onPressed: () => Navigator.pop(c, _Scope.one), child: const Text('Nur diesen')),
+          FilledButton(onPressed: () => Navigator.pop(c, _Scope.all), child: Text(delete ? 'Ganze Serie' : 'Alle Termine')),
+        ],
+      ),
+    );
+
+String _hm(TimeOfDay t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+DateTime _d(DateTime x) => DateTime(x.year, x.month, x.day);
+
+/// Dialog für einen eigenen Termin (neu oder bearbeiten), mit Ende, Ort und Wiederholung.
+/// [occurrence]: angeklickter Tag eines Serientermins. [linkTo]: neue Termine gleich mit dieser Idee verknüpfen.
+Future<void> showEventDialog(BuildContext context,
+    {DateTime? day, CalEvent? existing, Entry? linkTo, DateTime? occurrence}) {
+  final store = AppScope.of(context);
+  var linked = [...?existing?.entryIds, if (existing == null && linkTo != null) linkTo.id];
+  final title = TextEditingController(text: existing?.title ?? '');
+  final note = TextEditingController(text: existing?.note ?? '');
+  final location = TextEditingController(text: existing?.location ?? '');
+  final series = existing?.repeat != null;
+  final occ = series ? (occurrence ?? existing!.start) : existing?.start;
+  // Angezeigt wird das angeklickte Vorkommen (bei Serien), sonst der Termin selbst.
+  final shownStart = existing == null
+      ? null
+      : DateTime(occ!.year, occ.month, occ.day, existing.start.hour, existing.start.minute);
+  var startDate = shownStart ?? day ?? DateTime.now();
+  var allDay = existing?.allDay ?? true;
+  var startTime = existing == null || existing.allDay
+      ? const TimeOfDay(hour: 10, minute: 0)
+      : TimeOfDay.fromDateTime(existing.start);
+  // Ende: Standard eine Stunde nach Beginn bzw. gleicher Tag.
+  final dur = existing?.duration ?? Duration.zero;
+  var hasEnd = existing?.end != null;
+  var endDate = shownStart == null ? startDate : shownStart.add(dur);
+  var endTime = existing?.end != null && !existing!.allDay
+      ? TimeOfDay.fromDateTime(existing.end!)
+      : TimeOfDay(hour: (startTime.hour + 1) % 24, minute: startTime.minute);
+  int? reminder = existing?.reminderMinutes;
+  final r0 = existing?.repeat;
+  RepeatFreq? freq = r0?.freq;
+  final interval = TextEditingController(text: '${r0?.interval ?? 1}');
+  var weekdays = {...?r0?.weekdays};
+  var monthMode = r0?.monthMode ?? MonthMode.dayOfMonth;
+  var endKind = r0?.until != null ? _EndKind.date : (r0?.count != null ? _EndKind.count : _EndKind.never);
+  var until = r0?.until ?? DateTime(startDate.year, startDate.month + 3, startDate.day);
+  final count = TextEditingController(text: '${r0?.count ?? 10}');
+
+  return showDialog(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final p = Palette.of(ctx);
+        DateTime start() => allDay
+            ? _d(startDate)
+            : DateTime(startDate.year, startDate.month, startDate.day, startTime.hour, startTime.minute);
+        DateTime? end() {
+          if (!hasEnd) return null;
+          if (allDay) return _d(endDate).isAfter(_d(startDate)) ? _d(endDate) : null;
+          final e = DateTime(endDate.year, endDate.month, endDate.day, endTime.hour, endTime.minute);
+          return e.isAfter(start()) ? e : null;
+        }
+
+        Repeat? repeat() {
+          if (freq == null) return null;
+          return Repeat(
+            freq: freq!,
+            interval: (int.tryParse(interval.text.trim()) ?? 1).clamp(1, 999),
+            weekdays: freq == RepeatFreq.weekly ? (weekdays.toList()..sort()) : [],
+            monthMode: monthMode,
+            until: endKind == _EndKind.date ? _d(until) : null,
+            count: endKind == _EndKind.count ? (int.tryParse(count.text.trim()) ?? 10).clamp(1, 9999) : null,
+          );
+        }
+
+        void apply(CalEvent ev, {required bool withRepeat}) {
+          ev
+            ..title = title.text.trim()
+            ..start = start()
+            ..end = end()
+            ..allDay = allDay
+            ..location = location.text.trim()
+            ..note = note.text
+            ..reminderMinutes = reminder
+            ..entryIds = linked;
+          if (withRepeat) ev.repeat = repeat();
+        }
+
+        Future<void> save() async {
+          if (title.text.trim().isEmpty) return;
+          if (existing == null) {
+            final ev = CalEvent(id: store.newId(), title: '', start: start());
+            apply(ev, withRepeat: true);
+            await store.saveEvent(ev);
+          } else if (series) {
+            final scope = await _askScope(ctx, delete: false);
+            if (scope == null) return;
+            if (scope == _Scope.one) {
+              await store.detachOccurrence(existing, occ!, (single) => apply(single, withRepeat: false));
+            } else {
+              // Ganze Serie: Verschiebt man das angeklickte Vorkommen, verschiebt sich die Serie mit.
+              final shift = _d(startDate).difference(_d(occ!)).inDays;
+              final newStart = start();
+              final seriesStart = DateTime(existing.start.year, existing.start.month, existing.start.day + shift,
+                  newStart.hour, newStart.minute);
+              final e = end();
+              final length = e?.difference(newStart);
+              final oldRepeat = existing.repeat;
+              apply(existing, withRepeat: true);
+              existing.start = seriesStart;
+              existing.end = length == null ? null : seriesStart.add(length);
+              // Geänderte Regel: ausgelassene/abgehakte Tage passen nicht mehr sicher dazu.
+              if (shift != 0 || jsonOf(oldRepeat) != jsonOf(existing.repeat)) {
+                existing.doneDates = [];
+              }
+              await store.saveEvent(existing);
+            }
+          } else {
+            apply(existing, withRepeat: true);
+            await store.saveEvent(existing);
+          }
+          if (ctx.mounted) Navigator.pop(ctx);
+        }
+
+        Future<void> delete() async {
+          if (series) {
+            final scope = await _askScope(ctx, delete: true);
+            if (scope == null) return;
+            if (scope == _Scope.one) {
+              await store.skipOccurrence(existing!, occ!);
+            } else {
+              await store.deleteEvent(existing!);
+            }
+          } else {
+            await store.deleteEvent(existing!);
+          }
+          if (ctx.mounted) Navigator.pop(ctx);
+        }
+
+        Future<DateTime?> pickDate(DateTime initial) => showDatePicker(
+              context: ctx,
+              initialDate: initial,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+            );
+
+        Widget dateButton(DateTime d, ValueChanged<DateTime> onPick) => OutlinedButton.icon(
+              icon: const Icon(Icons.event, size: 18),
+              label: Text(DateFormat('EE, d. MMM yyyy').format(d)),
+              onPressed: () async {
+                final x = await pickDate(d);
+                if (x != null) setState(() => onPick(x));
+              },
+            );
+
+        Widget timeButton(TimeOfDay t, ValueChanged<TimeOfDay> onPick) => OutlinedButton.icon(
+              icon: const Icon(Icons.schedule, size: 18),
+              label: Text('${_hm(t)} Uhr'),
+              onPressed: () async {
+                final x = await showTimePicker(context: ctx, initialTime: t);
+                if (x != null) setState(() => onPick(x));
+              },
+            );
+
+        Widget label(String s) => Padding(
+              padding: const EdgeInsets.only(top: 14, bottom: 6),
+              child: Text(s, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+            );
+
+        final r = repeat();
+        return AlertDialog(
+          title: Text(existing == null ? 'Neuer Termin' : 'Termin bearbeiten'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (series)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Teil einer Serie: ${describeRepeat(existing!.repeat!, existing.start)}',
+                        style: TextStyle(fontSize: 13, color: p.muted),
+                      ),
+                    ),
+                  TextField(
+                    controller: title,
+                    autofocus: existing == null,
+                    decoration: const InputDecoration(labelText: 'Titel'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: location,
+                    decoration: const InputDecoration(labelText: 'Ort (optional)', prefixIcon: Icon(Icons.place_outlined)),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Ganztägig'),
+                    value: allDay,
+                    onChanged: (v) => setState(() => allDay = v),
+                  ),
+                  label('Beginn'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      dateButton(startDate, (x) {
+                        // Ende wandert mit, damit die Dauer gleich bleibt.
+                        final keep = _d(endDate).difference(_d(startDate));
+                        startDate = x;
+                        endDate = _d(x).add(keep.isNegative ? Duration.zero : keep);
+                      }),
+                      if (!allDay) timeButton(startTime, (x) => startTime = x),
+                    ],
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(allDay ? 'Mehrere Tage' : 'Mit Ende'),
+                    value: hasEnd,
+                    onChanged: (v) => setState(() {
+                      hasEnd = v;
+                      if (v && allDay && !_d(endDate).isAfter(_d(startDate))) endDate = _d(startDate).add(const Duration(days: 1));
+                      if (v && !allDay && _d(endDate).isBefore(_d(startDate))) endDate = startDate;
+                    }),
+                  ),
+                  if (hasEnd) ...[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(allDay ? 'Bis einschließlich' : 'Ende', style: TextStyle(fontSize: 13, color: p.muted)),
+                        dateButton(endDate, (x) => endDate = x),
+                        if (!allDay) timeButton(endTime, (x) => endTime = x),
+                      ],
+                    ),
+                    if (end() == null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text('Das Ende liegt nicht nach dem Beginn und wird ignoriert.',
+                            style: TextStyle(fontSize: 12, color: p.reminder)),
+                      ),
+                  ],
+                  label('Wiederholen'),
+                  DropdownButtonFormField<RepeatFreq?>(
+                    initialValue: freq,
+                    decoration: const InputDecoration(isDense: true),
+                    items: const [
+                      DropdownMenuItem(value: null, child: Text('Nie')),
+                      DropdownMenuItem(value: RepeatFreq.daily, child: Text('Täglich')),
+                      DropdownMenuItem(value: RepeatFreq.weekly, child: Text('Wöchentlich')),
+                      DropdownMenuItem(value: RepeatFreq.monthly, child: Text('Monatlich')),
+                      DropdownMenuItem(value: RepeatFreq.yearly, child: Text('Jährlich')),
+                    ],
+                    onChanged: (v) => setState(() {
+                      freq = v;
+                      if (v == RepeatFreq.weekly && weekdays.isEmpty) weekdays = {startDate.weekday};
+                    }),
+                  ),
+                  if (freq != null) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text('Alle', style: TextStyle(fontSize: 14, color: p.ink)),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          width: 64,
+                          child: TextField(
+                            controller: interval,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            decoration: const InputDecoration(isDense: true),
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          switch (freq!) {
+                            RepeatFreq.daily => 'Tag(e)',
+                            RepeatFreq.weekly => 'Woche(n)',
+                            RepeatFreq.monthly => 'Monat(e)',
+                            RepeatFreq.yearly => 'Jahr(e)',
+                          },
+                          style: TextStyle(fontSize: 14, color: p.ink),
+                        ),
+                      ],
+                    ),
+                    if (freq == RepeatFreq.weekly) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (var d = 1; d <= 7; d++)
+                            FilterChip(
+                              label: Text(weekdayShort[d - 1]),
+                              selected: weekdays.contains(d),
+                              showCheckmark: false,
+                              onSelected: (on) => setState(() {
+                                if (on) {
+                                  weekdays.add(d);
+                                } else if (weekdays.length > 1) {
+                                  weekdays.remove(d);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (freq == RepeatFreq.monthly) ...[
+                      const SizedBox(height: 10),
+                      SegmentedButton<MonthMode>(
+                        segments: [
+                          ButtonSegment(value: MonthMode.dayOfMonth, label: Text(monthModeLabel(MonthMode.dayOfMonth, startDate))),
+                          ButtonSegment(
+                              value: MonthMode.weekdayOfMonth, label: Text(monthModeLabel(MonthMode.weekdayOfMonth, startDate))),
+                        ],
+                        selected: {monthMode},
+                        onSelectionChanged: (x) => setState(() => monthMode = x.first),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text('Endet', style: TextStyle(fontSize: 14, color: p.ink)),
+                        DropdownButton<_EndKind>(
+                          value: endKind,
+                          items: const [
+                            DropdownMenuItem(value: _EndKind.never, child: Text('nie')),
+                            DropdownMenuItem(value: _EndKind.date, child: Text('am')),
+                            DropdownMenuItem(value: _EndKind.count, child: Text('nach')),
+                          ],
+                          onChanged: (v) => setState(() => endKind = v ?? _EndKind.never),
+                        ),
+                        if (endKind == _EndKind.date) dateButton(until, (x) => until = x),
+                        if (endKind == _EndKind.count) ...[
+                          SizedBox(
+                            width: 64,
+                            child: TextField(
+                              controller: count,
+                              keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center,
+                              decoration: const InputDecoration(isDense: true),
+                              onChanged: (_) => setState(() {}),
+                            ),
+                          ),
+                          Text('Terminen', style: TextStyle(fontSize: 14, color: p.ink)),
+                        ],
+                      ],
+                    ),
+                    if (r != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(describeRepeat(r, startDate), style: TextStyle(fontSize: 12, color: p.muted)),
+                      ),
+                  ],
+                  const SizedBox(height: 14),
+                  DropdownButtonFormField<int?>(
+                    initialValue: reminderOptions.containsKey(reminder) ? reminder : null,
+                    decoration: const InputDecoration(labelText: 'Erinnerung'),
+                    items: [
+                      for (final e in reminderOptions.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                    ],
+                    onChanged: (v) => setState(() => reminder = v),
+                  ),
+                  if (allDay && reminder != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.',
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: note,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Notiz (optional)'),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Verknüpfte Ideen',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final id in linked)
+                    if (store.entry(id) case final e? when !e.deleted)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.lightbulb_outline, size: 20, color: p.kind(DayItemKind.idea)),
+                        title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(store.category(e.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
+                        onTap: () => openEntry(ctx, e),
+                        trailing: IconButton(
+                          tooltip: 'Verknüpfung entfernen',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () => setState(() => linked = linked.where((x) => x != id).toList()),
+                        ),
+                      ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.add_link, size: 18),
+                      label: const Text('Idee verknüpfen'),
+                      onPressed: () async {
+                        final e = await showDialog<Entry>(
+                          context: ctx,
+                          builder: (_) => EntryPicker(exclude: linked.toSet()),
+                        );
+                        if (e != null) setState(() => linked = [...linked, e.id]);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            if (existing != null) TextButton(onPressed: delete, child: const Text('Löschen')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+            FilledButton(onPressed: save, child: const Text('Speichern')),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+String jsonOf(Repeat? r) => r == null ? '' : r.toJson().toString();
