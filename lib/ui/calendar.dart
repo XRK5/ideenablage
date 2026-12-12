@@ -9,6 +9,9 @@ import 'entry_page.dart';
 import 'event_dialog.dart';
 import 'theme.dart';
 
+/// Wunsch, den Kalender an einem Tag zu öffnen (z. B. vom Widget „Heute“). Die Shell hört darauf.
+final calendarRequest = ValueNotifier<DateTime?>(null);
+
 /// Monatskalender mit Ideen, eigenen Terminen, Abos, Feiertagen und Erinnerungen.
 class CalendarPage extends StatefulWidget {
   const CalendarPage({super.key});
@@ -24,7 +27,8 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
+    final now = calendarRequest.value ?? DateTime.now();
+    calendarRequest.value = null;
     month = DateTime(now.year, now.month);
     selected = DateTime(now.year, now.month, now.day);
     // Kalender geöffnet: abonnierte Kalender auffrischen, falls sie älter als 30 Minuten sind.

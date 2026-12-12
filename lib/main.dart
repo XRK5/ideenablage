@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'intake.dart';
 import 'notifications.dart';
 import 'store.dart';
+import 'today_widget.dart';
 import 'ui/mini_calendar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
@@ -42,6 +43,7 @@ Future<void> main(List<String> args) async {
     },
   );
   WidgetsBinding.instance.addPostFrameCallback((_) => Intake(store, navigatorKey).start());
+  TodayWidgetFeed(store).start();
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();

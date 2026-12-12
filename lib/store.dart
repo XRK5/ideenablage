@@ -214,7 +214,9 @@ class AppStore extends ChangeNotifier {
   /// Legt `format.json` an, damit spätere Versionen erkennen, welchen Aufbau die Daten haben.
   Future<void> _writeFormatFile() async {
     final f = File(p.join(root.path, 'format.json'));
-    if (await f.exists()) return;
+    // Ältere Formatnummer hochsetzen: dann gleichen ältere App-Versionen nicht mehr ab und
+    // können nichts kaputt machen, was sie nicht verstehen.
+    if (await f.exists() && await readDataFormat(root.path) >= dataFormat) return;
     await _writeJson(f.path, {'format': dataFormat, 'app': appVersion});
   }
 

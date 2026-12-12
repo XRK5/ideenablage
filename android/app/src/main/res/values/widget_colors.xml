@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="today_bg">#FFFFFFFF</color>
+    <color name="today_ink">#FF1C1B22</color>
+    <color name="today_muted">#FF5F5E66</color>
+    <color name="today_accent">#FF4F46E5</color>
+</resources>
