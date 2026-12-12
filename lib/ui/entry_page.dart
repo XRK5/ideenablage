@@ -181,11 +181,12 @@ class _EntryPageState extends State<EntryPage> {
               ),
             ),
             Text(
-              'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr · erscheint im Kalender an diesem Tag',
+              'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr'
+              '${store.showIdeasInCalendar ? ' · erscheint im Kalender an diesem Tag' : ''}',
               style: TextStyle(fontSize: 13, color: p.muted),
             ),
             const SizedBox(height: 12),
-            _TagEditor(entry: e),
+            TagEditor(entry: e),
             const SizedBox(height: 8),
             TextField(
               controller: text,
@@ -687,15 +688,16 @@ class _EntryPickerState extends State<EntryPicker> {
 }
 
 /// Tags einer Idee: vorhandene als Etiketten, darunter ein Eingabefeld mit Vorschlägen.
-class _TagEditor extends StatefulWidget {
-  const _TagEditor({required this.entry});
+class TagEditor extends StatefulWidget {
+  const TagEditor({super.key, required this.entry, this.autofocus = false});
   final Entry entry;
+  final bool autofocus;
 
   @override
-  State<_TagEditor> createState() => _TagEditorState();
+  State<TagEditor> createState() => TagEditorState();
 }
 
-class _TagEditorState extends State<_TagEditor> {
+class TagEditorState extends State<TagEditor> {
   final input = TextEditingController();
   final focus = FocusNode();
 

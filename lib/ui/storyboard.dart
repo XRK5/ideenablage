@@ -14,6 +14,7 @@ import '../models.dart';
 import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
+import 'entry_page.dart';
 import 'theme.dart';
 
 /// Wunsch, ein bestimmtes Board zu zeigen (z. B. aus dem Rückverweis in einer Idee). Die Shell hört darauf.
@@ -24,11 +25,15 @@ bool Function()? storyboardBackHandler;
 
 enum _View { board, timeline }
 
-enum _DragKind { pan, card, group, resize, line }
+enum _DragKind { pan, card, group, resize, line, cardResize }
 
 class _Drag {
   _Drag(this.kind, this.id, this.downLocal);
-  final _DragKind kind;
+  _DragKind kind;
+
+  /// Handy: Karte erst nach kurzem Halten verschieben (vorher schiebt der Finger die Ansicht).
+  bool waitHold = false;
+  Size size = Size.zero;
   final String? id;
   final Offset downLocal;
   bool moved = false;
@@ -71,6 +76,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
   DateTime lastTap = DateTime(2000);
   final focus = FocusNode();
   String? _shownBoard;
+
+  /// Neu angelegte Idee: Titelfeld im Bearbeiten gleich zum Tippen bereit.
+  String? focusTitleOf;
+
+  /// Doppelklick auf eine freie Stelle (Position in Board-Koordinaten).
+  Offset? lastBgTap;
+  DateTime lastBgTime = DateTime(2000);
 
   /// Handy: Bearbeitungsfeld nur auf Wunsch (Doppeltipp auf Notiz, Stift-Knopf, Linie oder Abschnitt antippen).
   bool panelOpen = false;
@@ -255,6 +267,40 @@ class _StoryboardPageState extends State<StoryboardPage> {
     widget.onBoard(id);
   }
 
+  /// Nach einem Sprung: diese Karte zeigen und auswählen.
+  String? pendingFocus;
+
+  /// Springt in ein anderes Board (Abzweig, Einstieg, Rückkehr) und zeigt dort die Zielkarte.
+  Future<void> _jumpTo(String boardId, String? cardId) async {
+    final store = AppScope.of(context);
+    if (store.board(boardId) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dieses Board gibt es nicht mehr.')));
+      return;
+    }
+    pendingFocus = cardId;
+    if (boardId == _shownBoard) {
+      setState(() {});
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusPending());
+      return;
+    }
+    await _switchBoard(boardId);
+  }
+
+  void _focusPending() {
+    final id = pendingFocus;
+    pendingFocus = null;
+    if (id == null || !mounted) return;
+    final b = _board(AppScope.of(context));
+    final c = b?.card(id);
+    if (b == null || c == null) return;
+    setState(() {
+      _clearSelection();
+      sel.add(c.id);
+      if (zoom < .6) zoom = .8;
+      pan = Offset(canvasSize.width / 2, canvasSize.height / 2) - b.visibleRect(c).center * zoom;
+    });
+  }
+
   Board? _board(AppStore store) {
     final boards = store.boards;
     if (boards.isEmpty) return null;
@@ -270,7 +316,14 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Offset _toCanvas(Offset local) => (local - pan) / zoom;
 
   // ---- Treffer auf der Fläche (von oben nach unten) ----
-  ({_DragKind kind, String? id, bool fold}) _hit(Board b, Offset pos) {
+  ({_DragKind kind, String? id, bool fold}) _hit(Board b, Offset pos, {bool touch = false}) {
+    // Griff zum Vergrößern der ausgewählten Karte (am Handy größer).
+    if (sel.length == 1) {
+      final c = b.card(sel.first);
+      if (c != null && !b.isHidden(c) && _cardHandle(c, touch).contains(pos)) {
+        return (kind: _DragKind.cardResize, id: c.id, fold: false);
+      }
+    }
     for (final c in b.cards.reversed) {
       if (!b.isHidden(c) && c.rect.contains(pos)) return (kind: _DragKind.card, id: c.id, fold: false);
     }
@@ -285,7 +338,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
         if (g.pillRect.contains(pos)) return (kind: _DragKind.group, id: g.id, fold: false);
         continue;
       }
-      final handle = Rect.fromLTWH(g.x + g.w - 28, g.y + g.h - 28, 28, 28);
+      final hs = (touch ? 44 : 28) / math.max(zoom, .5);
+      final handle = Rect.fromLTWH(g.x + g.w - hs, g.y + g.h - hs, hs, hs);
       if (handle.contains(pos)) return (kind: _DragKind.resize, id: g.id, fold: false);
       final tag = Rect.fromLTWH(g.x + 12, g.y - 18, math.min(g.w - 24, 40 + g.title.length * 8.0), 34);
       final band = 16 / zoom;
@@ -293,6 +347,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
       if (tag.contains(pos) || onBorder) return (kind: _DragKind.group, id: g.id, fold: false);
     }
     return (kind: _DragKind.pan, id: null, fold: false);
+  }
+
+  /// Griff unten rechts an der ausgewählten Karte (Bildschirmgröße bleibt gleich, egal wie weit gezoomt).
+  Rect _cardHandle(BoardCard c, bool touch) {
+    final r = (touch ? 22.0 : 12.0) / zoom;
+    return Rect.fromCircle(center: c.rect.bottomRight, radius: r);
   }
 
   Rect _foldRect(BoardGroup g) => g.collapsed ? Rect.fromLTWH(g.x + 16, g.y + 15, 26, 26) : Rect.fromLTWH(g.x + 22, g.y - 13, 26, 26);
@@ -323,7 +383,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
     }
     if (pointers.length > 2 || (e.kind == PointerDeviceKind.mouse && e.buttons != kPrimaryButton)) return;
     final pos = _toCanvas(e.localPosition);
-    final h = _hit(b, pos);
+    final touch = e.kind == PointerDeviceKind.touch;
+    final h = _hit(b, pos, touch: touch);
     if (h.fold) {
       final g = b.group(h.id!)!;
       setState(() => g.collapsed = !g.collapsed);
@@ -335,8 +396,24 @@ class _StoryboardPageState extends State<StoryboardPage> {
       ..cards = {for (final c in b.cards) c.id: Offset(c.x, c.y)}
       ..groups = {for (final g in b.groups) g.id: g.rect};
     if (h.kind == _DragKind.card) d.home = b.groupAt(b.card(h.id!)!)?.id;
+    if (h.kind == _DragKind.cardResize) d.size = b.card(h.id!)!.size;
     if (h.kind == _DragKind.group) d.members = b.membersOf(b.group(h.id!)!).map((c) => c.id).toList();
     drag = d;
+    // Handy: Eine nicht ausgewählte Karte wandert erst nach kurzem Halten mit dem Finger.
+    // Wer gleich wischt, schiebt die Ansicht – so lässt sich auch auf vollen Boards blättern.
+    if (touch && h.kind == _DragKind.card && !sel.contains(h.id) && !connect) {
+      d.waitHold = true;
+      Timer(const Duration(milliseconds: 300), () {
+        if (drag != d || !d.waitHold || !mounted) return;
+        d.waitHold = false;
+        HapticFeedback.mediumImpact();
+        setState(() {
+          _clearSelection();
+          sel.add(d.id!);
+          panelOpen = false;
+        });
+      });
+    }
   }
 
   void _move(PointerMoveEvent e, Board b) {
@@ -355,6 +432,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final d = drag;
     if (d == null) return;
     final screen = e.localPosition - d.downLocal;
+    if (d.waitHold) {
+      if (screen.distance < 8) return;
+      // Gewischt, bevor die Karte „gepackt“ war: Ansicht schieben.
+      d.waitHold = false;
+      d.kind = _DragKind.pan;
+    }
     if (!d.moved && screen.distance < 4) return;
     if (!d.moved && d.kind == _DragKind.card && !connect && !sel.contains(d.id)) {
       // Gezogene Karte wird ausgewählt (am PC zeigt die Seitenleiste sie, am Handy bleibt das Feld zu).
@@ -374,6 +457,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
         case _DragKind.group || _DragKind.resize:
           final g = b.group(d.id!)!;
           _beginFast(cards: {for (final c in b.membersOf(g)) c.id}, groups: {g.id});
+        case _DragKind.cardResize:
+          _beginFast(cards: {d.id!});
         default:
           break;
       }
@@ -425,6 +510,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
           final r = d.groups[g.id]!;
           g.w = math.max(220, r.width + delta.dx);
           g.h = math.max(160, r.height + delta.dy);
+        case _DragKind.cardResize:
+          final c = b.card(d.id!)!;
+          c.w = (d.size.width + delta.dx).clamp(BoardCard.minSize.width, BoardCard.maxSize.width);
+          c.h = (d.size.height + delta.dy).clamp(BoardCard.minSize.height, BoardCard.maxSize.height);
         case _DragKind.line:
           break;
       }
@@ -476,6 +565,15 @@ class _StoryboardPageState extends State<StoryboardPage> {
             final g = b.group(d.id!)!;
             g.w = snapToGrid(g.w);
             g.h = snapToGrid(g.h);
+          case _DragKind.cardResize:
+            final c = b.card(d.id!)!;
+            c.w = math.max(BoardCard.minSize.width, snapToGrid(c.w!));
+            c.h = math.max(BoardCard.minSize.height, snapToGrid(c.h!));
+            // Zurück auf (fast) Standardgröße: wieder als Standard speichern.
+            if ((c.w! - c.defaultSize.width).abs() < 1 && (c.h! - c.defaultSize.height).abs() < 1) {
+              c.w = null;
+              c.h = null;
+            }
           case _DragKind.pan || _DragKind.line:
             break;
         }
@@ -494,9 +592,16 @@ class _StoryboardPageState extends State<StoryboardPage> {
     setState(() {
       switch (d.kind) {
         case _DragKind.pan:
+          final pos = _toCanvas(d.downLocal);
+          final bgDouble = lastBgTap != null &&
+              (pos - lastBgTap!).distance < 24 / zoom &&
+              now.difference(lastBgTime) < const Duration(milliseconds: 400);
+          lastBgTap = bgDouble ? null : pos;
+          lastBgTime = now;
           _clearSelection();
           from = null;
           panelOpen = false;
+          if (bgDouble && !connect) WidgetsBinding.instance.addPostFrameCallback((_) => _createIdeaAt(b, pos));
         case _DragKind.card:
           if (connect) {
             if (from == null || from == d.id) {
@@ -523,15 +628,17 @@ class _StoryboardPageState extends State<StoryboardPage> {
           }
           final c = b.card(d.id!);
           // Einfaches Antippen wählt nur aus. Doppeltipp öffnet: Idee als Seite, Notiz im Bearbeitungsfeld.
-          panelOpen = double && c != null && c.kind == CardKind.note;
-          if (double && c != null && c.kind == CardKind.idea && c.entryId != null) {
-            final entry = store.entry(c.entryId!);
-            if (entry != null) WidgetsBinding.instance.addPostFrameCallback((_) => openEntry(context, entry));
+          // Doppelklick: Idee/Notiz im Bearbeitungsfeld (am PC ist es ohnehin offen), Sprungkarte springt.
+          panelOpen = double && c != null && !c.isJump;
+          if (double && c != null && c.isJump && c.targetBoardId != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(c.targetBoardId!, c.targetCardId));
           }
         case _DragKind.group || _DragKind.resize:
           _clearSelection();
           selGroup = d.id;
           panelOpen = true;
+        case _DragKind.cardResize:
+          break;
         case _DragKind.line:
           _clearSelection();
           selLine = d.id;
@@ -596,11 +703,16 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Future<void> _addIdeas(Board b) async {
     final store = AppScope.of(context);
     final onBoard = b.cards.map((c) => c.entryId).whereType<String>().toSet();
-    final picked = await showDialog<Entry>(
+    final choice = await showDialog<Object>(
       context: context,
       builder: (_) => _IdeaPicker(exclude: onBoard),
     );
-    if (picked == null) return;
+    if (choice == newIdeaChoice) {
+      await _createIdeaAt(b, _center);
+      return;
+    }
+    if (choice is! Entry) return;
+    final picked = choice;
     final c = _center;
     final card = BoardCard(id: store.newId(), kind: CardKind.idea, entryId: picked.id, x: snapToGrid(c.dx - 100), y: snapToGrid(c.dy - 56));
     setState(() {
@@ -611,12 +723,127 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _touch(b);
   }
 
+  /// Kategorie für neue Ideen im Storyboard: die der zuletzt aufs Board gelegten Idee.
+  String _newIdeaCategory(Board b, AppStore store) {
+    for (final c in b.cards.reversed) {
+      if (c.kind != CardKind.idea || c.entryId == null) continue;
+      final e = store.entry(c.entryId!);
+      if (e != null && !e.deleted && store.category(e.categoryId) != null) return e.categoryId;
+    }
+    return store.quickNoteCategoryId;
+  }
+
+  /// Legt eine neue Idee direkt auf dem Board an (Mitte der Karte bei [at]) und öffnet das Bearbeiten.
+  Future<void> _createIdeaAt(Board b, Offset at) async {
+    final store = AppScope.of(context);
+    final e = await store.createEntry(_newIdeaCategory(b, store));
+    if (!mounted) return;
+    final card = BoardCard(
+      id: store.newId(),
+      kind: CardKind.idea,
+      entryId: e.id,
+      x: snapToGrid(at.dx - BoardCard.ideaSize.width / 2),
+      y: snapToGrid(at.dy - BoardCard.ideaSize.height / 2),
+    );
+    setState(() {
+      b.cards.add(card);
+      _clearSelection();
+      sel.add(card.id);
+      panelOpen = true;
+      focusTitleOf = card.id;
+    });
+    _touch(b);
+  }
+
   Future<void> _addNote(Board b) async {
     final store = AppScope.of(context);
     final c = _center;
     final card = BoardCard(id: store.newId(), kind: CardKind.note, text: 'Neue Notiz', x: snapToGrid(c.dx - 95), y: snapToGrid(c.dy - 48));
     setState(() {
       b.cards.add(card);
+      _clearSelection();
+      sel.add(card.id);
+    });
+    _touch(b);
+  }
+
+  static const _jumpColor = 0xFF15803D; // Grün aus der Palette
+
+  /// Abzweig: neues oder bestehendes Board, in das die Geschichte von hier aus abzweigt.
+  Future<void> _addBranch(Board b) async {
+    final store = AppScope.of(context);
+    final from = sel.length == 1 ? b.card(sel.first) : null;
+    final suggestion = from == null ? 'Abzweig aus ${b.name}' : 'Abzweig: ${cardLabel(store, b, from)}';
+    final choice = await showDialog<_BranchChoice>(
+      context: context,
+      builder: (_) => _BranchDialog(board: b, suggestion: suggestion),
+    );
+    if (choice == null || !mounted) return;
+    final target = choice.boardId != null
+        ? store.board(choice.boardId!)
+        : await store.createBoard(choice.name ?? suggestion, BoardTemplate.empty);
+    if (target == null || !mounted) return;
+    final at = from == null ? _center : Offset(from.center.dx, from.rect.bottom + 120);
+    final card = BoardCard(
+      id: store.newId(),
+      kind: CardKind.branch,
+      targetBoardId: target.id,
+      x: snapToGrid(at.dx - BoardCard.jumpSize.width / 2),
+      y: snapToGrid(at.dy - BoardCard.jumpSize.height / 2),
+    );
+    setState(() {
+      b.cards.add(card);
+      if (from != null) {
+        b.lines.add(BoardLine(id: store.newId(), from: from.id, to: card.id, color: _jumpColor, style: LineStyle.dashed));
+      }
+      _clearSelection();
+      sel.add(card.id);
+    });
+    _touch(b);
+    // Im Abzweig-Board die Einstiegskarte setzen: Sie führt zurück zum Abzweig.
+    if (!target.cards.any((c) => c.kind == CardKind.entry && c.targetBoardId == b.id)) {
+      final xs = target.cards.isEmpty ? 40.0 : target.cards.map((c) => c.x).reduce(math.min) - 300;
+      target.cards.add(BoardCard(
+        id: store.newId(),
+        kind: CardKind.entry,
+        targetBoardId: b.id,
+        targetCardId: from?.id ?? card.id,
+        x: snapToGrid(xs),
+        y: 60,
+      ));
+      store.touchBoard(target);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Abzweig nach „${target.name}“ angelegt. Doppelklick auf die Karte öffnet das Board.'),
+      ));
+    }
+  }
+
+  /// Rückkehr-Punkt: führt aus diesem Board zu einer Karte in einem anderen Board zurück.
+  Future<void> _addReturn(Board b) async {
+    final store = AppScope.of(context);
+    final entry = b.cards.where((c) => c.kind == CardKind.entry && c.targetBoardId != null).firstOrNull;
+    final picked = await showDialog<(String, String)>(
+      context: context,
+      builder: (_) => _ReturnDialog(board: b, preferBoard: entry?.targetBoardId),
+    );
+    if (picked == null || !mounted) return;
+    final from = sel.length == 1 ? b.card(sel.first) : null;
+    final at = from == null ? _center : Offset(from.rect.right + 160, from.center.dy);
+    final card = BoardCard(
+      id: store.newId(),
+      kind: CardKind.back,
+      targetBoardId: picked.$1,
+      targetCardId: picked.$2,
+      x: snapToGrid(at.dx - BoardCard.jumpSize.width / 2),
+      y: snapToGrid(at.dy - BoardCard.jumpSize.height / 2),
+    );
+    setState(() {
+      b.cards.add(card);
+      if (from != null) {
+        b.lines.add(BoardLine(id: store.newId(), from: from.id, to: card.id, color: _jumpColor, style: LineStyle.dashed));
+      }
       _clearSelection();
       sel.add(card.id);
     });
@@ -727,10 +954,15 @@ class _StoryboardPageState extends State<StoryboardPage> {
         : _TimelineView(
             board: b,
             selected: sel,
-            onPick: (id) => setState(() {
-              _clearSelection();
-              sel.add(id);
-            }),
+            onPick: (id) {
+              // Karte im Board zeigen.
+              setState(() => view = _View.board);
+              _jumpTo(b.id, id);
+            },
+            onJump: (boardId, cardId) {
+              setState(() => view = _View.board);
+              _jumpTo(boardId, cardId);
+            },
           );
 
     return Scaffold(
@@ -853,6 +1085,16 @@ class _StoryboardPageState extends State<StoryboardPage> {
               icon: const Icon(Icons.add_box_outlined, size: 18),
               label: const Text('Abschnitt'),
             ),
+            OutlinedButton.icon(
+              onPressed: () => _addBranch(b),
+              icon: const Icon(Icons.call_split, size: 18),
+              label: const Text('Abzweig'),
+            ),
+            OutlinedButton.icon(
+              onPressed: store.boards.length > 1 ? () => _addReturn(b) : null,
+              icon: const Icon(Icons.u_turn_left, size: 18),
+              label: const Text('Rückkehr'),
+            ),
             IconButton(
               tooltip: multi ? 'Mehrfachauswahl aus' : 'Mehrere Karten auswählen (am PC auch mit Umschalt)',
               isSelected: multi,
@@ -908,14 +1150,43 @@ class _StoryboardPageState extends State<StoryboardPage> {
             }),
             icon: const Icon(Icons.timeline),
           ),
-    IconButton.outlined(tooltip: 'Umranden', onPressed: sel.length >= 2 ? () => _makeGroup(b) : null, icon: const Icon(Icons.crop_free)),
-    IconButton.outlined(tooltip: 'Leeren Abschnitt anlegen', onPressed: () => _addGroup(b), icon: const Icon(Icons.add_box_outlined)),
     IconButton(
       tooltip: multi ? 'Mehrfachauswahl aus' : 'Mehrere Karten auswählen',
       isSelected: multi,
       onPressed: () => setState(() => multi = !multi),
       icon: const Icon(Icons.library_add_check_outlined),
       selectedIcon: Icon(Icons.library_add_check, color: p.accent),
+    ),
+    PopupMenuButton<String>(
+      tooltip: 'Mehr',
+      icon: const Icon(Icons.more_horiz),
+      onSelected: (v) => switch (v) {
+        'group' => _makeGroup(b),
+        'section' => _addGroup(b),
+        'branch' => _addBranch(b),
+        'back' => _addReturn(b),
+        _ => null,
+      },
+      itemBuilder: (_) => [
+        PopupMenuItem(
+          value: 'group',
+          enabled: sel.length >= 2,
+          child: const ListTile(leading: Icon(Icons.crop_free), title: Text('Umranden'), contentPadding: EdgeInsets.zero),
+        ),
+        const PopupMenuItem(
+          value: 'section',
+          child: ListTile(leading: Icon(Icons.add_box_outlined), title: Text('Leeren Abschnitt anlegen'), contentPadding: EdgeInsets.zero),
+        ),
+        const PopupMenuItem(
+          value: 'branch',
+          child: ListTile(leading: Icon(Icons.call_split), title: Text('Abzweig in ein anderes Board'), contentPadding: EdgeInsets.zero),
+        ),
+        PopupMenuItem(
+          value: 'back',
+          enabled: AppScope.of(context).boards.length > 1,
+          child: const ListTile(leading: Icon(Icons.u_turn_left), title: Text('Rückkehr-Punkt'), contentPadding: EdgeInsets.zero),
+        ),
+      ],
     ),
     IconButton(
       tooltip: 'Farbe für neue Linien und Abschnitte',
@@ -957,8 +1228,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
         : b.cards.isEmpty && b.groups.isEmpty
         ? 'Leg mit „Idee“ oder „Notiz“ die ersten Karten an.'
         : canvasSize.width < 600
-        ? 'Ziehen verschiebt · Doppeltipp öffnet · zwei Finger zoomen'
-        : 'Ziehen verschiebt · Doppelklick öffnet die Idee · Mausrad zoomt · ▾ klappt einen Abschnitt ein';
+        ? (sel.length == 1
+            ? 'Ziehen verschiebt · Punkt unten rechts ändert die Größe · Doppeltipp bearbeitet'
+            : 'Karte halten + ziehen verschiebt · Doppeltipp auf freie Fläche: neue Idee · zwei Finger zoomen')
+        : 'Ziehen verschiebt · Doppelklick auf freie Fläche: neue Idee · Punkt unten rechts: Größe · Mausrad zoomt';
   }
 
   Widget _canvas(Board b, AppStore store, Palette p, bool wide) {
@@ -973,7 +1246,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
             if (shownId != null) views[shownId!] = (pan: pan, zoom: zoom);
             shownId = b.id;
             final v = views[b.id];
-            if (v != null) {
+            if (pendingFocus != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) => _focusPending());
+            } else if (v != null) {
               pan = v.pan;
               zoom = v.zoom;
             } else {
@@ -1108,9 +1383,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
     }
 
     final lower = <Widget>[], out = <Widget>[], upper = <Widget>[];
+    // Weit herausgezoomt: Karten zeigen nur den Titel, dafür groß (Stufen, damit beim Zoomen
+    // nicht jede Karte bei jedem Bild neu aufgebaut wird).
+    final overview = zoom < _overviewZoom ? (zoom * 20).round() / 20 : 0.0;
+    final zoomStep = (zoom * 20).round();
     for (final g in b.groups) {
       (_movingGroups.contains(g.id) ? lower : out).add(
-        _GroupView(group: g, selected: selGroup == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0),
+        _GroupView(group: g, selected: selGroup == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0, overview: overview),
       );
     }
     final segments = <(BoardLine, Offset, Offset)>[], movingSegments = <(BoardLine, Offset, Offset)>[];
@@ -1175,7 +1454,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
       final connectFrom = from == c.id;
       // Unveränderte Karten behalten ihr fertiges Widget (und ihr fertiges Bild): Beim Ziehen
       // wird so nur die bewegte Karte neu aufgebaut.
-      final signature = (store.version, c.kind, c.text, c.entryId, c.size, groupColor, selected, connectFrom, p.dark);
+      final returns = _returnsTo(store, b)[c.id] ?? const <String>[];
+      final signature = (store.version, c.kind, c.text, c.entryId, c.size, groupColor, selected, connectFrom, p.dark,
+          overview, returns.join('|'), selected && sel.length == 1 ? zoomStep : 0);
       final cached = _cardCache[c.id];
       final Widget child;
       if (cached != null && cached.$1 == signature) {
@@ -1183,7 +1464,15 @@ class _StoryboardPageState extends State<StoryboardPage> {
       } else {
         child = RepaintBoundary(
           key: ValueKey(c.id),
-          child: _CardView(card: c, groupColor: groupColor, selected: selected, connectFrom: connectFrom),
+          child: _CardView(
+            card: c,
+            groupColor: groupColor,
+            selected: selected,
+            connectFrom: connectFrom,
+            overview: overview,
+            returns: returns,
+            handle: selected && sel.length == 1 ? 1 / zoom : null,
+          ),
         );
         _cardCache[c.id] = (signature, child);
       }
@@ -1192,6 +1481,29 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _cardCache.removeWhere((id, _) => !seen.contains(id));
     return (lower: lower, static: out, upper: upper);
   }
+
+  static const _overviewZoom = .6;
+
+  /// Rückkehr-Punkte aus anderen Boards, die auf Karten dieses Boards zeigen (Karte → Boardnamen).
+  Map<String, List<String>> _returnsTo(AppStore store, Board b) {
+    final key = (store.version, b.id);
+    if (_returnsKey == key) return _returnsCache;
+    final out = <String, List<String>>{};
+    for (final o in store.boards) {
+      if (o.id == b.id) continue;
+      for (final c in o.cards) {
+        if (c.kind == CardKind.back && c.targetBoardId == b.id && c.targetCardId != null) {
+          (out[c.targetCardId!] ??= []).add(o.name);
+        }
+      }
+    }
+    _returnsKey = key;
+    _returnsCache = out;
+    return out;
+  }
+
+  Object? _returnsKey;
+  Map<String, List<String>> _returnsCache = const {};
 
   Widget? _panel(Board b, AppStore store) {
     if (sel.length > 1) {
@@ -1205,6 +1517,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     }
     final card = sel.length == 1 ? b.card(sel.first) : null;
     if (card != null) {
+      final fresh = focusTitleOf == card.id;
       return _CardPanel(
         key: ValueKey(card.id),
         board: b,
@@ -1212,6 +1525,24 @@ class _StoryboardPageState extends State<StoryboardPage> {
         onBoard: _switchBoard,
         onRemove: () => _deleteSelection(b),
         onChanged: () => setState(() {}),
+        focusTitle: fresh,
+        onJump: _jumpTo,
+        onClosed: () {
+          if (focusTitleOf == card.id) focusTitleOf = null;
+          // Frisch angelegte Idee ohne Inhalt: wieder wegräumen (wie beim Anlegen auf der Pinnwand).
+          final e = card.entryId == null ? null : store.entry(card.entryId!);
+          if (fresh && e != null && !e.deleted && e.isEmpty && e.tags.isEmpty) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              setState(() {
+                b.cards.removeWhere((c) => c.id == card.id);
+                sel.remove(card.id);
+              });
+              store.touchBoard(b);
+              store.deleteEntry(e);
+            });
+          }
+        },
       );
     }
     final line = selLine == null ? null : b.lines.where((l) => l.id == selLine).firstOrNull;
@@ -1482,10 +1813,13 @@ class _EmptyBoards extends StatelessWidget {
 
 // ---- Darstellung auf der Fläche ----
 class _GroupView extends StatelessWidget {
-  const _GroupView({required this.group, required this.selected, required this.resisting, required this.count});
+  const _GroupView({required this.group, required this.selected, required this.resisting, required this.count, this.overview = 0});
   final BoardGroup group;
   final bool selected, resisting;
   final int count;
+
+  /// > 0: weit herausgezoomt, Titel größer zeigen.
+  final double overview;
 
   @override
   Widget build(BuildContext context) {
@@ -1544,7 +1878,13 @@ class _GroupView extends StatelessWidget {
               painter: _FramePainter(col, selected || resisting ? 4 : 2.5, resisting, col.withValues(alpha: resisting ? .12 : .05)),
             ),
           ),
-          Positioned(left: 18, top: -16, child: tag),
+          Positioned(
+            left: 18,
+            top: -16,
+            child: overview > 0
+                ? Transform.scale(scale: (.6 / overview).clamp(1.0, 3.0), alignment: Alignment.bottomLeft, child: tag)
+                : tag,
+          ),
           Positioned(
             right: 7,
             bottom: 7,
@@ -1597,10 +1937,29 @@ class _FramePainter extends CustomPainter {
 }
 
 class _CardView extends StatelessWidget {
-  const _CardView({required this.card, required this.groupColor, required this.selected, required this.connectFrom});
+  const _CardView({
+    required this.card,
+    required this.groupColor,
+    required this.selected,
+    required this.connectFrom,
+    this.overview = 0,
+    this.returns = const [],
+    this.handle,
+  });
   final BoardCard card;
   final Color? groupColor;
   final bool selected, connectFrom;
+
+  /// > 0: Übersicht bei diesem Zoom (nur großer Titel).
+  final double overview;
+
+  /// Namen der Boards, deren Rückkehr-Punkt hier endet.
+  final List<String> returns;
+
+  /// Griff zum Vergrößern zeigen (Wert = 1/Zoom, damit er auf dem Bildschirm gleich groß bleibt).
+  final double? handle;
+
+  static const jumpGreen = Color(0xFF15803D);
 
   @override
   Widget build(BuildContext context) {
@@ -1608,13 +1967,66 @@ class _CardView extends StatelessWidget {
     final p = Palette.of(context);
     final c = card;
     final note = c.kind == CardKind.note;
+    final jump = c.isJump;
     final entry = c.entryId == null ? null : store.entry(c.entryId!);
-    final missing = !note && (entry == null || entry.deleted);
+    final missing = c.kind == CardKind.idea && (entry == null || entry.deleted);
     final noteBg = p.dark ? const Color(0xFF3A3218) : const Color(0xFFFEF3C7);
     final noteInk = p.dark ? const Color(0xFFFDE68A) : const Color(0xFF3D2F10);
-    final border = groupColor ?? (note ? (p.dark ? const Color(0xFF5C4D1E) : const Color(0xFFF5D98A)) : p.line);
+    final green = p.category(jumpGreen.toARGB32());
+    final jumpBg = p.dark ? const Color(0xFF16201A) : const Color(0xFFECFDF3);
+    final border = jump
+        ? green
+        : groupColor ?? (note ? (p.dark ? const Color(0xFF5C4D1E) : const Color(0xFFF5D98A)) : p.line);
+    final title = _title(store);
     Widget body;
-    if (note) {
+    if (overview > 0) {
+      // Übersicht: nur der Titel, so groß, dass er auf dem Bildschirm lesbar bleibt.
+      final fs = (15 / overview).clamp(15.0, c.size.height * .42);
+      body = Center(
+        child: Text(
+          title,
+          maxLines: fs > c.size.height * .3 ? 2 : 3,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: fs,
+            fontWeight: FontWeight.w700,
+            height: 1.1,
+            color: jump ? green : (note ? noteInk : (entry?.done ?? false) ? p.muted : p.ink),
+          ),
+        ),
+      );
+    } else if (jump) {
+      final (icon, kindLabel, sub) = switch (c.kind) {
+        CardKind.branch => (Icons.call_split, 'Abzweig', _branchInfo(store)),
+        CardKind.entry => (Icons.login, 'Einstieg', 'kommt von ${jumpTargetLabel(store, c)}'),
+        _ => (Icons.u_turn_left, 'Rückkehr', 'zurück zu ${jumpTargetLabel(store, c)}'),
+      };
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: green),
+              const SizedBox(width: 5),
+              Text(kindLabel, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: green)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          if (c.kind == CardKind.branch)
+            Text(title.replaceFirst('Abzweig: ', ''),
+                maxLines: 2, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.25, color: p.ink)),
+          Expanded(
+            child: Text(
+              c.text.trim().isNotEmpty ? c.text.trim() : sub,
+              overflow: TextOverflow.fade,
+              style: TextStyle(fontSize: 12, height: 1.3, color: p.muted),
+            ),
+          ),
+        ],
+      );
+    } else if (note) {
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1638,14 +2050,15 @@ class _CardView extends StatelessWidget {
       );
     } else {
       final cat = store.category(entry!.categoryId);
+      final roomy = c.size.height >= 150;
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (cat != null) CategoryChip(name: cat.name, color: p.category(cat.color)),
           const SizedBox(height: 6),
           Text(
-            entry.title.isEmpty ? 'Ohne Titel' : entry.title,
-            maxLines: 2,
+            title,
+            maxLines: roomy ? 3 : 2,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 14,
@@ -1656,7 +2069,17 @@ class _CardView extends StatelessWidget {
               decorationColor: p.muted,
             ),
           ),
-          const Spacer(),
+          // Größere Karten zeigen auch den Anfang des Textes.
+          if (roomy && entry.text.trim().isNotEmpty)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(entry.text.trim(),
+                    overflow: TextOverflow.fade, style: TextStyle(fontSize: 12, height: 1.35, color: p.muted)),
+              ),
+            )
+          else
+            const Spacer(),
           if (entry.tags.isNotEmpty)
             ClipRect(
               child: Wrap(spacing: 4, runSpacing: 4, children: [for (final t in entry.tags.take(3)) TagChip(tag: t)]),
@@ -1669,26 +2092,115 @@ class _CardView extends StatelessWidget {
         : selected
         ? [BoxShadow(color: p.accent, spreadRadius: 2)]
         : [BoxShadow(color: Colors.black.withValues(alpha: .07), blurRadius: 4, offset: const Offset(0, 1))];
+    final deco = BoxDecoration(
+      color: jump ? jumpBg : (note ? noteBg : p.card),
+      borderRadius: BorderRadius.circular(14),
+      border: jump ? null : Border.all(color: border, width: groupColor != null ? 2 : 1),
+      boxShadow: shadow,
+    );
     Widget view = Container(
       width: c.size.width,
       height: c.size.height,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: note ? noteBg : p.card,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: border, width: groupColor != null ? 2 : 1),
-        boxShadow: shadow,
-      ),
+      padding: overview > 0 ? const EdgeInsets.all(8) : const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: deco,
       child: body,
     );
+    if (jump) view = CustomPaint(foregroundPainter: _DashedBorder(border), child: view);
     if (entry != null && entry.done) {
       view = Opacity(
         opacity: .6,
         child: ColorFiltered(colorFilter: greyscale, child: view),
       );
     }
-    return view;
+    if (returns.isEmpty && handle == null) return view;
+    return SizedBox(
+      width: c.size.width,
+      height: c.size.height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          view,
+          if (returns.isNotEmpty && overview == 0)
+            Positioned(
+              left: 10,
+              top: c.size.height + 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(color: jumpBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: green)),
+                child: Text(
+                  '↩ Rückkehr aus ${returns.map((n) => '„$n“').join(', ')}',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: green),
+                ),
+              ),
+            ),
+          if (handle != null)
+            Positioned(
+              left: c.size.width - 11 * handle!,
+              top: c.size.height - 11 * handle!,
+              child: Container(
+                width: 22 * handle!,
+                height: 22 * handle!,
+                decoration: BoxDecoration(
+                  color: p.accent,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: p.ground, width: 3 * handle!),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
   }
+
+  String _title(AppStore store) {
+    final c = card;
+    switch (c.kind) {
+      case CardKind.idea:
+        final e = c.entryId == null ? null : store.entry(c.entryId!);
+        if (e == null || e.deleted) return 'Idee wurde gelöscht';
+        return e.title.isEmpty ? 'Ohne Titel' : e.title;
+      case CardKind.note:
+        return c.text.trim().isEmpty ? 'Notiz' : c.text.trim().split('\n').first;
+      case CardKind.branch:
+        return 'Abzweig: ${store.board(c.targetBoardId ?? '')?.name ?? 'Board gibt es nicht mehr'}';
+      case CardKind.entry:
+        return 'Einstieg';
+      case CardKind.back:
+        return 'Rückkehr';
+    }
+  }
+
+  String _branchInfo(AppStore store) {
+    final tb = card.targetBoardId == null ? null : store.board(card.targetBoardId!);
+    if (tb == null) return 'Das Board gibt es nicht mehr.';
+    final n = tb.cards.where((x) => !x.isJump).length;
+    final backs = tb.cards.where((x) => x.kind == CardKind.back).toList();
+    final back = backs.isEmpty ? '' : ' · zurück bei ${backs.map((x) => '„${jumpTargetLabel(store, x).split(' › ').last}“').join(', ')}';
+    return '$n ${n == 1 ? 'Karte' : 'Karten'}$back';
+  }
+}
+
+/// Gestrichelter Rand für Sprungkarten (Abzweig, Einstieg, Rückkehr).
+class _DashedBorder extends CustomPainter {
+  _DashedBorder(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()..addRRect(RRect.fromRectAndRadius((Offset.zero & size).deflate(1), const Radius.circular(14)));
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+    for (final m in path.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 14) {
+        canvas.drawPath(m.extractPath(d, math.min(d + 8, m.length)), paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBorder o) => o.color != color;
 }
 
 class _LinesPainter extends CustomPainter {
@@ -1864,11 +2376,23 @@ class _CardPanel extends StatefulWidget {
     required this.onBoard,
     required this.onRemove,
     required this.onChanged,
+    this.focusTitle = false,
+    this.onClosed,
+    this.onJump,
   });
   final Board board;
   final BoardCard card;
   final ValueChanged<String?> onBoard;
   final VoidCallback onRemove, onChanged;
+
+  /// Titelfeld gleich zum Tippen bereit (neu angelegte Idee).
+  final bool focusTitle;
+
+  /// Wird gerufen, wenn das Feld geschlossen wird.
+  final VoidCallback? onClosed;
+
+  /// Sprung zu einer Karte in einem anderen Board.
+  final void Function(String boardId, String? cardId)? onJump;
 
   @override
   State<_CardPanel> createState() => _CardPanelState();
@@ -1877,16 +2401,48 @@ class _CardPanel extends StatefulWidget {
 class _CardPanelState extends State<_CardPanel> {
   late final text = TextEditingController(text: widget.card.text);
   late AppStore store;
+  Entry? _entry;
+  late final ideaTitle = TextEditingController(text: _entryOf()?.title ?? '');
+  late final ideaText = TextEditingController(text: _entryOf()?.text ?? '');
+  Timer? _debounce;
+
+  Entry? _entryOf() {
+    final id = widget.card.entryId;
+    return id == null ? null : AppScope.of(context).entry(id);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     store = AppScope.of(context);
+    _entry ??= _entryOf();
+  }
+
+  /// Änderungen an der Idee kurz sammeln und dann speichern (nicht bei jedem Buchstaben).
+  void _ideaChanged() {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 500), _saveIdea);
+  }
+
+  Future<void> _saveIdea() async {
+    _debounce?.cancel();
+    final e = _entry;
+    if (e == null || e.deleted) return;
+    if (e.title == ideaTitle.text && e.text == ideaText.text) return;
+    e
+      ..title = ideaTitle.text
+      ..text = ideaText.text;
+    await store.saveEntry(e);
   }
 
   @override
   void dispose() {
+    final pending = _debounce?.isActive ?? false;
+    if (pending) _saveIdea();
+    widget.onClosed?.call();
     text.dispose();
+    ideaTitle.dispose();
+    ideaText.dispose();
     super.dispose();
   }
 
@@ -1935,6 +2491,66 @@ class _CardPanelState extends State<_CardPanel> {
         ],
       );
     }
+    if (c.isJump) {
+      final kind = switch (c.kind) {
+        CardKind.branch => 'Abzweig',
+        CardKind.entry => 'Einstieg',
+        _ => 'Rückkehr',
+      };
+      final explain = switch (c.kind) {
+        CardKind.branch => 'Hier zweigt die Geschichte in ein eigenes Board ab.',
+        CardKind.entry => 'Hier beginnt dieses Board. Die Karte führt zurück zum Abzweig.',
+        _ => 'Hier führt die Geschichte zurück in ein anderes Board.',
+      };
+      final tb = c.targetBoardId == null ? null : store.board(c.targetBoardId!);
+      return _PanelFrame(
+        children: [
+          Text(kind, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.ink)),
+          Text(explain, style: TextStyle(fontSize: 13, color: p.muted)),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: p.ground, borderRadius: BorderRadius.circular(10)),
+            child: Text(c.kind == CardKind.branch ? (tb?.name ?? 'Board gibt es nicht mehr') : jumpTargetLabel(store, c),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
+          ),
+          TextField(
+            controller: text,
+            minLines: 1,
+            maxLines: 4,
+            decoration: const InputDecoration(labelText: 'Beschriftung (optional)', hintText: 'z. B. Wenn der Held der Händlerin folgt'),
+            onChanged: (v) {
+              c.text = v;
+              store.touchBoard(widget.board);
+              widget.onChanged();
+            },
+          ),
+          FilledButton.icon(
+            onPressed: tb == null ? null : () => widget.onJump?.call(tb.id, c.targetCardId),
+            icon: const Icon(Icons.arrow_forward),
+            label: Text(c.kind == CardKind.branch ? 'Board öffnen' : 'Dorthin springen'),
+          ),
+          if (c.kind == CardKind.back)
+            OutlinedButton.icon(
+              onPressed: () async {
+                final picked = await showDialog<(String, String)>(
+                  context: context,
+                  builder: (_) => _ReturnDialog(board: widget.board, preferBoard: c.targetBoardId),
+                );
+                if (picked == null) return;
+                setState(() {
+                  c.targetBoardId = picked.$1;
+                  c.targetCardId = picked.$2;
+                });
+                store.touchBoard(widget.board);
+                widget.onChanged();
+              },
+              icon: const Icon(Icons.edit_location_alt_outlined),
+              label: const Text('Ziel ändern'),
+            ),
+          OutlinedButton(onPressed: widget.onRemove, child: const Text('Vom Board nehmen')),
+        ],
+      );
+    }
     final e = c.entryId == null ? null : store.entry(c.entryId!);
     if (e == null || e.deleted) {
       return _PanelFrame(
@@ -1946,49 +2562,98 @@ class _CardPanelState extends State<_CardPanel> {
     }
     final cat = store.category(e.categoryId);
     final boards = store.boardsOfEntry(e.id);
+    final dense = MediaQuery.sizeOf(context).width < 900;
     return _PanelFrame(
       children: [
-        if (cat != null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: CategoryChip(name: cat.name, color: p.category(cat.color)),
-          ),
-        Text(
-          e.title.isEmpty ? 'Ohne Titel' : e.title,
-          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: p.ink),
+        Row(
+          children: [
+            Expanded(
+              child: Text('Idee bearbeiten', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+            ),
+            Text(
+              (_debounce?.isActive ?? false) ? 'speichert …' : 'gespeichert',
+              style: TextStyle(fontSize: 12, color: p.muted),
+            ),
+          ],
         ),
-        if (e.text.trim().isNotEmpty)
-          Text(
-            e.text,
-            maxLines: 6,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 14, height: 1.5, color: p.muted),
-          ),
-        if (e.tags.isNotEmpty) Wrap(spacing: 4, runSpacing: 4, children: [for (final t in e.tags) TagChip(tag: t)]),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(color: p.ground, borderRadius: BorderRadius.circular(10)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Liegt auf',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final b in boards)
-                    ChoiceChip(label: Text(b.name), selected: b.id == widget.board.id, onSelected: (_) => widget.onBoard(b.id)),
-                ],
-              ),
-            ],
-          ),
+        TextField(
+          controller: ideaTitle,
+          autofocus: widget.focusTitle,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(labelText: 'Titel', isDense: true),
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.ink),
+          onChanged: (_) {
+            _ideaChanged();
+            setState(() {});
+          },
+          onSubmitted: (_) => _saveIdea(),
         ),
-        FilledButton.icon(onPressed: () => openEntry(context, e), icon: const Icon(Icons.open_in_new), label: const Text('Idee öffnen')),
-        OutlinedButton(onPressed: widget.onRemove, child: const Text('Vom Board nehmen')),
+        DropdownButtonFormField<String>(
+          initialValue: cat?.id,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Kategorie', isDense: true),
+          items: [
+            for (final c in store.categories)
+              DropdownMenuItem(value: c.id, child: CategoryChip(name: c.name, color: p.category(c.color))),
+          ],
+          onChanged: (id) {
+            if (id == null) return;
+            e.categoryId = id;
+            store.saveEntry(e);
+          },
+        ),
+        TextField(
+          controller: ideaText,
+          minLines: dense ? 3 : 5,
+          maxLines: dense ? 6 : 12,
+          keyboardType: TextInputType.multiline,
+          decoration: const InputDecoration(labelText: 'Text', alignLabelWithHint: true),
+          style: TextStyle(fontSize: 14, height: 1.45, color: p.ink),
+          onChanged: (_) {
+            _ideaChanged();
+            setState(() {});
+          },
+        ),
+        TagEditor(entry: e),
+        if (boards.length > 1)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: p.ground, borderRadius: BorderRadius.circular(10)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Liegt auf',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final b in boards)
+                      ChoiceChip(label: Text(b.name), selected: b.id == widget.board.id, onSelected: (_) => widget.onBoard(b.id)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  await _saveIdea();
+                  if (context.mounted) await openEntry(context, e);
+                },
+                icon: const Icon(Icons.attach_file, size: 18),
+                label: Text(e.files.isEmpty ? 'Dateien & mehr' : 'Dateien (${e.files.length}) & mehr'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: OutlinedButton(onPressed: widget.onRemove, child: const Text('Vom Board nehmen'))),
+          ],
+        ),
       ],
     );
   }
@@ -2028,10 +2693,7 @@ class _LinePanelState extends State<_LinePanel> {
 
   String _name(String cardId) {
     final c = widget.board.card(cardId);
-    if (c == null) return '';
-    if (c.kind == CardKind.note) return c.text.split('\n').first;
-    final e = c.entryId == null ? null : store.entry(c.entryId!);
-    return e == null || e.title.isEmpty ? 'Ohne Titel' : e.title;
+    return c == null ? '' : cardLabel(store, widget.board, c);
   }
 
   @override
@@ -2199,6 +2861,9 @@ class _Swatches extends StatelessWidget {
 }
 
 // ---- Idee aufs Board legen ----
+/// Rückgabe des Idee-Dialogs: „Neue Idee erstellen“ statt einer bestehenden.
+const newIdeaChoice = 'neu';
+
 class _IdeaPicker extends StatefulWidget {
   const _IdeaPicker({required this.exclude});
   final Set<String> exclude;
@@ -2222,11 +2887,22 @@ class _IdeaPickerState extends State<_IdeaPicker> {
       title: const Text('Idee aufs Board legen'),
       content: SizedBox(
         width: 440,
-        height: 420,
+        height: 460,
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
+              onPressed: () => Navigator.pop(context, newIdeaChoice),
+              icon: const Icon(Icons.add),
+              label: const Text('Neue Idee erstellen'),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+              child: Text('Oder eine bestehende Idee auf das Board legen:',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+            ),
             TextField(
-              autofocus: true,
               decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Ideen durchsuchen …'),
               onChanged: (v) => setState(() => q = v.trim()),
             ),
@@ -2258,10 +2934,11 @@ class _IdeaPickerState extends State<_IdeaPicker> {
 
 // ---- Zeitleiste ----
 class _TimelineView extends StatelessWidget {
-  const _TimelineView({required this.board, required this.selected, required this.onPick});
+  const _TimelineView({required this.board, required this.selected, required this.onPick, required this.onJump});
   final Board board;
   final Set<String> selected;
   final ValueChanged<String> onPick;
+  final void Function(String boardId, String? cardId) onJump;
 
   @override
   Widget build(BuildContext context) {
@@ -2270,10 +2947,25 @@ class _TimelineView extends StatelessWidget {
     final b = board;
     List<String> tagsOf(BoardCard c) =>
         c.kind == CardKind.idea && c.entryId != null ? (store.entry(c.entryId!)?.tags ?? const []) : const [];
-    final t = buildTimeline(b, tagsOf);
+    final used = store.tagCounts.keys.toSet();
+    final t = buildTimeline(b, tagsOf, usedTags: used, boardOf: store.board);
     final allTags = {for (final c in b.cards) ...tagsOf(c)}.toList()..sort();
-    const headW = 130.0, colW = 210.0;
-    Color strandColor(String? tag) => tag == null ? p.muted : (tagColorOf(context, tag) ?? p.ink);
+    final branchBoards = [
+      for (final c in b.cards)
+        if (c.kind == CardKind.branch && c.targetBoardId != null) ?store.board(c.targetBoardId!),
+    ];
+    const headW = 150.0, colW = 210.0;
+    final green = p.category(_CardView.jumpGreen.toARGB32());
+    Color rowColor(TimelineRow r) => r.isBranch ? green : (r.tag == null ? p.muted : (tagColorOf(context, r.tag!) ?? p.ink));
+
+    String rowTitle(TimelineRow r) => r.isBranch ? r.board!.name : (r.tag == null ? 'Weitere' : '#${r.tag}');
+    String? rowNote(TimelineRow r, int ri) {
+      if (r.from != null) return 'zweigt ab von „${cardLabel(store, b, r.from!)}“';
+      if (r.isBranch) return 'Abzweig-Board';
+      final first = t.cells[ri].indexWhere((c) => c.cards.isNotEmpty);
+      if (first > 0 && t.columns[first].main != null) return 'beginnt in „${t.columns[first].main!.title}“';
+      return null;
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
@@ -2283,8 +2975,9 @@ class _TimelineView extends StatelessWidget {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('Handlungsstränge (Tags):', style: TextStyle(fontSize: 13, color: p.muted)),
-            if (allTags.isEmpty) Text('Noch keine Tags auf diesem Board.', style: TextStyle(fontSize: 13, color: p.muted)),
+            Text('Spuren anzeigen:', style: TextStyle(fontSize: 13, color: p.muted)),
+            if (allTags.isEmpty && branchBoards.isEmpty)
+              Text('Noch keine Tags oder Abzweige auf diesem Board.', style: TextStyle(fontSize: 13, color: p.muted)),
             for (final tag in allTags)
               FilterChip(
                 avatar: TagColorDot(tag: tag, size: 12),
@@ -2296,6 +2989,16 @@ class _TimelineView extends StatelessWidget {
                   } else {
                     b.strands = b.strands.where((x) => x != tag).toList();
                   }
+                  store.touchBoard(b, notify: true);
+                },
+              ),
+            for (final tb in branchBoards)
+              FilterChip(
+                avatar: Icon(Icons.call_split, size: 16, color: green),
+                label: Text(tb.name),
+                selected: !b.hiddenTracks.contains(tb.id),
+                onSelected: (on) {
+                  b.hiddenTracks = on ? b.hiddenTracks.where((x) => x != tb.id).toList() : [...b.hiddenTracks, tb.id];
                   store.touchBoard(b, notify: true);
                 },
               ),
@@ -2314,31 +3017,46 @@ class _TimelineView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(width: headW),
-                    for (final g in t.columns)
+                    for (final col in t.columns)
                       SizedBox(
                         width: colW + 8,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: g == null ? p.muted : p.category(g.color),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                            child: Text(
-                              g?.title ?? 'Ohne Abschnitt',
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.dark ? Colors.black : Colors.white),
-                            ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 8, right: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: col.main == null ? p.muted : p.category(col.main!.color),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                child: Text(
+                                  col.main?.title ?? 'Ohne Abschnitt',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.dark ? Colors.black : Colors.white),
+                                ),
+                              ),
+                              if (col.groups.length > 1)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4, left: 4),
+                                  child: Text(
+                                    'mit ${col.groups.skip(1).map((g) => '„${g.title}“').join(', ')}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11, color: p.muted),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                       ),
                   ],
                 ),
-                for (final (ri, tag) in t.rows.indexed)
+                for (final (ri, row) in t.rows.indexed)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 8),
                     child: Row(
@@ -2348,33 +3066,71 @@ class _TimelineView extends StatelessWidget {
                           width: headW,
                           child: Padding(
                             padding: const EdgeInsets.only(top: 10, right: 8),
-                            child: Text(
-                              tag == null ? 'Weitere' : '#$tag',
-                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: strandColor(tag)),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    if (row.isBranch) Icon(Icons.call_split, size: 15, color: green),
+                                    if (row.isBranch) const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        rowTitle(row),
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: rowColor(row)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (rowNote(row, ri) case final note?)
+                                  Text(note, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: p.muted)),
+                              ],
                             ),
                           ),
                         ),
-                        for (final (ci, g) in t.columns.indexed)
+                        for (var ci = 0; ci < t.columns.length; ci++)
                           Container(
                             width: colW,
                             margin: const EdgeInsets.only(right: 8),
                             constraints: const BoxConstraints(minHeight: 72),
                             padding: const EdgeInsets.all(8),
                             decoration: BoxDecoration(
-                              color: strandColor(tag).withValues(alpha: .07),
+                              color: rowColor(row).withValues(alpha: .07),
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                for (final c in t.cells[ri][ci])
+                                for (final c in t.cells[ri][ci].cards)
                                   Padding(
                                     padding: const EdgeInsets.only(bottom: 6),
                                     child: _TimelineCard(
                                       card: c,
-                                      border: g == null ? p.line : p.category(g.color),
-                                      selected: selected.contains(c.id),
-                                      onTap: () => onPick(c.id),
+                                      label: row.isBranch ? cardLabel(store, row.board!, c) : null,
+                                      border: row.isBranch ? green : _groupBorder(b, c, p),
+                                      selected: !row.isBranch && selected.contains(c.id),
+                                      onTap: () => row.isBranch ? onJump(row.board!.id, c.id) : onPick(c.id),
+                                    ),
+                                  ),
+                                if (t.cells[ri][ci].more > 0)
+                                  TextButton(
+                                    onPressed: () => onJump(row.board!.id, null),
+                                    child: Text('+ ${t.cells[ri][ci].more} weitere im Abzweig-Board'),
+                                  ),
+                                if (t.cells[ri][ci].returnsTo case final back?)
+                                  InkWell(
+                                    onTap: () => onPick(back.id),
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(8),
+                                        border: Border.all(color: green),
+                                      ),
+                                      child: Text(
+                                        '↩ zurück zu „${cardLabel(store, b, back)}“',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: green),
+                                      ),
                                     ),
                                   ),
                               ],
@@ -2388,8 +3144,9 @@ class _TimelineView extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         Text(
-          'Spalten = Abschnitte des Boards von links nach rechts. Zeilen = Tags, die du oben als Handlungsstrang markierst. '
-          'Eine Karte zählt zum ersten passenden Strang.',
+          'Spalten = Abschnitte von links nach rechts; Abschnitte, die untereinander liegen, teilen sich eine Spalte. '
+          'Spuren = Tags, die du oben markierst (eine Karte mit zwei markierten Tags steht in beiden), und Abzweig-Boards. '
+          'Ein Klick auf eine Karte zeigt sie im Board.',
           style: TextStyle(fontSize: 12, color: p.muted),
         ),
       ],
@@ -2397,9 +3154,17 @@ class _TimelineView extends StatelessWidget {
   }
 }
 
+Color _groupBorder(Board b, BoardCard c, Palette p) {
+  final g = b.groupAt(c);
+  return g == null ? p.line : p.category(g.color);
+}
+
 class _TimelineCard extends StatelessWidget {
-  const _TimelineCard({required this.card, required this.border, required this.selected, required this.onTap});
+  const _TimelineCard({required this.card, required this.border, required this.selected, required this.onTap, this.label});
   final BoardCard card;
+
+  /// Fester Titel (Karten aus einem anderen Board).
+  final String? label;
   final Color border;
   final bool selected;
   final VoidCallback onTap;
@@ -2411,9 +3176,10 @@ class _TimelineCard extends StatelessWidget {
     final note = card.kind == CardKind.note;
     final e = card.entryId == null ? null : store.entry(card.entryId!);
     final cat = e == null ? null : store.category(e.categoryId);
-    final title = note
-        ? card.text.trim().replaceAll('\n', ' ')
-        : (e == null || e.deleted ? 'Idee wurde gelöscht' : (e.title.isEmpty ? 'Ohne Titel' : e.title));
+    final title = label ??
+        (note
+            ? card.text.trim().replaceAll('\n', ' ')
+            : (e == null || e.deleted ? 'Idee wurde gelöscht' : (e.title.isEmpty ? 'Ohne Titel' : e.title)));
     final done = e?.done ?? false;
     final tile = Material(
       color: note ? (p.dark ? const Color(0xFF3A3218) : const Color(0xFFFEF3C7)) : p.card,
@@ -2424,7 +3190,7 @@ class _TimelineCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
-        onDoubleTap: e == null ? null : () => openEntry(context, e),
+
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
           child: Column(
@@ -2452,5 +3218,192 @@ class _TimelineCard extends StatelessWidget {
       ),
     );
     return done ? Opacity(opacity: .7, child: tile) : tile;
+  }
+}
+
+
+/// Kurzer Name einer Karte (Titel der Idee, erste Zeile der Notiz, Ziel einer Sprungkarte).
+String cardLabel(AppStore store, Board b, BoardCard c) {
+  switch (c.kind) {
+    case CardKind.note:
+      final t = c.text.trim().split('\n').first;
+      return t.isEmpty ? 'Notiz' : t;
+    case CardKind.idea:
+      final e = c.entryId == null ? null : store.entry(c.entryId!);
+      if (e == null || e.deleted) return 'Gelöschte Idee';
+      return e.title.isEmpty ? 'Ohne Titel' : e.title;
+    case CardKind.branch:
+      return 'Abzweig: ${store.board(c.targetBoardId ?? '')?.name ?? 'gelöschtes Board'}';
+    case CardKind.entry:
+      return 'Einstieg';
+    case CardKind.back:
+      return 'Rückkehr';
+  }
+}
+
+/// Wohin die Sprungkarte führt, als Text („Board › Karte“).
+String jumpTargetLabel(AppStore store, BoardCard c) {
+  final tb = c.targetBoardId == null ? null : store.board(c.targetBoardId!);
+  if (tb == null) return 'Board gibt es nicht mehr';
+  final tc = c.targetCardId == null ? null : tb.card(c.targetCardId!);
+  return tc == null ? tb.name : '${tb.name} › ${cardLabel(store, tb, tc)}';
+}
+
+class _BranchChoice {
+  _BranchChoice({this.boardId, this.name});
+  final String? boardId;
+  final String? name;
+}
+
+class _BranchDialog extends StatefulWidget {
+  const _BranchDialog({required this.board, required this.suggestion});
+  final Board board;
+  final String suggestion;
+
+  @override
+  State<_BranchDialog> createState() => _BranchDialogState();
+}
+
+class _BranchDialogState extends State<_BranchDialog> {
+  late final name = TextEditingController(text: widget.suggestion);
+  bool existing = false;
+  String? boardId;
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final others = store.boards.where((x) => x.id != widget.board.id).toList();
+    return AlertDialog(
+      title: const Text('Abzweig anlegen'),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Ein Abzweig führt in ein eigenes Board, z. B. für eine optionale Route. Dort steht eine Einstiegskarte, '
+              'und mit „Rückkehr“ legst du fest, wo die Route wieder ins Hauptboard zurückführt.',
+              style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('Neues Board')),
+                ButtonSegment(value: true, label: Text('Bestehendes Board')),
+              ],
+              selected: {existing},
+              onSelectionChanged: others.isEmpty ? null : (v) => setState(() => existing = v.first),
+            ),
+            const SizedBox(height: 12),
+            if (!existing)
+              TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'Name des neuen Boards'))
+            else
+              DropdownButtonFormField<String>(
+                initialValue: boardId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Board'),
+                items: [for (final x in others) DropdownMenuItem(value: x.id, child: Text(x.name))],
+                onChanged: (v) => setState(() => boardId = v),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        FilledButton(
+          onPressed: existing && boardId == null
+              ? null
+              : () => Navigator.pop(
+                    context,
+                    existing ? _BranchChoice(boardId: boardId) : _BranchChoice(name: name.text.trim().isEmpty ? widget.suggestion : name.text.trim()),
+                  ),
+          child: const Text('Anlegen'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Wählt Board und Karte, zu der ein Rückkehr-Punkt führt.
+class _ReturnDialog extends StatefulWidget {
+  const _ReturnDialog({required this.board, this.preferBoard});
+  final Board board;
+  final String? preferBoard;
+
+  @override
+  State<_ReturnDialog> createState() => _ReturnDialogState();
+}
+
+class _ReturnDialogState extends State<_ReturnDialog> {
+  String? boardId;
+  String q = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final others = store.boards.where((x) => x.id != widget.board.id).toList();
+    boardId ??= others.any((x) => x.id == widget.preferBoard) ? widget.preferBoard : others.firstOrNull?.id;
+    final target = boardId == null ? null : store.board(boardId!);
+    final cards = [
+      if (target != null)
+        for (final c in [...target.cards]..sort((a, b) => a.x != b.x ? a.x.compareTo(b.x) : a.y.compareTo(b.y)))
+          if (!c.isJump && (q.isEmpty || cardLabel(store, target, c).toLowerCase().contains(q.toLowerCase()))) c,
+    ];
+    return AlertDialog(
+      title: const Text('Rückkehr-Punkt anlegen'),
+      content: SizedBox(
+        width: 440,
+        height: 440,
+        child: others.isEmpty
+            ? Text('Es gibt noch kein anderes Board.', style: TextStyle(color: p.muted))
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: boardId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Zurück in das Board'),
+                    items: [for (final x in others) DropdownMenuItem(value: x.id, child: Text(x.name))],
+                    onChanged: (v) => setState(() => boardId = v),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Karte suchen …', isDense: true),
+                    onChanged: (v) => setState(() => q = v.trim()),
+                  ),
+                  const SizedBox(height: 6),
+                  Text('An welcher Karte geht es weiter?', style: TextStyle(fontSize: 13, color: p.muted)),
+                  Expanded(
+                    child: cards.isEmpty
+                        ? Center(child: Text('Keine Karten in diesem Board.', style: TextStyle(color: p.muted)))
+                        : ListView(
+                            children: [
+                              for (final c in cards)
+                                ListTile(
+                                  dense: true,
+                                  leading: Icon(c.kind == CardKind.note ? Icons.sticky_note_2_outlined : Icons.lightbulb_outline,
+                                      size: 20, color: p.muted),
+                                  title: Text(cardLabel(store, target!, c), overflow: TextOverflow.ellipsis),
+                                  subtitle: target.groupAt(c) == null ? null : Text(target.groupAt(c)!.title),
+                                  onTap: () => Navigator.pop(context, (target.id, c.id)),
+                                ),
+                            ],
+                          ),
+                  ),
+                ],
+              ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+    );
   }
 }

@@ -16,25 +16,56 @@ const boardGrid = 20.0;
 
 double snapToGrid(double v) => (v / boardGrid).roundToDouble() * boardGrid;
 
-enum CardKind { idea, note }
+/// idea = Idee, note = Notizkarte, branch = Abzweig in ein anderes Board,
+/// entry = Einstieg (im Abzweig-Board: woher man kommt), back = Rückkehr-Punkt in ein anderes Board.
+enum CardKind { idea, note, branch, entry, back }
 
-/// Karte auf einem Board: eine Idee (verweist auf den Eintrag) oder eine Notizkarte (nur Text).
+/// Karte auf einem Board: eine Idee (verweist auf den Eintrag), eine Notizkarte (nur Text)
+/// oder eine Sprungkarte in ein anderes Board ([targetBoardId], bei Rückkehr auch [targetCardId]).
 class BoardCard {
-  BoardCard({required this.id, required this.kind, this.entryId, this.text = '', required this.x, required this.y, Map<String, dynamic>? extra})
-      : extra = extra ?? {};
+  BoardCard({
+    required this.id,
+    required this.kind,
+    this.entryId,
+    this.text = '',
+    required this.x,
+    required this.y,
+    this.w,
+    this.h,
+    this.targetBoardId,
+    this.targetCardId,
+    Map<String, dynamic>? extra,
+  }) : extra = extra ?? {};
 
   static const ideaSize = Size(200, 112);
   static const noteSize = Size(190, 96);
-  static const _known = {'id', 'kind', 'entryId', 'text', 'x', 'y'};
+  static const jumpSize = Size(220, 104);
+  static const minSize = Size(140, 72);
+  static const maxSize = Size(640, 480);
+  static const _known = {'id', 'kind', 'entryId', 'text', 'x', 'y', 'w', 'h', 'targetBoardId', 'targetCardId'};
 
   final String id;
   CardKind kind;
   String? entryId;
   String text;
   double x, y;
+
+  /// Eigene Größe (null = Standardgröße der Kartenart).
+  double? w, h;
+
+  /// Sprungkarten: Ziel-Board und (bei Einstieg/Rückkehr) Ziel-Karte.
+  String? targetBoardId;
+  String? targetCardId;
   final Map<String, dynamic> extra;
 
-  Size get size => kind == CardKind.note ? noteSize : ideaSize;
+  bool get isJump => kind == CardKind.branch || kind == CardKind.entry || kind == CardKind.back;
+
+  Size get defaultSize => switch (kind) {
+        CardKind.note => noteSize,
+        CardKind.idea => ideaSize,
+        _ => jumpSize,
+      };
+  Size get size => Size(w ?? defaultSize.width, h ?? defaultSize.height);
   Rect get rect => Offset(x, y) & size;
   Offset get center => rect.center;
 
@@ -46,17 +77,26 @@ class BoardCard {
         'text': text,
         'x': x,
         'y': y,
+        if (w != null) 'w': w,
+        if (h != null) 'h': h,
+        if (targetBoardId != null) 'targetBoardId': targetBoardId,
+        if (targetCardId != null) 'targetCardId': targetCardId,
       };
 
   static BoardCard? fromJson(dynamic j) {
     if (j is! Map<String, dynamic> || j['id'] is! String) return null;
+    final w = j['w'], h = j['h'];
     return BoardCard(
       id: j['id'] as String,
-      kind: j['kind'] == 'note' ? CardKind.note : CardKind.idea,
+      kind: CardKind.values.asNameMap()[j['kind']] ?? CardKind.idea,
       entryId: j['entryId'] as String?,
       text: j['text'] as String? ?? '',
       x: _num(j['x']),
       y: _num(j['y']),
+      w: w is num ? w.toDouble().clamp(minSize.width, maxSize.width) : null,
+      h: h is num ? h.toDouble().clamp(minSize.height, maxSize.height) : null,
+      targetBoardId: j['targetBoardId'] as String?,
+      targetCardId: j['targetCardId'] as String?,
       extra: _unknown(j, _known),
     );
   }
@@ -171,18 +211,20 @@ class Board {
     DateTime? updatedAt,
     this.deleted = false,
     List<String>? strands,
+    List<String>? hiddenTracks,
     List<BoardCard>? cards,
     List<BoardGroup>? groups,
     List<BoardLine>? lines,
     Map<String, dynamic>? extra,
   })  : updatedAt = updatedAt ?? DateTime.now(),
         strands = strands ?? [],
+        hiddenTracks = hiddenTracks ?? [],
         cards = cards ?? [],
         groups = groups ?? [],
         lines = lines ?? [],
         extra = extra ?? {};
 
-  static const _known = {'id', 'name', 'order', 'updatedAt', 'deleted', 'strands', 'cards', 'groups', 'lines'};
+  static const _known = {'id', 'name', 'order', 'updatedAt', 'deleted', 'strands', 'hiddenTracks', 'cards', 'groups', 'lines'};
 
   final String id;
   String name;
@@ -192,6 +234,9 @@ class Board {
 
   /// Tags, die in der Zeitleiste als Handlungsstrang (Zeile) erscheinen, in dieser Reihenfolge.
   List<String> strands;
+
+  /// Zeitleiste: ausgeblendete Abzweig-Spuren (IDs der Abzweig-Boards).
+  List<String> hiddenTracks;
   List<BoardCard> cards;
   List<BoardGroup> groups;
   List<BoardLine> lines;
@@ -205,6 +250,7 @@ class Board {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'deleted': deleted,
         'strands': strands,
+        if (hiddenTracks.isNotEmpty) 'hiddenTracks': hiddenTracks,
         'cards': [for (final c in cards) c.toJson()],
         'groups': [for (final g in groups) g.toJson()],
         'lines': [for (final l in lines) l.toJson()],
@@ -217,6 +263,7 @@ class Board {
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
         strands: _strings(j['strands']),
+        hiddenTracks: _strings(j['hiddenTracks']),
         cards: [if (j['cards'] is List) for (final c in j['cards'] as List) ?BoardCard.fromJson(c)],
         groups: [if (j['groups'] is List) for (final g in j['groups'] as List) ?BoardGroup.fromJson(g)],
         lines: [if (j['lines'] is List) for (final l in j['lines'] as List) ?BoardLine.fromJson(l)],
@@ -329,41 +376,156 @@ List<BoardGroup> templateGroups(BoardTemplate t, List<int> colors, String Functi
 }
 
 // ---- Zeitleiste ----
-/// Zeitleiste eines Boards: Spalten = Abschnitte von links nach rechts (plus „Ohne Abschnitt“),
-/// Zeilen = Handlungsstränge (Tags) plus „Weitere“. Eine Karte zählt zum ersten passenden Strang.
-class Timeline {
-  Timeline(this.columns, this.rows, this.cells);
+/// Eine Spalte der Zeitleiste: Abschnitte, die übereinander liegen, gehören in dieselbe Spalte
+/// (z. B. ein Nebenabschnitt unter „Akt 3“). Leer = Karten ohne Abschnitt.
+class TimelineColumn {
+  TimelineColumn(this.groups);
 
-  /// null = ohne Abschnitt.
-  final List<BoardGroup?> columns;
-
-  /// null = „Weitere“.
-  final List<String?> rows;
-
-  /// cells[row][column]
-  final List<List<List<BoardCard>>> cells;
+  /// Von oben nach unten.
+  final List<BoardGroup> groups;
+  BoardGroup? get main => groups.firstOrNull;
 }
 
-Timeline buildTimeline(Board b, List<String> Function(BoardCard c) tagsOf) {
+/// Eine Spur (Zeile) der Zeitleiste: ein Handlungsstrang (Tag), „Weitere“ oder ein Abzweig-Board.
+class TimelineRow {
+  TimelineRow({this.tag, this.board, this.from});
+
+  /// Handlungsstrang; null bei „Weitere“ und Abzweig-Spuren.
+  final String? tag;
+
+  /// Abzweig-Spur: das Board, in das abgezweigt wird.
+  final Board? board;
+
+  /// Karte (in diesem Board), von der die Spur abzweigt, falls erkennbar.
+  BoardCard? from;
+
+  bool get isBranch => board != null;
+  bool get isRest => tag == null && board == null;
+}
+
+/// Ein Feld der Zeitleiste. Bei Abzweig-Spuren auch der Hinweis, wo es zurückgeht.
+class TimelineCell {
+  final List<BoardCard> cards = [];
+
+  /// Abzweig-Spur: Karten im Abzweig-Board außer den gezeigten.
+  int more = 0;
+
+  /// Abzweig-Spur: hier kommt die Route zurück (Zielkarte der Rückkehr).
+  BoardCard? returnsTo;
+}
+
+class Timeline {
+  Timeline(this.columns, this.rows, this.cells);
+  final List<TimelineColumn> columns;
+  final List<TimelineRow> rows;
+
+  /// cells[row][column]
+  final List<List<TimelineCell>> cells;
+}
+
+/// Spalten aus den Abschnitten: von links nach rechts; was sich waagerecht mit einer Spalte
+/// überschneidet (Mitte liegt darin), kommt in dieselbe Spalte.
+List<TimelineColumn> timelineColumns(Board b) {
   final sorted = [...b.groups]..sort((a, c) => a.x.compareTo(c.x));
-  final cols = <BoardGroup?>[...sorted];
-  final loose = b.cards.where((c) => b.groupAt(c) == null).toList();
-  if (loose.isNotEmpty || cols.isEmpty) cols.add(null);
-  final rows = <String?>[...b.strands, null];
-  final cells = [for (final _ in rows) [for (final _ in cols) <BoardCard>[]]];
-  for (final c in b.cards) {
-    final g = b.groupAt(c);
-    final ci = cols.indexWhere((x) => x?.id == g?.id);
-    if (ci < 0) continue;
-    final tags = tagsOf(c);
-    final strand = b.strands.where(tags.contains).firstOrNull;
-    final ri = rows.indexOf(strand);
-    cells[ri][ci].add(c);
-  }
-  for (final row in cells) {
-    for (final cell in row) {
-      cell.sort((a, c) => a.y != c.y ? a.y.compareTo(c.y) : a.x.compareTo(c.x));
+  final cols = <(double, double, List<BoardGroup>)>[];
+  for (final g in sorted) {
+    final mid = g.x + g.w / 2;
+    final last = cols.lastOrNull;
+    if (last != null && mid >= last.$1 && mid <= last.$2) {
+      last.$3.add(g);
+      cols[cols.length - 1] = (last.$1, math.max(last.$2, g.x + g.w), last.$3);
+    } else {
+      cols.add((g.x, g.x + g.w, [g]));
     }
   }
-  return Timeline(cols, rows, cells);
+  return [
+    for (final c in cols) TimelineColumn(c.$3..sort((a, x) => a.y.compareTo(x.y))),
+  ];
+}
+
+/// Zeitleiste eines Boards. Spalten: siehe [timelineColumns] (plus „Ohne Abschnitt“).
+/// Spuren: jeder als Handlungsstrang markierte Tag (eine Karte mit zwei Strang-Tags steht in
+/// beiden), „Weitere“ für Karten ohne Strang und je Abzweig ein eigenes Board.
+/// [usedTags]: nur Stränge, die noch benutzt werden. [boardOf]: andere Boards (für Abzweige).
+Timeline buildTimeline(Board b, List<String> Function(BoardCard c) tagsOf,
+    {Set<String>? usedTags, Board? Function(String id)? boardOf}) {
+  final cols = timelineColumns(b);
+  final loose = b.cards.where((c) => b.groupAt(c) == null).toList();
+  final hasLoose = loose.isNotEmpty || cols.isEmpty;
+  int colOf(BoardCard c) {
+    final g = b.groupAt(c);
+    if (g == null) return hasLoose ? cols.length : -1;
+    return cols.indexWhere((col) => col.groups.any((x) => x.id == g.id));
+  }
+
+  final strands = b.strands.where((t) => usedTags == null || usedTags.contains(t)).toList();
+  final rows = <TimelineRow>[for (final t in strands) TimelineRow(tag: t), TimelineRow()];
+  final branches = <(BoardCard, Board)>[];
+  if (boardOf != null) {
+    for (final c in b.cards) {
+      if (c.kind != CardKind.branch || c.targetBoardId == null) continue;
+      final tb = boardOf(c.targetBoardId!);
+      if (tb == null || tb.deleted || b.hiddenTracks.contains(tb.id)) continue;
+      branches.add((c, tb));
+      rows.add(TimelineRow(board: tb));
+    }
+  }
+  final nCols = cols.length + (hasLoose ? 1 : 0);
+  final cells = [for (final _ in rows) [for (var i = 0; i < nCols; i++) TimelineCell()]];
+  final story = b.cards.where((c) => !c.isJump).toList()
+    ..sort((a, c) => a.y != c.y ? a.y.compareTo(c.y) : a.x.compareTo(c.x));
+  for (final c in story) {
+    final ci = colOf(c);
+    if (ci < 0) continue;
+    final tags = tagsOf(c);
+    var placed = false;
+    for (final (ri, t) in strands.indexed) {
+      if (tags.contains(t)) {
+        cells[ri][ci].cards.add(c);
+        placed = true;
+      }
+    }
+    if (!placed) cells[strands.length][ci].cards.add(c);
+  }
+  // Abzweige: Karten des Abzweig-Boards in der Spalte des Abzweigs, Rückkehr in der Spalte des Ziels.
+  for (final (i, (card, tb)) in branches.indexed) {
+    final ri = strands.length + 1 + i;
+    final row = rows[ri];
+    row.from = b.lines.where((l) => l.to == card.id).map((l) => b.card(l.from)).whereType<BoardCard>().firstOrNull;
+    final ci = colOf(card);
+    final inner = tb.cards.where((c) => !c.isJump).toList()
+      ..sort((a, c) => a.x != c.x ? a.x.compareTo(c.x) : a.y.compareTo(c.y));
+    if (ci >= 0) {
+      cells[ri][ci].cards.addAll(inner.take(1));
+      cells[ri][ci].more = math.max(0, inner.length - 1);
+    }
+    for (final back in tb.cards.where((c) => c.kind == CardKind.back && c.targetBoardId == b.id)) {
+      final target = back.targetCardId == null ? null : b.card(back.targetCardId!);
+      if (target == null) continue;
+      final ti = colOf(target);
+      if (ti >= 0) cells[ri][ti].returnsTo = target;
+    }
+  }
+  // Wo zweigt ein Strang ab? Erste Karte der Spur, die eine Linie von einer Karte außerhalb bekommt.
+  for (final (ri, row) in rows.indexed) {
+    if (row.isBranch || row.isRest) continue;
+    final members = {for (final cell in cells[ri]) ...cell.cards.map((c) => c.id)};
+    for (final cell in cells[ri]) {
+      for (final c in cell.cards) {
+        final src = b.lines.where((l) => l.to == c.id && !members.contains(l.from)).map((l) => b.card(l.from)).firstOrNull;
+        if (src != null && !src.isJump) {
+          row.from = src;
+          break;
+        }
+      }
+      if (row.from != null || cell.cards.isNotEmpty) break;
+    }
+  }
+  // „Weitere“ weglassen, wenn es Stränge gibt und dort nichts liegt.
+  final restIndex = strands.length;
+  if (strands.isNotEmpty && cells[restIndex].every((c) => c.cards.isEmpty)) {
+    rows.removeAt(restIndex);
+    cells.removeAt(restIndex);
+  }
+  return Timeline([...cols, if (hasLoose) TimelineColumn([])], rows, cells);
 }
