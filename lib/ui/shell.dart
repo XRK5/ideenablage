@@ -257,7 +257,7 @@ class _Sidebar extends StatelessWidget {
           const SizedBox(height: 20),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: Text('KATEGORIEN',
+            child: Text(tr('Kategorien').toUpperCase(),
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: .8, color: p.muted)),
           ),
           Expanded(

@@ -227,12 +227,14 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Legt `format.json` an, damit spätere Versionen erkennen, welchen Aufbau die Daten haben.
-  Future<void> _writeFormatFile() async {
+  Future<void> _writeFormatFile() => raiseDataFormat(plainDataFormat);
+
+  /// Setzt die Formatnummer hoch (nie herunter): dann gleichen ältere App-Versionen nicht mehr ab
+  /// und können nichts kaputt machen, was sie nicht verstehen.
+  Future<void> raiseDataFormat(int format) async {
     final f = File(p.join(root.path, 'format.json'));
-    // Ältere Formatnummer hochsetzen: dann gleichen ältere App-Versionen nicht mehr ab und
-    // können nichts kaputt machen, was sie nicht verstehen.
-    if (await f.exists() && await readDataFormat(root.path) >= dataFormat) return;
-    await _writeJson(f.path, {'format': dataFormat, 'app': appVersion});
+    if (await f.exists() && await readDataFormat(root.path) >= format) return;
+    await _writeJson(f.path, {'format': format, 'app': appVersion});
   }
 
   /// Dokumente-Ordner; unter Linux ohne xdg-user-dirs fällt er auf ~/Documents zurück.

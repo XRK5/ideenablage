@@ -354,10 +354,10 @@ Future<void> showEventDialog(BuildContext context,
                         Text(tr('Endet'), style: TextStyle(fontSize: 14, color: p.ink)),
                         DropdownButton<_EndKind>(
                           value: endKind,
-                          items: const [
-                            DropdownMenuItem(value: _EndKind.never, child: Text('nie')),
-                            DropdownMenuItem(value: _EndKind.date, child: Text('am')),
-                            DropdownMenuItem(value: _EndKind.count, child: Text('nach')),
+                          items: [
+                            DropdownMenuItem(value: _EndKind.never, child: Text(tr('nie'))),
+                            DropdownMenuItem(value: _EndKind.date, child: Text(tr('am'))),
+                            DropdownMenuItem(value: _EndKind.count, child: Text(tr('nach'))),
                           ],
                           onChanged: (v) => setState(() => endKind = v ?? _EndKind.never),
                         ),

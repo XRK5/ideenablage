@@ -10,6 +10,7 @@ String syncStatusText(BuildContext context) {
   final sync = AppScope.of(context).sync;
   if (!sync.connected) return tr('Dropbox nicht verbunden');
   if (sync.syncing) return tr('Wird abgeglichen…');
+  if (sync.needsPassword) return tr('Passwort nötig');
   if (sync.lastError != null) return tr('Fehler beim Abgleich');
   final last = sync.lastSync;
   if (last == null) return tr('Noch nie abgeglichen');
@@ -29,6 +30,7 @@ Future<void> runSync(BuildContext context, VoidCallback openSettings) async {
   }
   await sync.sync();
   if (!context.mounted) return;
+  if (sync.needsPassword) openSettings();
   final msg = sync.lastError ?? sync.lastResult ?? tr('Fertig');
   ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
 }

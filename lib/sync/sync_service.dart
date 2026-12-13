@@ -1,18 +1,24 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../store.dart';
+import '../app_info.dart';
+import 'crypto.dart';
 import 'dropbox.dart';
 import 'sync_engine.dart';
 import '../i18n.dart';
 
 /// Verbindet Datenhaltung und Dropbox, merkt sich Status und Zugangsdaten.
 class SyncService extends ChangeNotifier {
-  SyncService(this.store);
+  SyncService(this.store) {
+    _keyReady = _loadKey();
+  }
   final AppStore store;
 
   bool syncing = false;
@@ -107,6 +113,8 @@ class SyncService extends ChangeNotifier {
     spaceError = null;
     final state = await _stateFile();
     if (await state.exists()) await state.delete();
+    await _dropKey();
+    needsPassword = false;
     notifyListeners();
   }
 
@@ -160,15 +168,21 @@ class SyncService extends ChangeNotifier {
   }
 
   /// Gleicht mit Dropbox ab (Knopf, App-Start oder automatisch nach Änderungen).
-  Future<void> sync() async {
-    if (!connected || store.swappingData) return;
+  /// Gibt false zurück, wenn der Abgleich nicht (vollständig) geklappt hat.
+  Future<bool> sync() async {
+    if (!connected || store.swappingData || _cryptBusy) return false;
+    return _sync();
+  }
+
+  Future<bool> _sync() async {
+    await _keyReady;
     if (store.formatTooNew) {
       lastError = tr('Daten von einer neueren App-Version. Bitte App aktualisieren, dann wird wieder abgeglichen.');
       notifyListeners();
-      return;
+      return false;
     }
     // Läuft schon: Vorgemerktes wird danach abgeglichen (siehe finally).
-    if (syncing) return;
+    if (syncing) return false;
     _autoTimer?.cancel();
     _pending = false;
     syncing = true;
@@ -177,8 +191,20 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
     try {
       final remote = _remoteFor();
-      final engine = SyncEngine(root: store.root, stateFile: await _stateFile(), remote: remote);
-      final result = await engine.run();
+      final list = await remote.listAll();
+      if (!await _checkKey(remote, list)) {
+        lastError = tr('Die Dropbox-Daten sind verschlüsselt. Bitte Passwort eingeben (Einstellungen).');
+        hardError = true;
+        return false;
+      }
+      final key = _key;
+      final engine = SyncEngine(
+        root: store.root,
+        stateFile: await _stateFile(),
+        remote: remote,
+        codec: key == null ? null : CryptoCodec(key.master, key.keyId, tempDir: Directory(p.join(store.cacheDir.path, 'sync'))),
+      );
+      final result = await engine.run(remoteList: list);
       lastResult = result.toString();
       await store.prefs.setInt('dropboxLastSync', DateTime.now().millisecondsSinceEpoch);
       // Nur neu einlesen, wenn sich hier etwas geändert hat (reines Hochladen ändert nichts auf dem Gerät).
@@ -191,6 +217,7 @@ class SyncService extends ChangeNotifier {
       if (_spaceAt == null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
         await refreshSpace(remote);
       }
+      return result.failed.isEmpty;
     } on SocketException {
       lastError = tr('Keine Internetverbindung.');
       hardError = true;
@@ -206,5 +233,201 @@ class SyncService extends ChangeNotifier {
       // Während des Abgleichs Geändertes gleich hinterher abgleichen.
       if (_pending && !hardError) _schedule();
     }
+    return false;
   }
+
+  // ---- Verschlüsselung der Dropbox-Kopie ----
+
+  _Key? _key;
+  late Future<void> _keyReady;
+  bool _cryptBusy = false;
+
+  /// Die Dropbox-Kopie wird verschlüsselt (Schlüssel liegt auf diesem Gerät).
+  bool get encrypted => _key != null;
+
+  /// Die Dropbox ist verschlüsselt, aber dieses Gerät kennt das Passwort noch nicht.
+  bool needsPassword = false;
+  KeyFile? _remoteKeyFile;
+
+  Future<File> _keyFile() async =>
+      File(p.join((await getApplicationSupportDirectory()).path, 'crypt_key.json'));
+
+  Future<void> _loadKey() async {
+    try {
+      final f = await _keyFile();
+      if (await f.exists()) {
+        _key = _Key.fromJson(jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('Schlüssel nicht lesbar: $e');
+    }
+  }
+
+  Future<void> _saveKey(Uint8List master, KeyFile kf) async {
+    final key = _Key(master, kf.encode());
+    final f = await _keyFile();
+    await f.parent.create(recursive: true);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(jsonEncode(key.toJson()));
+    await tmp.rename(f.path);
+    _key = key;
+    needsPassword = false;
+    _remoteKeyFile = null;
+  }
+
+  Future<void> _dropKey() async {
+    _key = null;
+    final f = await _keyFile();
+    if (await f.exists()) await f.delete();
+  }
+
+  static const _keyPath = '/$keyFileName';
+
+  Future<void> _uploadKeyFile(Remote remote, KeyFile kf) async {
+    final parent = await Directory(p.join(store.cacheDir.path, 'sync')).create(recursive: true);
+    final dir = await parent.createTemp('key');
+    try {
+      final f = File(p.join(dir.path, keyFileName));
+      await f.writeAsString(kf.encode());
+      await remote.upload(_keyPath, f);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  }
+
+  /// Passt den Schlüssel dieses Geräts an die Dropbox an. false: Passwort nötig, nicht abgleichen.
+  Future<bool> _checkKey(Remote remote, List<RemoteFile> list) async {
+    RemoteFile? remoteKey;
+    for (final r in list) {
+      if (r.path.toLowerCase() == _keyPath) remoteKey = r;
+    }
+    final key = _key;
+    if (remoteKey == null) {
+      needsPassword = false;
+      _remoteKeyFile = null;
+      if (key == null) return true;
+      final others = list.where((r) => r.path.toLowerCase() != '/format.json');
+      if (others.isEmpty) {
+        // Dropbox ist leer (z. B. Ordner gelöscht): Schlüssel wieder hochladen, weiter verschlüsselt.
+        await _uploadKeyFile(remote, KeyFile.parse(key.keyFileJson));
+      } else {
+        // Auf einem anderen Gerät ausgeschaltet.
+        await _dropKey();
+      }
+      return true;
+    }
+    if (key != null && remoteKey.hash == dropboxContentHash(utf8.encode(key.keyFileJson))) return true;
+    final kf = KeyFile.parse(utf8.decode(await remote.download(remoteKey.path)));
+    if (key != null && kf.keyId == key.keyId) {
+      // Passwort wurde auf einem anderen Gerät geändert: Schlüssel bleibt gleich.
+      await _saveKey(key.master, kf);
+      return true;
+    }
+    // Neu verschlüsselt (anderer Schlüssel) oder dieses Gerät kennt ihn noch nicht.
+    if (key != null) await _dropKey();
+    _remoteKeyFile = kf;
+    needsPassword = true;
+    return false;
+  }
+
+  Future<T> _exclusive<T>(Future<T> Function() body) async {
+    while (syncing) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    _cryptBusy = true;
+    _autoTimer?.cancel();
+    notifyListeners();
+    try {
+      return await body();
+    } finally {
+      _cryptBusy = false;
+      notifyListeners();
+    }
+  }
+
+  bool get cryptBusy => _cryptBusy;
+
+  /// Schaltet die Verschlüsselung ein. [recoveryCode] wurde vorher angezeigt und notiert.
+  Future<void> enableEncryption(String password, String recoveryCode) => _exclusive(() async {
+        await _keyReady;
+        if (_key != null) return;
+        // Erst alles abgleichen, damit nichts verloren geht.
+        if (!await _sync()) throw CryptoException(lastError ?? tr('Abgleich fehlgeschlagen.'));
+        if (needsPassword) throw CryptoException(tr('Die Dropbox ist schon verschlüsselt. Bitte Passwort eingeben.'));
+        await store.autoBackups.create(store.root.path, tr('Vor dem Verschlüsseln'));
+        final master = randomBytes(32);
+        final kf = await Isolate.run(() => KeyFile.create(master, password, recoveryCode));
+        await _uploadKeyFile(_remoteFor(), kf);
+        await _saveKey(master, kf);
+        // Ältere App-Versionen können verschlüsselte Dateien nicht lesen: sie gleichen ab jetzt nicht mehr ab.
+        await store.raiseDataFormat(encryptedDataFormat);
+        await _sync();
+      });
+
+  /// Entsperrt dieses Gerät mit dem Passwort. false: falsches Passwort.
+  Future<bool> unlock(String password) => _exclusive(() async {
+        final kf = _remoteKeyFile;
+        if (kf == null) return true;
+        final master = await Isolate.run(() => kf.unlockWithPassword(password));
+        if (master == null) return false;
+        await _saveKey(master, kf);
+        lastError = null;
+        await _sync();
+        return true;
+      });
+
+  /// Passwort vergessen: mit dem Wiederherstellungs-Code entsperren und ein neues Passwort setzen.
+  Future<bool> recover(String code, String newPassword) => _exclusive(() async {
+        final kf = _remoteKeyFile;
+        if (kf == null) return true;
+        final master = kf.unlockWithRecovery(code);
+        if (master == null) return false;
+        final updated = await Isolate.run(() => kf.withPassword(master, newPassword));
+        await _uploadKeyFile(_remoteFor(), updated);
+        await _saveKey(master, updated);
+        lastError = null;
+        await _sync();
+        return true;
+      });
+
+  /// Neues Passwort. Der Wiederherstellungs-Code bleibt gültig, die Dateien bleiben wie sie sind.
+  Future<void> changePassword(String newPassword) => _exclusive(() async {
+        final key = _key;
+        if (key == null) return;
+        final kf = KeyFile.parse(key.keyFileJson);
+        final updated = await Isolate.run(() => kf.withPassword(key.master, newPassword));
+        await _uploadKeyFile(_remoteFor(), updated);
+        await _saveKey(key.master, updated);
+      });
+
+  /// Prüft das Passwort (vor dem Ausschalten).
+  Future<bool> checkPassword(String password) async {
+    final key = _key;
+    if (key == null) return false;
+    final kf = KeyFile.parse(key.keyFileJson);
+    return await Isolate.run(() => kf.unlockWithPassword(password)) != null;
+  }
+
+  /// Schaltet die Verschlüsselung aus: alles wird wieder lesbar in die Dropbox geladen.
+  Future<void> disableEncryption() => _exclusive(() async {
+        if (_key == null) return;
+        if (!await _sync()) throw CryptoException(lastError ?? tr('Abgleich fehlgeschlagen.'));
+        await _remoteFor().delete(_keyPath);
+        await _dropKey();
+        await _sync();
+      });
+}
+
+/// Hauptschlüssel auf diesem Gerät, dazu die zuletzt bekannte `crypt.json`.
+/// Die Daten auf dem Gerät sind ohnehin lesbar, daher liegt der Schlüssel als Datei im App-Ordner.
+class _Key {
+  _Key(this.master, this.keyFileJson);
+  final Uint8List master;
+  final String keyFileJson;
+  String get keyId => KeyFile.parse(keyFileJson).keyId;
+
+  factory _Key.fromJson(Map<String, dynamic> j) =>
+      _Key(base64Decode(j['master'] as String), j['keyFile'] as String);
+  Map<String, dynamic> toJson() => {'master': base64Encode(master), 'keyFile': keyFileJson};
 }

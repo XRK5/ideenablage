@@ -11,6 +11,7 @@ import '../store.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../linux_desktop.dart';
 import 'data_actions.dart';
+import 'encryption_settings.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
@@ -150,6 +151,7 @@ class SettingsPage extends StatelessWidget {
                 ]),
               if (Platform.isLinux) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
               section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
+              if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
               section(tr('Backup und Export'), [const BackupSection()]),
               section(tr('Daten'), [
                 Text(tr('Alle Ideen und Dateien liegen in diesem Ordner:'), style: TextStyle(fontSize: 13, color: p.muted)),
@@ -195,7 +197,7 @@ class SettingsPage extends StatelessWidget {
                   TextField(
                     controller: url,
                     autofocus: true,
-                    decoration: const InputDecoration(labelText: 'iCal-Adresse (https://… .ics)'),
+                    decoration: InputDecoration(labelText: tr('iCal-Adresse (https://… .ics)')),
                   ),
                   const SizedBox(height: 16),
                   Wrap(
