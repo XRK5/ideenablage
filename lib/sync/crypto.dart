@@ -196,6 +196,19 @@ Future<void> decryptFileInBackground(Uint8List master, String cipherPath, String
 
 // ---- Schlüsseldatei crypt.json ----
 
+// Argon2id dauert spürbar: im eigenen Isolate rechnen. Wichtig: nur aus Funktionen auf oberster
+// Ebene starten. Eine Funktion innerhalb einer Methode nimmt ihre ganze Umgebung mit (z. B. den
+// SyncService), und die lässt sich nicht an ein Isolate schicken.
+
+Future<KeyFile> createKeyFileInBackground(Uint8List master, String password, String recoveryCode) =>
+    Isolate.run(() => KeyFile.create(master, password, recoveryCode));
+
+Future<Uint8List?> unlockInBackground(KeyFile kf, String password) =>
+    Isolate.run(() => kf.unlockWithPassword(password));
+
+Future<KeyFile> withPasswordInBackground(KeyFile kf, Uint8List master, String password) =>
+    Isolate.run(() => kf.withPassword(master, password));
+
 /// Einstellungen für Argon2id. Standard nach OWASP (19 MiB, 2 Durchgänge).
 class KdfParams {
   const KdfParams({this.memoryKiB = 19456, this.iterations = 2, this.lanes = 1});
