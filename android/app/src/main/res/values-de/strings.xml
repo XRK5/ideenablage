@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_note_widget_description">Neue Idee mit einem Tipp anlegen</string>
+    <string name="quick_note_widget_label">Neue Idee</string>
+    <string name="today_widget_label">Heute</string>
+    <string name="today_widget_description">Termine von heute auf einen Blick</string>
+    <string name="today_open_app">Heute · App einmal öffnen</string>
+    <string name="today_nothing">Heute · %1$s · nichts geplant</string>
+    <string name="today_upcoming">Heute nichts · Demnächst</string>
+    <string name="today_head">Heute · %1$s</string>
+    <string name="today_all_day">ganztägig</string>
+    <string name="today_head_format">EEE, d. MMM</string>
+    <string name="today_short_day_format">EE d.M.</string>
+</resources>

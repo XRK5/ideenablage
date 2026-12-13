@@ -6,6 +6,7 @@ import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 
 import 'app_info.dart';
+import 'i18n.dart';
 
 /// Name der Beschreibungsdatei in jedem Backup.
 const backupManifestName = 'ideenablage-backup.json';
@@ -139,10 +140,10 @@ Future<BackupInfo> readBackupInfo(String zipPath) => Isolate.run(() {
         try {
           archive = ZipDecoder().decodeStream(input);
         } catch (_) {
-          throw BackupException('Die Datei ist keine gültige ZIP-Datei.');
+          throw BackupException(tr('Die Datei ist keine gültige ZIP-Datei.'));
         }
         final m = archive.findFile(backupManifestName);
-        if (m == null) throw BackupException('Die Datei ist kein Backup der Ideenablage.');
+        if (m == null) throw BackupException(tr('Die Datei ist kein Backup der Ideenablage.'));
         return BackupInfo.fromJson(jsonDecode(utf8.decode(m.content)) as Map<String, dynamic>, path: zipPath);
       } finally {
         input.closeSync();
@@ -162,14 +163,13 @@ Future<BackupInfo> restoreBackup(String rootPath, String zipPath) => Isolate.run
         try {
           archive = ZipDecoder().decodeStream(input);
         } catch (_) {
-          throw BackupException('Die Datei ist keine gültige ZIP-Datei.');
+          throw BackupException(tr('Die Datei ist keine gültige ZIP-Datei.'));
         }
         final m = archive.findFile(backupManifestName);
-        if (m == null) throw BackupException('Die Datei ist kein Backup der Ideenablage.');
+        if (m == null) throw BackupException(tr('Die Datei ist kein Backup der Ideenablage.'));
         final info = BackupInfo.fromJson(jsonDecode(utf8.decode(m.content)) as Map<String, dynamic>, path: zipPath);
         if (info.format > dataFormat) {
-          throw BackupException('Das Backup stammt von einer neueren App-Version (${info.appVersion}). '
-              'Bitte zuerst die App aktualisieren.');
+          throw BackupException(tr('Backup von einer neueren Version ({0}). Bitte erst die App aktualisieren.', {'0': info.appVersion}));
         }
         if (await staging.exists()) await staging.delete(recursive: true);
         await staging.create(recursive: true);

@@ -11,6 +11,7 @@ import 'entry_page.dart';
 import 'shell.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 /// Pinnwand: Karten aller Ideen, gefiltert nach Kategorie und Suche.
 class BoardPage extends StatefulWidget {
@@ -48,7 +49,7 @@ class _BoardPageState extends State<BoardPage> {
     return Scaffold(
       backgroundColor: p.ground,
       floatingActionButton: narrow
-          ? FloatingActionButton(onPressed: _newEntry, tooltip: 'Neue Idee', child: const Icon(Icons.add))
+          ? FloatingActionButton(onPressed: _newEntry, tooltip: tr('Neue Idee'), child: const Icon(Icons.add))
           : null,
       body: CustomScrollView(
         slivers: [
@@ -65,10 +66,10 @@ class _BoardPageState extends State<BoardPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(cat?.name ?? 'Alle Ideen',
+                      Text(cat?.name ?? tr('Alle Ideen'),
                           style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
                       const SizedBox(height: 4),
-                      Text('${list.length} ${list.length == 1 ? 'Eintrag' : 'Einträge'}',
+                      Text(countLabel(list.length, tr('1 Eintrag'), tr('{n} Einträge')),
                           style: TextStyle(fontSize: 14, color: p.muted)),
                     ],
                   ),
@@ -80,8 +81,8 @@ class _BoardPageState extends State<BoardPage> {
                         height: 44,
                         child: TextField(
                           onChanged: (v) => setState(() => query = v),
-                          decoration: const InputDecoration(
-                            hintText: 'Ideen durchsuchen…',
+                          decoration: InputDecoration(
+                            hintText: tr('Ideen durchsuchen…'),
                             prefixIcon: Icon(Icons.search, size: 20),
                             contentPadding: EdgeInsets.symmetric(horizontal: 12),
                           ),
@@ -89,7 +90,7 @@ class _BoardPageState extends State<BoardPage> {
                       ),
                       const SizedBox(width: 4),
                       IconButton(
-                        tooltip: 'Sortieren und Filtern',
+                        tooltip: tr('Sortieren und Filtern'),
                         onPressed: () => showFilterSheet(context),
                         icon: Badge(
                           isLabelVisible: filter.activeCount > 0,
@@ -102,7 +103,7 @@ class _BoardPageState extends State<BoardPage> {
                       ],
                       if (!narrow) ...[
                         const SizedBox(width: 12),
-                        FilledButton.icon(onPressed: _newEntry, icon: const Icon(Icons.add, size: 18), label: const Text('Neue Idee')),
+                        FilledButton.icon(onPressed: _newEntry, icon: const Icon(Icons.add, size: 18), label: Text(tr('Neue Idee'))),
                       ],
                     ],
                   ),
@@ -118,13 +119,13 @@ class _BoardPageState extends State<BoardPage> {
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   children: [
-                    _chip(context, 'Alle', null, p.muted),
+                    _chip(context, tr('Alle'), null, p.muted),
                     for (final c in store.categories) _chip(context, c.name, c, p.category(c.color)),
                     Padding(
                       padding: const EdgeInsets.only(left: 4),
                       child: ActionChip(
                         avatar: const Icon(Icons.add, size: 16),
-                        label: const Text('Kategorie'),
+                        label: Text(tr('Kategorie')),
                         onPressed: () async {
                           final c = await showCategoryDialog(context);
                           if (c != null) widget.onCategory(c.id);
@@ -157,14 +158,14 @@ class _BoardPageState extends State<BoardPage> {
                         onDeleted: () => store.updateFilter((f) => f.tags.remove(t)),
                       ),
                     if (filter.onlyFiles)
-                      InputChip(label: const Text('Mit Dateien'), onDeleted: () => store.updateFilter((f) => f.onlyFiles = false)),
+                      InputChip(label: Text(tr('Mit Dateien')), onDeleted: () => store.updateFilter((f) => f.onlyFiles = false)),
                     if (filter.onlyImages)
-                      InputChip(label: const Text('Mit Bildern'), onDeleted: () => store.updateFilter((f) => f.onlyImages = false)),
+                      InputChip(label: Text(tr('Mit Bildern')), onDeleted: () => store.updateFilter((f) => f.onlyImages = false)),
                     if (filter.onlyReminder)
                       InputChip(
-                          label: const Text('Mit Erinnerung'), onDeleted: () => store.updateFilter((f) => f.onlyReminder = false)),
+                          label: Text(tr('Mit Erinnerung')), onDeleted: () => store.updateFilter((f) => f.onlyReminder = false)),
                     if (filter.activeCount > 0)
-                      TextButton(onPressed: () => store.updateFilter((f) => f.clear()), child: const Text('Filter zurücksetzen')),
+                      TextButton(onPressed: () => store.updateFilter((f) => f.clear()), child: Text(tr('Filter zurücksetzen'))),
                   ],
                 ),
               ),
@@ -176,7 +177,7 @@ class _BoardPageState extends State<BoardPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(32),
                   child: Text(
-                    q.isNotEmpty || filter.activeCount > 0 ? 'Keine Einträge gefunden.' : 'Noch keine Ideen hier. Lege mit „Neue Idee“ die erste an.',
+                    q.isNotEmpty || filter.activeCount > 0 ? tr('Keine Einträge gefunden.') : tr('Noch keine Ideen hier. Lege mit „Neue Idee“ die erste an.'),
                     textAlign: TextAlign.center,
                     style: TextStyle(color: p.muted, fontSize: 15),
                   ),
@@ -232,10 +233,10 @@ String relativeDate(DateTime d) {
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(d.year, d.month, d.day);
   final diff = today.difference(day).inDays;
-  if (diff == 0) return 'Heute';
-  if (diff == 1) return 'Gestern';
-  if (d.year == now.year) return DateFormat('d. MMM').format(d);
-  return DateFormat('d. MMM yyyy').format(d);
+  if (diff == 0) return tr('Heute');
+  if (diff == 1) return tr('Gestern');
+  if (d.year == now.year) return DateFormat(tr('d. MMM')).format(d);
+  return DateFormat(tr('d. MMM yyyy')).format(d);
 }
 
 class EntryCard extends StatelessWidget {
@@ -286,7 +287,7 @@ class EntryCard extends StatelessWidget {
                           children: [
                             Icon(Icons.check_circle, size: 14, color: p.muted),
                             const SizedBox(width: 4),
-                            Text('Erledigt ${relativeDate(entry.doneAt!)}',
+                            Text(tr('Erledigt {0}', {'0': relativeDate(entry.doneAt!)}),
                                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.muted)),
                           ],
                         ),
@@ -297,7 +298,7 @@ class EntryCard extends StatelessWidget {
                       top: 8,
                       right: 8,
                       child: Tooltip(
-                        message: 'Angeheftet',
+                        message: tr('Angeheftet'),
                         child: CircleAvatar(
                           radius: 14,
                           backgroundColor: p.card,
@@ -317,7 +318,7 @@ class EntryCard extends StatelessWidget {
                     if (cat != null) CategoryChip(name: cat.name, color: color),
                     const SizedBox(height: 8),
                     Text(
-                      entry.title.isEmpty ? 'Ohne Titel' : entry.title,
+                      entry.title.isEmpty ? tr('Ohne Titel') : entry.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -361,7 +362,7 @@ class EntryCard extends StatelessWidget {
                     Row(
                       children: [
                         Tooltip(
-                          message: entry.done ? 'Haken entfernen' : 'Als erledigt abhaken',
+                          message: entry.done ? tr('Haken entfernen') : tr('Als erledigt abhaken'),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(99),
                             onTap: () => store.setEntryDone(entry, !entry.done),
@@ -383,7 +384,7 @@ class EntryCard extends StatelessWidget {
                           Icon(Icons.notifications_active_outlined, size: 14, color: p.reminder),
                           const SizedBox(width: 8),
                         ],
-                        Text(n == 0 ? 'Nur Text' : (n == 1 ? '1 Datei' : '$n Dateien'),
+                        Text(n == 0 ? tr('Nur Text') : (n == 1 ? tr('1 Datei') : tr('{n} Dateien', {'n': n})),
                             style: TextStyle(fontSize: 12, color: p.muted)),
                       ],
                     ),
@@ -406,7 +407,7 @@ class EntryCard extends StatelessWidget {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-        content: Text(entry.pinned ? 'Angeheftet: steht jetzt oben.' : 'Nicht mehr angeheftet.'),
+        content: Text(entry.pinned ? tr('Angeheftet: steht jetzt oben.') : tr('Nicht mehr angeheftet.')),
         duration: const Duration(seconds: 2),
       ));
   }
@@ -506,14 +507,14 @@ Future<void> pickTagColor(BuildContext context, String tag) async {
     builder: (c) {
       final p = Palette.of(c);
       return AlertDialog(
-        title: Text('Farbe für #$tag'),
+        title: Text(tr('Farbe für #{tag}', {'tag': tag})),
         content: Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             for (final col in categoryColors)
               Semantics(
-                label: 'Farbe',
+                label: tr('Farbe'),
                 selected: col == current,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(22),
@@ -532,8 +533,8 @@ Future<void> pickTagColor(BuildContext context, String tag) async {
           ],
         ),
         actions: [
-          if (current != null) TextButton(onPressed: () => Navigator.pop(c, 0), child: const Text('Keine Farbe')),
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
+          if (current != null) TextButton(onPressed: () => Navigator.pop(c, 0), child: Text(tr('Keine Farbe'))),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Abbrechen'))),
         ],
       );
     },
@@ -561,7 +562,7 @@ Future<void> showFilterSheet(BuildContext context) {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                heading('Sortieren'),
+                heading(tr('Sortieren')),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -574,32 +575,32 @@ Future<void> showFilterSheet(BuildContext context) {
                       ),
                   ],
                 ),
-                Text('Angeheftete Ideen stehen immer oben.', style: TextStyle(fontSize: 12, color: p.muted)),
-                heading('Nur Ideen …'),
+                Text(tr('Angeheftete Ideen stehen immer oben.'), style: TextStyle(fontSize: 12, color: p.muted)),
+                heading(tr('Nur Ideen …')),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
                     FilterChip(
-                      label: const Text('mit Dateien'),
+                      label: Text(tr('mit Dateien')),
                       selected: f.onlyFiles,
                       onSelected: (v) => store.updateFilter((x) => x.onlyFiles = v),
                     ),
                     FilterChip(
-                      label: const Text('mit Bildern'),
+                      label: Text(tr('mit Bildern')),
                       selected: f.onlyImages,
                       onSelected: (v) => store.updateFilter((x) => x.onlyImages = v),
                     ),
                     FilterChip(
-                      label: const Text('mit Erinnerung'),
+                      label: Text(tr('mit Erinnerung')),
                       selected: f.onlyReminder,
                       onSelected: (v) => store.updateFilter((x) => x.onlyReminder = v),
                     ),
                   ],
                 ),
-                heading('Tags'),
+                heading(tr('Tags')),
                 if (tags.isEmpty)
-                  Text('Noch keine Tags. Du vergibst sie in einer Idee unter dem Titel.',
+                  Text(tr('Noch keine Tags. Vergeben kannst du sie in einer Idee.'),
                       style: TextStyle(fontSize: 13, color: p.muted))
                 else ...[
                   Wrap(
@@ -616,7 +617,7 @@ Future<void> showFilterSheet(BuildContext context) {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text('Bei mehreren Tags werden Ideen gezeigt, die alle gewählten Tags haben.',
+                  Text(tr('Bei mehreren Tags: nur Ideen mit allen.'),
                       style: TextStyle(fontSize: 12, color: p.muted)),
                 ],
                 const SizedBox(height: 20),
@@ -624,10 +625,10 @@ Future<void> showFilterSheet(BuildContext context) {
                   children: [
                     TextButton(
                       onPressed: f.activeCount == 0 ? null : () => store.updateFilter((x) => x.clear()),
-                      child: const Text('Filter zurücksetzen'),
+                      child: Text(tr('Filter zurücksetzen')),
                     ),
                     const Spacer(),
-                    FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Fertig')),
+                    FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Fertig'))),
                   ],
                 ),
               ],
@@ -648,9 +649,9 @@ Future<void> showFilterSheet(BuildContext context) {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(20, 20, 20, 0),
-              child: Text('Sortieren und Filtern', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+              child: Text(tr('Sortieren und Filtern'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
             ),
             Flexible(child: content(ctx)),
           ],

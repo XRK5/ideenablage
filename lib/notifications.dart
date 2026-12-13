@@ -8,6 +8,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'models.dart';
 import 'store.dart';
+import 'i18n.dart';
 
 /// Erinnerungen als Push-Benachrichtigung.
 ///
@@ -20,11 +21,11 @@ class Reminders {
   Timer? _timer;
   bool _ready = false;
 
-  static const _details = NotificationDetails(
+  static final _details = NotificationDetails(
     android: AndroidNotificationDetails(
       'erinnerungen',
-      'Erinnerungen',
-      channelDescription: 'Erinnerungen an Termine und Ideen',
+      tr('Erinnerungen'),
+      channelDescription: tr('Erinnerungen an Termine und Ideen'),
       importance: Importance.high,
       priority: Priority.high,
     ),
@@ -38,9 +39,9 @@ class Reminders {
         tz.setLocalLocation(tz.getLocation('Europe/Berlin'));
       } catch (_) {}
       _ready = await _plugin.initialize(
-            settings: const InitializationSettings(
+            settings: InitializationSettings(
               android: AndroidInitializationSettings('@mipmap/ic_launcher'),
-              linux: LinuxInitializationSettings(defaultActionName: 'Öffnen'),
+              linux: LinuxInitializationSettings(defaultActionName: tr('Öffnen')),
             ),
           ) ??
           false;
@@ -71,12 +72,12 @@ class Reminders {
   List<(DateTime, String, String)> _upcoming() {
     final list = <(DateTime, String, String)>[];
     for (final e in store.entries) {
-      if (e.reminderAt != null && !e.done) list.add((e.reminderAt!, e.title.isEmpty ? 'Erinnerung' : e.title, 'Erinnerung an deine Idee'));
+      if (e.reminderAt != null && !e.done) list.add((e.reminderAt!, e.title.isEmpty ? tr('Erinnerung') : e.title, tr('Erinnerung an deine Idee')));
     }
     final now = DateTime.now();
     for (final ev in store.events) {
       if (ev.reminderMinutes == null) continue;
-      final when = ev.allDay ? 'heute' : 'um ${ev.start.hour.toString().padLeft(2, '0')}:${ev.start.minute.toString().padLeft(2, '0')} Uhr';
+      final when = ev.allDay ? 'heute' : tr('um {0}:{1} Uhr', {'0': ev.start.hour.toString().padLeft(2, '0'), '1': ev.start.minute.toString().padLeft(2, '0')});
       final where = ev.location.trim().isEmpty ? '' : ' · ${ev.location.trim()}';
       // Serien: die Termine der nächsten 60 Tage (und der letzten 12 Stunden zum Nachholen).
       final starts = ev.isSeries
@@ -87,7 +88,7 @@ class Reminders {
         // Schon Erledigtes braucht keine Erinnerung mehr.
         if (ev.isDoneOn(s)) continue;
         final base = ev.allDay ? DateTime(s.year, s.month, s.day, 9) : s;
-        list.add((base.subtract(Duration(minutes: ev.reminderMinutes!)), ev.title, 'Termin $when$where'));
+        list.add((base.subtract(Duration(minutes: ev.reminderMinutes!)), ev.title, tr('Termin {when}{where}', {'when': when, 'where': where})));
       }
     }
     list.sort((a, b) => a.$1.compareTo(b.$1));

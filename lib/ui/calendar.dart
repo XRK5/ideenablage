@@ -8,6 +8,7 @@ import 'board.dart';
 import 'entry_page.dart';
 import 'event_dialog.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 /// Wunsch, den Kalender an einem Tag zu öffnen (z. B. vom Widget „Heute“). Die Shell hört darauf.
 final calendarRequest = ValueNotifier<DateTime?>(null);
@@ -62,7 +63,7 @@ class _CalendarPageState extends State<CalendarPage> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          DateFormat('MMMM yyyy').format(month),
+          DateFormat(tr('MMMM yyyy')).format(month),
           style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
         ),
         Row(
@@ -70,22 +71,22 @@ class _CalendarPageState extends State<CalendarPage> {
           children: [
             if (store.feeds.isNotEmpty)
               IconButton(
-                tooltip: 'Abonnierte Kalender aktualisieren',
+                tooltip: tr('Abonnierte Kalender aktualisieren'),
                 onPressed: store.refreshing ? null : store.refreshFeeds,
                 icon: store.refreshing
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.sync),
               ),
             IconButton.outlined(
-              tooltip: 'Vorheriger Monat',
+              tooltip: tr('Vorheriger Monat'),
               onPressed: () => _shift(-1),
               icon: const Icon(Icons.chevron_left),
             ),
             const SizedBox(width: 6),
-            OutlinedButton(onPressed: _today, child: const Text('Heute')),
+            OutlinedButton(onPressed: _today, child: Text(tr('Heute'))),
             const SizedBox(width: 6),
             IconButton.outlined(
-              tooltip: 'Nächster Monat',
+              tooltip: tr('Nächster Monat'),
               onPressed: () => _shift(1),
               icon: const Icon(Icons.chevron_right),
             ),
@@ -98,11 +99,11 @@ class _CalendarPageState extends State<CalendarPage> {
       spacing: 14,
       runSpacing: 6,
       children: [
-        if (store.showIdeasInCalendar) _legend(p, p.kind(DayItemKind.idea), 'Ideen'),
-        _legend(p, p.kind(DayItemKind.event), 'Termine'),
-        if (store.feeds.isNotEmpty) _legend(p, p.external, 'Abonniert'),
-        _legend(p, p.holiday, 'Feiertage (${store.bundesland})'),
-        _legend(p, p.reminder, 'Erinnerungen'),
+        if (store.showIdeasInCalendar) _legend(p, p.kind(DayItemKind.idea), tr('Ideen')),
+        _legend(p, p.kind(DayItemKind.event), tr('Termine')),
+        if (store.feeds.isNotEmpty) _legend(p, p.external, tr('Abonniert')),
+        _legend(p, p.holiday, tr('Feiertage ({0})', {'0': store.holidayRegion.short})),
+        _legend(p, p.reminder, tr('Erinnerungen')),
       ],
     );
 
@@ -118,7 +119,7 @@ class _CalendarPageState extends State<CalendarPage> {
       backgroundColor: p.ground,
       floatingActionButton: narrow
           ? FloatingActionButton(
-              tooltip: 'Neuer Termin',
+              tooltip: tr('Neuer Termin'),
               onPressed: () => showEventDialog(context, day: selected),
               child: const Icon(Icons.add),
             )
@@ -183,7 +184,7 @@ class _MonthGrid extends StatelessWidget {
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final weeks = ((first.weekday - 1 + daysInMonth) / 7).ceil();
     final now = DateTime.now();
-    const wd = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+    final wd = [tr('Mo'), tr('Di'), tr('Mi'), tr('Do'), tr('Fr'), tr('Sa'), tr('So')];
 
     return Column(
       children: [
@@ -263,7 +264,7 @@ class _DayCell extends StatelessWidget {
     final bg = !inMonth ? p.out : (isHoliday ? p.holidayBg : p.card);
     return Semantics(
       button: true,
-      label: '${DateFormat('d. MMMM').format(date)}, ${items.length} Einträge',
+      label: tr('{0}, {1} Einträge', {'0': DateFormat(tr('d. MMMM')).format(date), '1': items.length}),
       child: Material(
         color: bg,
         shape: RoundedRectangleBorder(
@@ -316,7 +317,7 @@ class _DayCell extends StatelessWidget {
                     if (items.length > 3)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Text('+${items.length - 3} weitere', style: TextStyle(fontSize: 11, color: p.muted)),
+                        child: Text(tr('+{0} weitere', {'0': items.length - 3}), style: TextStyle(fontSize: 11, color: p.muted)),
                       ),
                   ],
                 ],
@@ -367,7 +368,7 @@ class DoneCheck extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return IconButton(
-      tooltip: done ? 'Haken entfernen' : 'Als erledigt abhaken',
+      tooltip: done ? tr('Haken entfernen') : tr('Als erledigt abhaken'),
       visualDensity: VisualDensity.compact,
       onPressed: () => onChanged(!done),
       icon: AnimatedSwitcher(
@@ -400,11 +401,11 @@ class _DayPanel extends StatelessWidget {
     final p = Palette.of(context);
     final items = store.itemsOn(day);
     final kindLabel = {
-      DayItemKind.idea: 'Idee angelegt',
-      DayItemKind.event: 'Termin',
-      DayItemKind.external: 'Abonniert',
-      DayItemKind.holiday: 'Feiertag',
-      DayItemKind.reminder: 'Erinnerung',
+      DayItemKind.idea: tr('Idee angelegt'),
+      DayItemKind.event: tr('Termin'),
+      DayItemKind.external: tr('Abonniert'),
+      DayItemKind.holiday: tr('Feiertag'),
+      DayItemKind.reminder: tr('Erinnerung'),
     };
 
     return Card(
@@ -414,11 +415,11 @@ class _DayPanel extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              DateFormat('EEEE, d. MMMM').format(day),
+              DateFormat(tr('EEEE, d. MMMM')).format(day),
               style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: p.ink),
             ),
             const SizedBox(height: 12),
-            if (items.isEmpty) Text('Nichts an diesem Tag.', style: TextStyle(fontSize: 14, color: p.muted)),
+            if (items.isEmpty) Text(tr('Nichts an diesem Tag.'), style: TextStyle(fontSize: 14, color: p.muted)),
             for (final it in items)
               InkWell(
                 borderRadius: BorderRadius.circular(8),
@@ -470,7 +471,7 @@ class _DayPanel extends StatelessWidget {
                                       message: linkedIdeas(
                                         store,
                                         it,
-                                      ).map((e) => e.title.isEmpty ? 'Ohne Titel' : e.title).join(', '),
+                                      ).map((e) => e.title.isEmpty ? tr('Ohne Titel') : e.title).join(', '),
                                       child: Icon(Icons.lightbulb_outline, size: 16, color: p.kind(DayItemKind.idea)),
                                     ),
                                   ),
@@ -480,15 +481,15 @@ class _DayPanel extends StatelessWidget {
                               [
                                 if (it.time != null)
                                   it.event?.end != null && it.dayCount == 1
-                                      ? '${DateFormat('HH:mm').format(it.time!)} – ${DateFormat('HH:mm').format(it.time!.add(it.event!.duration))} Uhr'
-                                      : '${DateFormat('HH:mm').format(it.time!)} Uhr',
-                                if (it.dayNo > 0) 'Tag ${it.dayNo} von ${it.dayCount}',
-                                if (it.event?.repeat != null) 'Serie',
+                                      ? tr('{0} – {1} Uhr', {'0': DateFormat('HH:mm').format(it.time!), '1': DateFormat('HH:mm').format(it.time!.add(it.event!.duration))})
+                                      : tr('{0} Uhr', {'0': DateFormat('HH:mm').format(it.time!)}),
+                                if (it.dayNo > 0) tr('Tag {0} von {1}', {'0': it.dayNo, '1': it.dayCount}),
+                                if (it.event?.repeat != null) tr('Serie'),
                                 if (it.event != null && it.event!.location.trim().isNotEmpty) it.event!.location.trim(),
                                 it.kind == DayItemKind.external
                                     ? it.external!.feed.name
                                     : (it.kind == DayItemKind.holiday && !it.official
-                                          ? 'Gedenktag'
+                                          ? tr('Gedenktag')
                                           : kindLabel[it.kind]!),
                               ].join(' · '),
                               style: TextStyle(fontSize: 12, color: p.muted),
@@ -505,7 +506,7 @@ class _DayPanel extends StatelessWidget {
             FilledButton.icon(
               onPressed: () => showEventDialog(context, day: day),
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('Termin oder Erinnerung'),
+              label: Text(tr('Termin oder Erinnerung')),
             ),
           ],
         ),
@@ -514,17 +515,17 @@ class _DayPanel extends StatelessWidget {
   }
 }
 
-const reminderOptions = <int?, String>{
-  null: 'Keine Erinnerung',
-  0: 'Zur Startzeit',
-  5: '5 Minuten vorher',
-  15: '15 Minuten vorher',
-  30: '30 Minuten vorher',
-  60: '1 Stunde vorher',
-  120: '2 Stunden vorher',
-  1440: '1 Tag vorher',
-  2880: '2 Tage vorher',
-  10080: '1 Woche vorher',
+final reminderOptions = <int?, String>{
+  null: tr('Keine Erinnerung'),
+  0: tr('Zur Startzeit'),
+  5: tr('5 Minuten vorher'),
+  15: tr('15 Minuten vorher'),
+  30: tr('30 Minuten vorher'),
+  60: tr('1 Stunde vorher'),
+  120: tr('2 Stunden vorher'),
+  1440: tr('1 Tag vorher'),
+  2880: tr('2 Tage vorher'),
+  10080: tr('1 Woche vorher'),
 };
 
 /// Datum eines Termins als Text, z. B. „Fr., 12. Dez. 2026, 10:00 – 11:30 Uhr“ (mit Ende und Serie).
@@ -533,14 +534,14 @@ String eventDateLabel(CalEvent ev) {
   if (ev.end != null) {
     final sameDay = ev.dayCount == 1;
     if (ev.allDay) {
-      if (!sameDay) buf.write(' bis ${DateFormat('EE, d. MMM yyyy').format(ev.end!)}');
+      if (!sameDay) buf.write(tr(' bis {0}', {'0': DateFormat(tr('EE, d. MMM yyyy')).format(ev.end!)}));
     } else if (sameDay) {
       final s = buf.toString();
       buf
         ..clear()
-        ..write('${s.substring(0, s.length - 4)} – ${DateFormat('HH:mm').format(ev.end!)} Uhr');
+        ..write(tr('{0} – {1} Uhr', {'0': s.substring(0, s.length - 4), '1': DateFormat('HH:mm').format(ev.end!)}));
     } else {
-      buf.write(' bis ${DateFormat('EE, d. MMM, HH:mm').format(ev.end!)} Uhr');
+      buf.write(tr(' bis {0} Uhr', {'0': DateFormat(tr('EE, d. MMM, HH:mm')).format(ev.end!)}));
     }
   }
   if (ev.repeat != null) buf.write(' · ${describeRepeat(ev.repeat!, ev.start)}');
@@ -548,7 +549,7 @@ String eventDateLabel(CalEvent ev) {
 }
 
 String dateLabel(DateTime start, bool allDay) =>
-    allDay ? DateFormat('EE, d. MMM yyyy').format(start) : '${DateFormat('EE, d. MMM yyyy, HH:mm').format(start)} Uhr';
+    allDay ? DateFormat(tr('EE, d. MMM yyyy')).format(start) : '${DateFormat(tr('EE, d. MMM yyyy, HH:mm')).format(start)} Uhr';
 
 /// Ein Termin aus einem Abo (z. B. Google): nur ansehen und mit Ideen verknüpfen.
 /// Die Verknüpfung wird in der Idee gespeichert.
@@ -574,21 +575,21 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Verknüpfte Ideen',
+                  tr('Verknüpfte Ideen'),
                   style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
                 ),
                 const SizedBox(height: 4),
-                if (linked.isEmpty) Text('Noch keine.', style: TextStyle(fontSize: 13, color: p.muted)),
+                if (linked.isEmpty) Text(tr('Noch keine.'), style: TextStyle(fontSize: 13, color: p.muted)),
                 for (final e in linked)
                   ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.lightbulb_outline, size: 20, color: p.kind(DayItemKind.idea)),
-                    title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                    title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(store.category(e.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
                     onTap: () => openEntry(ctx, e),
                     trailing: IconButton(
-                      tooltip: 'Verknüpfung entfernen',
+                      tooltip: tr('Verknüpfung entfernen'),
                       icon: const Icon(Icons.close, size: 18),
                       onPressed: () => store.unlinkExternal(x.key, e),
                     ),
@@ -597,7 +598,7 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
                   alignment: Alignment.centerLeft,
                   child: TextButton.icon(
                     icon: const Icon(Icons.add_link, size: 18),
-                    label: const Text('Idee verknüpfen'),
+                    label: Text(tr('Idee verknüpfen')),
                     onPressed: () async {
                       final e = await showDialog<Entry>(
                         context: ctx,
@@ -611,7 +612,7 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
             ),
           ),
         ),
-        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Schließen'))],
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Schließen')))],
       );
     },
   );

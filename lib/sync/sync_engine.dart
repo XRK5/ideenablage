@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import '../i18n.dart';
 
 /// Datei auf der Gegenseite (Dropbox). [path] beginnt mit '/', so wie Dropbox ihn anzeigt.
 class RemoteFile {
@@ -44,11 +45,11 @@ class SyncResult {
 
   @override
   String toString() {
-    if (nothingChanged) return 'Alles aktuell';
+    if (nothingChanged) return tr('Alles aktuell');
     final parts = <String>[
-      if (uploaded > 0) '$uploaded hochgeladen',
-      if (downloaded > 0) '$downloaded heruntergeladen',
-      if (deletedLocal + deletedRemote > 0) '${deletedLocal + deletedRemote} gelöscht',
+      if (uploaded > 0) tr('{0} hochgeladen', {'0': uploaded}),
+      if (downloaded > 0) tr('{0} heruntergeladen', {'0': downloaded}),
+      if (deletedLocal + deletedRemote > 0) tr('{0} gelöscht', {'0': deletedLocal + deletedRemote}),
     ];
     return parts.join(', ');
   }

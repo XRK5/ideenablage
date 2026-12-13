@@ -16,6 +16,7 @@ import '../storyboard_model.dart';
 import 'board.dart';
 import 'entry_page.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 /// Wunsch, ein bestimmtes Board zu zeigen (z. B. aus dem Rückverweis in einer Idee). Die Shell hört darauf.
 final storyboardRequest = ValueNotifier<String?>(null);
@@ -274,7 +275,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Future<void> _jumpTo(String boardId, String? cardId) async {
     final store = AppScope.of(context);
     if (store.board(boardId) == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dieses Board gibt es nicht mehr.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Dieses Board gibt es nicht mehr.'))));
       return;
     }
     pendingFocus = cardId;
@@ -758,7 +759,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Future<void> _addNote(Board b) async {
     final store = AppScope.of(context);
     final c = _center;
-    final card = BoardCard(id: store.newId(), kind: CardKind.note, text: 'Neue Notiz', x: snapToGrid(c.dx - 95), y: snapToGrid(c.dy - 48));
+    final card = BoardCard(id: store.newId(), kind: CardKind.note, text: tr('Neue Notiz'), x: snapToGrid(c.dx - 95), y: snapToGrid(c.dy - 48));
     setState(() {
       b.cards.add(card);
       _clearSelection();
@@ -773,7 +774,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Future<void> _addBranch(Board b) async {
     final store = AppScope.of(context);
     final from = sel.length == 1 ? b.card(sel.first) : null;
-    final suggestion = from == null ? 'Abzweig aus ${b.name}' : 'Abzweig: ${cardLabel(store, b, from)}';
+    final suggestion = from == null ? tr('Abzweig aus {0}', {'0': b.name}) : tr('Abzweig: {0}', {'0': cardLabel(store, b, from)});
     final choice = await showDialog<_BranchChoice>(
       context: context,
       builder: (_) => _BranchDialog(board: b, suggestion: suggestion),
@@ -815,7 +816,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Abzweig nach „${target.name}“ angelegt. Doppelklick auf die Karte öffnet das Board.'),
+        content: Text(tr('Abzweig nach „{0}“ angelegt. Doppelklick öffnet das Board.', {'0': target.name})),
       ));
     }
   }
@@ -1032,14 +1033,14 @@ class _StoryboardPageState extends State<StoryboardPage> {
             segments: [
               ButtonSegment(
                 value: _View.board,
-                tooltip: wide ? null : 'Board',
-                label: wide ? const Text('Board') : null,
+                tooltip: wide ? null : tr('Board'),
+                label: wide ? Text(tr('Board')) : null,
                 icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
               ),
               ButtonSegment(
                 value: _View.timeline,
-                tooltip: wide ? null : 'Zeitleiste',
-                label: wide ? const Text('Zeitleiste') : null,
+                tooltip: wide ? null : tr('Zeitleiste'),
+                label: wide ? Text(tr('Zeitleiste')) : null,
                 icon: const Icon(Icons.view_timeline_outlined, size: 18),
               ),
             ],
@@ -1052,11 +1053,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
           ),
           if (isBoard && !wide) ..._compactTools(b, p),
           if (isBoard && wide) ...[
-            OutlinedButton.icon(onPressed: () => _addIdeas(b), icon: const Icon(Icons.add, size: 18), label: const Text('Idee')),
+            OutlinedButton.icon(onPressed: () => _addIdeas(b), icon: const Icon(Icons.add, size: 18), label: Text(tr('Idee'))),
             OutlinedButton.icon(
               onPressed: () => _addNote(b),
               icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
-              label: const Text('Notiz'),
+              label: Text(tr('Notiz')),
             ),
             connect
                 ? FilledButton.icon(
@@ -1065,7 +1066,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
                       from = null;
                     }),
                     icon: const Icon(Icons.check, size: 18),
-                    label: const Text('Verbinden beenden'),
+                    label: Text(tr('Verbinden beenden')),
                   )
                 : OutlinedButton.icon(
                     onPressed: () => setState(() {
@@ -1073,30 +1074,30 @@ class _StoryboardPageState extends State<StoryboardPage> {
                       _clearSelection();
                     }),
                     icon: const Icon(Icons.timeline, size: 18),
-                    label: const Text('Verbinden'),
+                    label: Text(tr('Verbinden')),
                   ),
             OutlinedButton.icon(
               onPressed: sel.length >= 2 ? () => _makeGroup(b) : null,
               icon: const Icon(Icons.crop_free, size: 18),
-              label: const Text('Umranden'),
+              label: Text(tr('Umranden')),
             ),
             OutlinedButton.icon(
               onPressed: () => _addGroup(b),
               icon: const Icon(Icons.add_box_outlined, size: 18),
-              label: const Text('Abschnitt'),
+              label: Text(tr('Abschnitt')),
             ),
             OutlinedButton.icon(
               onPressed: () => _addBranch(b),
               icon: const Icon(Icons.call_split, size: 18),
-              label: const Text('Abzweig'),
+              label: Text(tr('Abzweig')),
             ),
             OutlinedButton.icon(
               onPressed: store.boards.length > 1 ? () => _addReturn(b) : null,
               icon: const Icon(Icons.u_turn_left, size: 18),
-              label: const Text('Rückkehr'),
+              label: Text(tr('Rückkehr')),
             ),
             IconButton(
-              tooltip: multi ? 'Mehrfachauswahl aus' : 'Mehrere Karten auswählen (am PC auch mit Umschalt)',
+              tooltip: multi ? tr('Mehrfachauswahl aus') : tr('Mehrere Karten auswählen (am PC auch mit Umschalt)'),
               isSelected: multi,
               onPressed: () => setState(() => multi = !multi),
               icon: const Icon(Icons.library_add_check_outlined),
@@ -1107,7 +1108,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(tooltip: 'Verkleinern', onPressed: () => _zoomBy(1 / 1.2), icon: const Icon(Icons.remove)),
+                IconButton(tooltip: tr('Verkleinern'), onPressed: () => _zoomBy(1 / 1.2), icon: const Icon(Icons.remove)),
                 SizedBox(
                   width: 48,
                   child: ValueListenableBuilder(
@@ -1119,8 +1120,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     ),
                   ),
                 ),
-                IconButton(tooltip: 'Vergrößern', onPressed: () => _zoomBy(1.2), icon: const Icon(Icons.add)),
-                IconButton(tooltip: 'Alles zeigen', onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
+                IconButton(tooltip: tr('Vergrößern'), onPressed: () => _zoomBy(1.2), icon: const Icon(Icons.add)),
+                IconButton(tooltip: tr('Alles zeigen'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
               ],
             ),
           ],
@@ -1131,11 +1132,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   /// Handy: nur Symbole, Farbe als Knopf mit Auswahl, Zoomen mit zwei Fingern.
   List<Widget> _compactTools(Board b, Palette p) => [
-    IconButton.outlined(tooltip: 'Idee hinzufügen', onPressed: () => _addIdeas(b), icon: const Icon(Icons.add)),
-    IconButton.outlined(tooltip: 'Notiz hinzufügen', onPressed: () => _addNote(b), icon: const Icon(Icons.sticky_note_2_outlined)),
+    IconButton.outlined(tooltip: tr('Idee hinzufügen'), onPressed: () => _addIdeas(b), icon: const Icon(Icons.add)),
+    IconButton.outlined(tooltip: tr('Notiz hinzufügen'), onPressed: () => _addNote(b), icon: const Icon(Icons.sticky_note_2_outlined)),
     connect
         ? IconButton.filled(
-            tooltip: 'Verbinden beenden',
+            tooltip: tr('Verbinden beenden'),
             onPressed: () => setState(() {
               connect = false;
               from = null;
@@ -1143,7 +1144,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
             icon: const Icon(Icons.check),
           )
         : IconButton.outlined(
-            tooltip: 'Verbinden',
+            tooltip: tr('Verbinden'),
             onPressed: () => setState(() {
               connect = true;
               _clearSelection();
@@ -1151,14 +1152,14 @@ class _StoryboardPageState extends State<StoryboardPage> {
             icon: const Icon(Icons.timeline),
           ),
     IconButton(
-      tooltip: multi ? 'Mehrfachauswahl aus' : 'Mehrere Karten auswählen',
+      tooltip: multi ? tr('Mehrfachauswahl aus') : tr('Mehrere Karten auswählen'),
       isSelected: multi,
       onPressed: () => setState(() => multi = !multi),
       icon: const Icon(Icons.library_add_check_outlined),
       selectedIcon: Icon(Icons.library_add_check, color: p.accent),
     ),
     PopupMenuButton<String>(
-      tooltip: 'Mehr',
+      tooltip: tr('Mehr'),
       icon: const Icon(Icons.more_horiz),
       onSelected: (v) => switch (v) {
         'group' => _makeGroup(b),
@@ -1171,29 +1172,29 @@ class _StoryboardPageState extends State<StoryboardPage> {
         PopupMenuItem(
           value: 'group',
           enabled: sel.length >= 2,
-          child: const ListTile(leading: Icon(Icons.crop_free), title: Text('Umranden'), contentPadding: EdgeInsets.zero),
+          child: ListTile(leading: Icon(Icons.crop_free), title: Text(tr('Umranden')), contentPadding: EdgeInsets.zero),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'section',
-          child: ListTile(leading: Icon(Icons.add_box_outlined), title: Text('Leeren Abschnitt anlegen'), contentPadding: EdgeInsets.zero),
+          child: ListTile(leading: Icon(Icons.add_box_outlined), title: Text(tr('Leeren Abschnitt anlegen')), contentPadding: EdgeInsets.zero),
         ),
-        const PopupMenuItem(
+        PopupMenuItem(
           value: 'branch',
-          child: ListTile(leading: Icon(Icons.call_split), title: Text('Abzweig in ein anderes Board'), contentPadding: EdgeInsets.zero),
+          child: ListTile(leading: Icon(Icons.call_split), title: Text(tr('Abzweig in ein anderes Board')), contentPadding: EdgeInsets.zero),
         ),
         PopupMenuItem(
           value: 'back',
           enabled: AppScope.of(context).boards.length > 1,
-          child: const ListTile(leading: Icon(Icons.u_turn_left), title: Text('Rückkehr-Punkt'), contentPadding: EdgeInsets.zero),
+          child: ListTile(leading: Icon(Icons.u_turn_left), title: Text(tr('Rückkehr-Punkt')), contentPadding: EdgeInsets.zero),
         ),
       ],
     ),
     IconButton(
-      tooltip: 'Farbe für neue Linien und Abschnitte',
+      tooltip: tr('Farbe für neue Linien und Abschnitte'),
       onPressed: () => showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('Farbe'),
+          title: Text(tr('Farbe')),
           content: _Swatches(
             selected: color,
             onPick: (c) {
@@ -1214,24 +1215,24 @@ class _StoryboardPageState extends State<StoryboardPage> {
         ),
       ),
     ),
-    IconButton(tooltip: 'Alles zeigen', onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
+    IconButton(tooltip: tr('Alles zeigen'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
   ];
 
   String _hint(Board b) {
     final resistG = resist == null ? null : b.group(resist!);
     return resistG != null
-        ? 'Weiter ziehen, um die Karte aus „${resistG.title}“ herauszunehmen.'
+        ? tr('Weiter ziehen nimmt die Karte aus „{0}“.', {'0': resistG.title})
         : connect
-        ? (from == null ? 'Verbinden: erste Karte antippen.' : 'Jetzt die zweite Karte antippen.')
+        ? (from == null ? tr('Verbinden: erste Karte antippen.') : tr('Jetzt die zweite Karte antippen.'))
         : sel.length > 1
-        ? '${sel.length} Karten markiert: „Umranden“ fasst sie zu einem Abschnitt zusammen.'
+        ? tr('{0} Karten markiert: „Umranden“ macht einen Abschnitt daraus.', {'0': sel.length})
         : b.cards.isEmpty && b.groups.isEmpty
-        ? 'Leg mit „Idee“ oder „Notiz“ die ersten Karten an.'
+        ? tr('Leg mit „Idee“ oder „Notiz“ die ersten Karten an.')
         : canvasSize.width < 600
         ? (sel.length == 1
-            ? 'Ziehen verschiebt · Punkt unten rechts ändert die Größe · Doppeltipp bearbeitet'
-            : 'Karte halten + ziehen verschiebt · Doppeltipp auf freie Fläche: neue Idee · zwei Finger zoomen')
-        : 'Ziehen verschiebt · Doppelklick auf freie Fläche: neue Idee · Punkt unten rechts: Größe · Mausrad zoomt';
+            ? tr('Ziehen: verschieben · Punkt rechts unten: Größe · Doppeltipp: bearbeiten')
+            : tr('Halten + ziehen: verschieben · Doppeltipp: neue Idee · zwei Finger: zoomen'))
+        : tr('Ziehen: verschieben · Doppelklick: neue Idee · Punkt rechts unten: Größe · Mausrad: zoomen');
   }
 
   Widget _canvas(Board b, AppStore store, Palette p, bool wide) {
@@ -1319,7 +1320,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     bottom: 12,
                     child: FloatingActionButton.small(
                       heroTag: null,
-                      tooltip: 'Karte bearbeiten',
+                      tooltip: tr('Karte bearbeiten'),
                       onPressed: () => setState(() => panelOpen = true),
                       child: const Icon(Icons.edit_outlined),
                     ),
@@ -1509,9 +1510,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (sel.length > 1) {
       return _PanelFrame(
         children: [
-          Text('${sel.length} Karten markiert', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
-          FilledButton.icon(onPressed: () => _makeGroup(b), icon: const Icon(Icons.crop_free), label: const Text('Umranden')),
-          OutlinedButton(onPressed: () => _deleteSelection(b), child: const Text('Alle vom Board nehmen')),
+          Text(tr('{0} Karten markiert', {'0': sel.length}), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+          FilledButton.icon(onPressed: () => _makeGroup(b), icon: const Icon(Icons.crop_free), label: Text(tr('Umranden'))),
+          OutlinedButton(onPressed: () => _deleteSelection(b), child: Text(tr('Alle vom Board nehmen'))),
         ],
       );
     }
@@ -1580,14 +1581,14 @@ class _BoardMenu extends StatelessWidget {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     return PopupMenuButton<String>(
-      tooltip: 'Board wechseln',
+      tooltip: tr('Board wechseln'),
       onSelected: (v) async {
         switch (v) {
           case '+new':
             final id = await showNewBoardDialog(context);
             if (id != null) onBoard(id);
           case '+rename':
-            final name = await _askName(context, 'Board umbenennen', board.name);
+            final name = await _askName(context, tr('Board umbenennen'), board.name);
             if (name != null && name.trim().isNotEmpty) {
               board.name = name.trim();
               await store.saveBoard(board);
@@ -1596,11 +1597,11 @@ class _BoardMenu extends StatelessWidget {
             final ok = await showDialog<bool>(
               context: context,
               builder: (c) => AlertDialog(
-                title: Text('„${board.name}“ löschen?'),
-                content: const Text('Das Board mit seinen Linien und Abschnitten wird gelöscht. Die Ideen selbst bleiben erhalten.'),
+                title: Text(tr('„{0}“ löschen?', {'0': board.name})),
+                content: Text(tr('Linien und Abschnitte werden gelöscht, die Ideen bleiben.')),
                 actions: [
-                  TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-                  FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+                  TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
                 ],
               ),
             );
@@ -1625,9 +1626,9 @@ class _BoardMenu extends StatelessWidget {
             ),
           ),
         const PopupMenuDivider(),
-        const PopupMenuItem(value: '+new', child: Text('Neues Board …')),
-        const PopupMenuItem(value: '+rename', child: Text('Umbenennen …')),
-        const PopupMenuItem(value: '+delete', child: Text('Board löschen …')),
+        PopupMenuItem(value: '+new', child: Text(tr('Neues Board …'))),
+        PopupMenuItem(value: '+rename', child: Text(tr('Umbenennen …'))),
+        PopupMenuItem(value: '+delete', child: Text(tr('Board löschen …'))),
       ],
       child: Padding(
         padding: const EdgeInsets.only(right: 8),
@@ -1659,12 +1660,12 @@ Future<String?> _askName(BuildContext context, String title, String initial) {
       content: TextField(
         controller: ctrl,
         autofocus: true,
-        decoration: const InputDecoration(labelText: 'Name'),
+        decoration: InputDecoration(labelText: tr('Name')),
         onSubmitted: (v) => Navigator.pop(c, v),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
-        FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Speichern')),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Abbrechen'))),
+        FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(tr('Speichern'))),
       ],
     ),
   );
@@ -1673,7 +1674,7 @@ Future<String?> _askName(BuildContext context, String title, String initial) {
 /// „Neues Board“ mit Name und Vorlage. Gibt die ID des neuen Boards zurück.
 Future<String?> showNewBoardDialog(BuildContext context) async {
   final store = AppScope.of(context);
-  final ctrl = TextEditingController(text: store.boards.isEmpty ? 'Hauptstory' : '');
+  final ctrl = TextEditingController(text: store.boards.isEmpty ? tr('Hauptstory') : '');
   var tpl = BoardTemplate.threeActs;
   final ok = await showDialog<bool>(
     context: context,
@@ -1681,7 +1682,7 @@ Future<String?> showNewBoardDialog(BuildContext context) async {
       builder: (c, setLocal) {
         final p = Palette.of(c);
         return AlertDialog(
-          title: const Text('Neues Board'),
+          title: Text(tr('Neues Board')),
           content: SizedBox(
             width: 520,
             child: SingleChildScrollView(
@@ -1692,10 +1693,10 @@ Future<String?> showNewBoardDialog(BuildContext context) async {
                   TextField(
                     controller: ctrl,
                     autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Name', hintText: 'z. B. Hauptstory'),
+                    decoration: InputDecoration(labelText: tr('Name'), hintText: tr('z. B. Hauptstory')),
                   ),
                   const SizedBox(height: 16),
-                  Text('Vorlage', style: TextStyle(fontSize: 13, color: p.muted)),
+                  Text(tr('Vorlage'), style: TextStyle(fontSize: 13, color: p.muted)),
                   const SizedBox(height: 8),
                   for (final t in BoardTemplate.values)
                     Padding(
@@ -1752,8 +1753,8 @@ Future<String?> showNewBoardDialog(BuildContext context) async {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Anlegen')),
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Anlegen'))),
           ],
         );
       },
@@ -1784,12 +1785,12 @@ class _EmptyBoards extends StatelessWidget {
                 Icon(Icons.dashboard_customize_outlined, size: 48, color: p.accent),
                 const SizedBox(height: 12),
                 Text(
-                  'Storyboard',
+                  tr('Storyboard'),
                   style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: p.ink),
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Leg Ideen als Karten auf eine freie Fläche, verbinde sie mit farbigen Linien und fasse Szenen in Abschnitten zusammen.',
+                  tr('Lege Ideen als Karten ab, verbinde sie mit Linien und fasse Szenen in Abschnitten zusammen.'),
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 15, color: p.muted),
                 ),
@@ -1800,7 +1801,7 @@ class _EmptyBoards extends StatelessWidget {
                     if (id != null) onCreated(id);
                   },
                   icon: const Icon(Icons.add),
-                  label: const Text('Erstes Board anlegen'),
+                  label: Text(tr('Erstes Board anlegen')),
                 ),
               ],
             ),
@@ -1998,9 +1999,9 @@ class _CardView extends StatelessWidget {
       );
     } else if (jump) {
       final (icon, kindLabel, sub) = switch (c.kind) {
-        CardKind.branch => (Icons.call_split, 'Abzweig', _branchInfo(store)),
-        CardKind.entry => (Icons.login, 'Einstieg', 'kommt von ${jumpTargetLabel(store, c)}'),
-        _ => (Icons.u_turn_left, 'Rückkehr', 'zurück zu ${jumpTargetLabel(store, c)}'),
+        CardKind.branch => (Icons.call_split, tr('Abzweig'), _branchInfo(store)),
+        CardKind.entry => (Icons.login, tr('Einstieg'), 'kommt von ${jumpTargetLabel(store, c)}'),
+        _ => (Icons.u_turn_left, tr('Rückkehr'), tr('zurück zu {0}', {'0': jumpTargetLabel(store, c)})),
       };
       body = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2014,7 +2015,7 @@ class _CardView extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           if (c.kind == CardKind.branch)
-            Text(title.replaceFirst('Abzweig: ', ''),
+            Text(title.replaceFirst(tr('Abzweig: '), ''),
                 maxLines: 2, overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, height: 1.25, color: p.ink)),
           Expanded(
@@ -2031,7 +2032,7 @@ class _CardView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Notiz',
+            tr('Notiz'),
             style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: noteInk.withValues(alpha: .75)),
           ),
           const SizedBox(height: 4),
@@ -2046,7 +2047,7 @@ class _CardView extends StatelessWidget {
       );
     } else if (missing) {
       body = Center(
-        child: Text('Idee wurde gelöscht', style: TextStyle(fontSize: 13, color: p.muted)),
+        child: Text(tr('Idee wurde gelöscht'), style: TextStyle(fontSize: 13, color: p.muted)),
       );
     } else {
       final cat = store.category(entry!.categoryId);
@@ -2128,7 +2129,7 @@ class _CardView extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: jumpBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: green)),
                 child: Text(
-                  '↩ Rückkehr aus ${returns.map((n) => '„$n“').join(', ')}',
+                  tr('↩ Rückkehr aus {0}', {'0': returns.map((n) => '„$n“').join(', ')}),
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: green),
                 ),
               ),
@@ -2157,26 +2158,26 @@ class _CardView extends StatelessWidget {
     switch (c.kind) {
       case CardKind.idea:
         final e = c.entryId == null ? null : store.entry(c.entryId!);
-        if (e == null || e.deleted) return 'Idee wurde gelöscht';
-        return e.title.isEmpty ? 'Ohne Titel' : e.title;
+        if (e == null || e.deleted) return tr('Idee wurde gelöscht');
+        return e.title.isEmpty ? tr('Ohne Titel') : e.title;
       case CardKind.note:
-        return c.text.trim().isEmpty ? 'Notiz' : c.text.trim().split('\n').first;
+        return c.text.trim().isEmpty ? tr('Notiz') : c.text.trim().split('\n').first;
       case CardKind.branch:
-        return 'Abzweig: ${store.board(c.targetBoardId ?? '')?.name ?? 'Board gibt es nicht mehr'}';
+        return tr('Abzweig: {0}', {'0': store.board(c.targetBoardId ?? '')?.name ?? tr('Board gibt es nicht mehr')});
       case CardKind.entry:
-        return 'Einstieg';
+        return tr('Einstieg');
       case CardKind.back:
-        return 'Rückkehr';
+        return tr('Rückkehr');
     }
   }
 
   String _branchInfo(AppStore store) {
     final tb = card.targetBoardId == null ? null : store.board(card.targetBoardId!);
-    if (tb == null) return 'Das Board gibt es nicht mehr.';
+    if (tb == null) return tr('Das Board gibt es nicht mehr.');
     final n = tb.cards.where((x) => !x.isJump).length;
     final backs = tb.cards.where((x) => x.kind == CardKind.back).toList();
-    final back = backs.isEmpty ? '' : ' · zurück bei ${backs.map((x) => '„${jumpTargetLabel(store, x).split(' › ').last}“').join(', ')}';
-    return '$n ${n == 1 ? 'Karte' : 'Karten'}$back';
+    final back = backs.isEmpty ? '' : tr(' · zurück bei {0}', {'0': backs.map((x) => '„${jumpTargetLabel(store, x).split(' › ').last}“').join(', ')});
+    return '${countLabel(n, tr('1 Karte'), tr('{n} Karten'))}$back';
   }
 }
 
@@ -2352,8 +2353,8 @@ class _SaveButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tip = dirty
-        ? 'Speichern und abgleichen (Strg+S). Beim Verlassen des Storyboards wird automatisch gespeichert.'
-        : 'Alles gespeichert';
+        ? tr('Speichern und abgleichen (Strg+S). Beim Verlassen wird automatisch gespeichert.')
+        : tr('Alles gespeichert');
     if (compact) {
       return dirty
           ? IconButton.filled(tooltip: tip, onPressed: onSave, icon: const Icon(Icons.save_outlined))
@@ -2362,8 +2363,8 @@ class _SaveButton extends StatelessWidget {
     return Tooltip(
       message: tip,
       child: dirty
-          ? FilledButton.icon(onPressed: onSave, icon: const Icon(Icons.save_outlined, size: 18), label: const Text('Speichern'))
-          : OutlinedButton.icon(onPressed: null, icon: const Icon(Icons.check, size: 18), label: const Text('Gespeichert')),
+          ? FilledButton.icon(onPressed: onSave, icon: const Icon(Icons.save_outlined, size: 18), label: Text(tr('Speichern')))
+          : OutlinedButton.icon(onPressed: null, icon: const Icon(Icons.check, size: 18), label: Text(tr('Gespeichert'))),
     );
   }
 }
@@ -2454,14 +2455,14 @@ class _CardPanelState extends State<_CardPanel> {
       return _PanelFrame(
         children: [
           Text(
-            'Notizkarte',
+            tr('Notizkarte'),
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.ink),
           ),
           TextField(
             controller: text,
             minLines: 3,
             maxLines: 8,
-            decoration: const InputDecoration(labelText: 'Text'),
+            decoration: InputDecoration(labelText: tr('Text')),
             onChanged: (v) {
               c.text = v;
               store.touchBoard(widget.board);
@@ -2474,33 +2475,33 @@ class _CardPanelState extends State<_CardPanel> {
               if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('„${e.title}“ ist jetzt eine Idee in „${store.category(e.categoryId)?.name ?? 'Worldbuilding'}“.'),
+                    content: Text(tr('„{0}“ ist jetzt eine Idee in „{1}“.', {'0': e.title, '1': store.category(e.categoryId)?.name ?? ''})),
                   ),
                 );
               }
               widget.onChanged();
             },
             icon: const Icon(Icons.lightbulb_outline),
-            label: const Text('In Idee umwandeln'),
+            label: Text(tr('In Idee umwandeln')),
           ),
           Text(
-            'Erste Zeile wird zum Titel, der Rest zum Text. Die Karte bleibt an ihrer Stelle.',
+            tr('Erste Zeile wird Titel, der Rest Text.'),
             style: TextStyle(fontSize: 12, color: p.muted),
           ),
-          OutlinedButton(onPressed: widget.onRemove, child: const Text('Vom Board nehmen')),
+          OutlinedButton(onPressed: widget.onRemove, child: Text(tr('Vom Board nehmen'))),
         ],
       );
     }
     if (c.isJump) {
       final kind = switch (c.kind) {
-        CardKind.branch => 'Abzweig',
-        CardKind.entry => 'Einstieg',
-        _ => 'Rückkehr',
+        CardKind.branch => tr('Abzweig'),
+        CardKind.entry => tr('Einstieg'),
+        _ => tr('Rückkehr'),
       };
       final explain = switch (c.kind) {
-        CardKind.branch => 'Hier zweigt die Geschichte in ein eigenes Board ab.',
-        CardKind.entry => 'Hier beginnt dieses Board. Die Karte führt zurück zum Abzweig.',
-        _ => 'Hier führt die Geschichte zurück in ein anderes Board.',
+        CardKind.branch => tr('Hier zweigt die Geschichte in ein eigenes Board ab.'),
+        CardKind.entry => tr('Hier beginnt dieses Board. Die Karte führt zurück zum Abzweig.'),
+        _ => tr('Hier führt die Geschichte zurück in ein anderes Board.'),
       };
       final tb = c.targetBoardId == null ? null : store.board(c.targetBoardId!);
       return _PanelFrame(
@@ -2510,14 +2511,14 @@ class _CardPanelState extends State<_CardPanel> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: p.ground, borderRadius: BorderRadius.circular(10)),
-            child: Text(c.kind == CardKind.branch ? (tb?.name ?? 'Board gibt es nicht mehr') : jumpTargetLabel(store, c),
+            child: Text(c.kind == CardKind.branch ? (tb?.name ?? tr('Board gibt es nicht mehr')) : jumpTargetLabel(store, c),
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink)),
           ),
           TextField(
             controller: text,
             minLines: 1,
             maxLines: 4,
-            decoration: const InputDecoration(labelText: 'Beschriftung (optional)', hintText: 'z. B. Wenn der Held der Händlerin folgt'),
+            decoration: InputDecoration(labelText: tr('Beschriftung (optional)'), hintText: tr('z. B. Wenn der Held der Händlerin folgt')),
             onChanged: (v) {
               c.text = v;
               store.touchBoard(widget.board);
@@ -2527,7 +2528,7 @@ class _CardPanelState extends State<_CardPanel> {
           FilledButton.icon(
             onPressed: tb == null ? null : () => widget.onJump?.call(tb.id, c.targetCardId),
             icon: const Icon(Icons.arrow_forward),
-            label: Text(c.kind == CardKind.branch ? 'Board öffnen' : 'Dorthin springen'),
+            label: Text(c.kind == CardKind.branch ? tr('Board öffnen') : tr('Dorthin springen')),
           ),
           if (c.kind == CardKind.back)
             OutlinedButton.icon(
@@ -2545,9 +2546,9 @@ class _CardPanelState extends State<_CardPanel> {
                 widget.onChanged();
               },
               icon: const Icon(Icons.edit_location_alt_outlined),
-              label: const Text('Ziel ändern'),
+              label: Text(tr('Ziel ändern')),
             ),
-          OutlinedButton(onPressed: widget.onRemove, child: const Text('Vom Board nehmen')),
+          OutlinedButton(onPressed: widget.onRemove, child: Text(tr('Vom Board nehmen'))),
         ],
       );
     }
@@ -2555,8 +2556,8 @@ class _CardPanelState extends State<_CardPanel> {
     if (e == null || e.deleted) {
       return _PanelFrame(
         children: [
-          Text('Diese Idee wurde gelöscht.', style: TextStyle(fontSize: 15, color: p.muted)),
-          OutlinedButton(onPressed: widget.onRemove, child: const Text('Karte entfernen')),
+          Text(tr('Diese Idee wurde gelöscht.'), style: TextStyle(fontSize: 15, color: p.muted)),
+          OutlinedButton(onPressed: widget.onRemove, child: Text(tr('Karte entfernen'))),
         ],
       );
     }
@@ -2568,10 +2569,10 @@ class _CardPanelState extends State<_CardPanel> {
         Row(
           children: [
             Expanded(
-              child: Text('Idee bearbeiten', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+              child: Text(tr('Idee bearbeiten'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
             ),
             Text(
-              (_debounce?.isActive ?? false) ? 'speichert …' : 'gespeichert',
+              (_debounce?.isActive ?? false) ? tr('speichert …') : 'gespeichert',
               style: TextStyle(fontSize: 12, color: p.muted),
             ),
           ],
@@ -2580,7 +2581,7 @@ class _CardPanelState extends State<_CardPanel> {
           controller: ideaTitle,
           autofocus: widget.focusTitle,
           textInputAction: TextInputAction.next,
-          decoration: const InputDecoration(labelText: 'Titel', isDense: true),
+          decoration: InputDecoration(labelText: tr('Titel'), isDense: true),
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: p.ink),
           onChanged: (_) {
             _ideaChanged();
@@ -2591,7 +2592,7 @@ class _CardPanelState extends State<_CardPanel> {
         DropdownButtonFormField<String>(
           initialValue: cat?.id,
           isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Kategorie', isDense: true),
+          decoration: InputDecoration(labelText: tr('Kategorie'), isDense: true),
           items: [
             for (final c in store.categories)
               DropdownMenuItem(value: c.id, child: CategoryChip(name: c.name, color: p.category(c.color))),
@@ -2607,7 +2608,7 @@ class _CardPanelState extends State<_CardPanel> {
           minLines: dense ? 3 : 5,
           maxLines: dense ? 6 : 12,
           keyboardType: TextInputType.multiline,
-          decoration: const InputDecoration(labelText: 'Text', alignLabelWithHint: true),
+          decoration: InputDecoration(labelText: tr('Text'), alignLabelWithHint: true),
           style: TextStyle(fontSize: 14, height: 1.45, color: p.ink),
           onChanged: (_) {
             _ideaChanged();
@@ -2623,7 +2624,7 @@ class _CardPanelState extends State<_CardPanel> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Liegt auf',
+                  tr('Liegt auf'),
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted),
                 ),
                 const SizedBox(height: 6),
@@ -2647,11 +2648,11 @@ class _CardPanelState extends State<_CardPanel> {
                   if (context.mounted) await openEntry(context, e);
                 },
                 icon: const Icon(Icons.attach_file, size: 18),
-                label: Text(e.files.isEmpty ? 'Dateien & mehr' : 'Dateien (${e.files.length}) & mehr'),
+                label: Text(e.files.isEmpty ? tr('Dateien & mehr') : tr('Dateien ({0}) & mehr', {'0': e.files.length})),
               ),
             ),
             const SizedBox(width: 8),
-            Expanded(child: OutlinedButton(onPressed: widget.onRemove, child: const Text('Vom Board nehmen'))),
+            Expanded(child: OutlinedButton(onPressed: widget.onRemove, child: Text(tr('Vom Board nehmen')))),
           ],
         ),
       ],
@@ -2703,13 +2704,13 @@ class _LinePanelState extends State<_LinePanel> {
     return _PanelFrame(
       children: [
         Text(
-          'Linie',
+          tr('Linie'),
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.ink),
         ),
-        Text('Von „${_name(l.from)}“ zu „${_name(l.to)}“', style: TextStyle(fontSize: 13, color: p.muted)),
+        Text(tr('Von „{0}“ zu „{1}“', {'0': _name(l.from), '1': _name(l.to)}), style: TextStyle(fontSize: 13, color: p.muted)),
         TextField(
           controller: label,
-          decoration: const InputDecoration(labelText: 'Beschriftung', hintText: 'z. B. verrät'),
+          decoration: InputDecoration(labelText: tr('Beschriftung'), hintText: tr('z. B. verrät')),
           onChanged: (v) {
             l.label = v;
             store.touchBoard(widget.board);
@@ -2735,14 +2736,14 @@ class _LinePanelState extends State<_LinePanel> {
         _Swatches(selected: l.color, onPick: (c) => _set(() => l.color = c), size: 34),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Mit Pfeil (Richtung)'),
+          title: Text(tr('Mit Pfeil (Richtung)')),
           value: l.arrow,
           onChanged: (v) => _set(() => l.arrow = v),
         ),
         OutlinedButton(
           onPressed: widget.onRemove,
           style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-          child: const Text('Linie löschen'),
+          child: Text(tr('Linie löschen')),
         ),
       ],
     );
@@ -2789,33 +2790,33 @@ class _GroupPanelState extends State<_GroupPanel> {
     return _PanelFrame(
       children: [
         Text(
-          'Abschnitt',
+          tr('Abschnitt'),
           style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: p.ink),
         ),
         TextField(
           controller: title,
-          decoration: const InputDecoration(labelText: 'Titel'),
+          decoration: InputDecoration(labelText: tr('Titel')),
           onChanged: (v) {
             g.title = v;
             store.touchBoard(widget.board);
             widget.onChanged();
           },
         ),
-        Text('Farbe der Umrandung', style: TextStyle(fontSize: 13, color: p.muted)),
+        Text(tr('Farbe der Umrandung'), style: TextStyle(fontSize: 13, color: p.muted)),
         _Swatches(selected: g.color, onPick: (c) => _set(() => g.color = c), size: 34),
         Text(
-          '${n == 1 ? '1 Karte liegt' : '$n Karten liegen'} darin. Ziehst du den Rahmen, wandern sie mit; der Griff unten rechts ändert die Größe.',
+          tr('{0} darin und wandern mit. Griff rechts unten ändert die Größe.', {'0': n == 1 ? tr('1 Karte liegt') : tr('{n} Karten liegen', {'n': n})}),
           style: TextStyle(fontSize: 13, color: p.muted),
         ),
         OutlinedButton.icon(
           onPressed: () => _set(() => g.collapsed = !g.collapsed),
           icon: Icon(g.collapsed ? Icons.unfold_more : Icons.unfold_less),
-          label: Text(g.collapsed ? 'Aufklappen' : 'Einklappen'),
+          label: Text(g.collapsed ? tr('Aufklappen') : tr('Einklappen')),
         ),
         OutlinedButton(
           onPressed: widget.onRemove,
           style: OutlinedButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-          child: const Text('Umrandung entfernen (Karten bleiben)'),
+          child: Text(tr('Umrandung entfernen (Karten bleiben)')),
         ),
       ],
     );
@@ -2837,7 +2838,7 @@ class _Swatches extends StatelessWidget {
       children: [
         for (final c in categoryColors)
           Semantics(
-            label: 'Farbe',
+            label: tr('Farbe'),
             selected: c == selected,
             button: true,
             child: InkWell(
@@ -2884,7 +2885,7 @@ class _IdeaPickerState extends State<_IdeaPicker> {
         .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
         .toList();
     return AlertDialog(
-      title: const Text('Idee aufs Board legen'),
+      title: Text(tr('Idee aufs Board legen')),
       content: SizedBox(
         width: 440,
         height: 460,
@@ -2895,29 +2896,29 @@ class _IdeaPickerState extends State<_IdeaPicker> {
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
               onPressed: () => Navigator.pop(context, newIdeaChoice),
               icon: const Icon(Icons.add),
-              label: const Text('Neue Idee erstellen'),
+              label: Text(tr('Neue Idee erstellen')),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-              child: Text('Oder eine bestehende Idee auf das Board legen:',
+              child: Text(tr('Oder eine bestehende Idee auf das Board legen:'),
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
             ),
             TextField(
-              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Ideen durchsuchen …'),
+              decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: tr('Ideen durchsuchen …')),
               onChanged: (v) => setState(() => q = v.trim()),
             ),
             const SizedBox(height: 8),
             Expanded(
               child: list.isEmpty
                   ? Center(
-                      child: Text('Keine passende Idee, die noch nicht auf dem Board liegt.', style: TextStyle(color: p.muted)),
+                      child: Text(tr('Keine passende Idee, die noch nicht auf dem Board liegt.'), style: TextStyle(color: p.muted)),
                     )
                   : ListView(
                       children: [
                         for (final e in list)
                           ListTile(
                             leading: Icon(Icons.circle, size: 12, color: p.category(store.category(e.categoryId)?.color ?? 0xFF4F46E5)),
-                            title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title),
+                            title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title),
                             subtitle: e.tags.isEmpty ? null : Text(e.tags.map((t) => '#$t').join(' ')),
                             onTap: () => Navigator.pop(context, e),
                           ),
@@ -2927,7 +2928,7 @@ class _IdeaPickerState extends State<_IdeaPicker> {
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
     );
   }
 }
@@ -2958,12 +2959,12 @@ class _TimelineView extends StatelessWidget {
     final green = p.category(_CardView.jumpGreen.toARGB32());
     Color rowColor(TimelineRow r) => r.isBranch ? green : (r.tag == null ? p.muted : (tagColorOf(context, r.tag!) ?? p.ink));
 
-    String rowTitle(TimelineRow r) => r.isBranch ? r.board!.name : (r.tag == null ? 'Weitere' : '#${r.tag}');
+    String rowTitle(TimelineRow r) => r.isBranch ? r.board!.name : (r.tag == null ? tr('Weitere') : '#${r.tag}');
     String? rowNote(TimelineRow r, int ri) {
-      if (r.from != null) return 'zweigt ab von „${cardLabel(store, b, r.from!)}“';
-      if (r.isBranch) return 'Abzweig-Board';
+      if (r.from != null) return tr('zweigt ab von „{0}“', {'0': cardLabel(store, b, r.from!)});
+      if (r.isBranch) return tr('Abzweig-Board');
       final first = t.cells[ri].indexWhere((c) => c.cards.isNotEmpty);
-      if (first > 0 && t.columns[first].main != null) return 'beginnt in „${t.columns[first].main!.title}“';
+      if (first > 0 && t.columns[first].main != null) return tr('beginnt in „{0}“', {'0': t.columns[first].main!.title});
       return null;
     }
 
@@ -2975,9 +2976,9 @@ class _TimelineView extends StatelessWidget {
           runSpacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('Spuren anzeigen:', style: TextStyle(fontSize: 13, color: p.muted)),
+            Text(tr('Spuren anzeigen:'), style: TextStyle(fontSize: 13, color: p.muted)),
             if (allTags.isEmpty && branchBoards.isEmpty)
-              Text('Noch keine Tags oder Abzweige auf diesem Board.', style: TextStyle(fontSize: 13, color: p.muted)),
+              Text(tr('Noch keine Tags oder Abzweige auf diesem Board.'), style: TextStyle(fontSize: 13, color: p.muted)),
             for (final tag in allTags)
               FilterChip(
                 avatar: TagColorDot(tag: tag, size: 12),
@@ -3007,7 +3008,7 @@ class _TimelineView extends StatelessWidget {
         const SizedBox(height: 16),
         if (b.cards.isEmpty)
           Text(
-            'Noch keine Karten auf diesem Board. Leg im Board Ideen in die Abschnitte, dann erscheinen sie hier.',
+            tr('Noch keine Karten. Lege im Board Ideen in Abschnitte.'),
             style: TextStyle(fontSize: 14, color: p.muted),
           )
         else
@@ -3035,7 +3036,7 @@ class _TimelineView extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(99),
                                 ),
                                 child: Text(
-                                  col.main?.title ?? 'Ohne Abschnitt',
+                                  col.main?.title ?? tr('Ohne Abschnitt'),
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.dark ? Colors.black : Colors.white),
                                 ),
@@ -3044,7 +3045,7 @@ class _TimelineView extends StatelessWidget {
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4, left: 4),
                                   child: Text(
-                                    'mit ${col.groups.skip(1).map((g) => '„${g.title}“').join(', ')}',
+                                    tr('mit {0}', {'0': col.groups.skip(1).map((g) => '„${g.title}“').join(', ')}),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 11, color: p.muted),
@@ -3115,7 +3116,7 @@ class _TimelineView extends StatelessWidget {
                                 if (t.cells[ri][ci].more > 0)
                                   TextButton(
                                     onPressed: () => onJump(row.board!.id, null),
-                                    child: Text('+ ${t.cells[ri][ci].more} weitere im Abzweig-Board'),
+                                    child: Text(tr('+ {0} weitere im Abzweig-Board', {'0': t.cells[ri][ci].more})),
                                   ),
                                 if (t.cells[ri][ci].returnsTo case final back?)
                                   InkWell(
@@ -3128,7 +3129,7 @@ class _TimelineView extends StatelessWidget {
                                         border: Border.all(color: green),
                                       ),
                                       child: Text(
-                                        '↩ zurück zu „${cardLabel(store, b, back)}“',
+                                        tr('↩ zurück zu „{0}“', {'0': cardLabel(store, b, back)}),
                                         style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: green),
                                       ),
                                     ),
@@ -3144,9 +3145,7 @@ class _TimelineView extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         Text(
-          'Spalten = Abschnitte von links nach rechts; Abschnitte, die untereinander liegen, teilen sich eine Spalte. '
-          'Spuren = Tags, die du oben markierst (eine Karte mit zwei markierten Tags steht in beiden), und Abzweig-Boards. '
-          'Ein Klick auf eine Karte zeigt sie im Board.',
+          tr('Spalten = Abschnitte von links nach rechts. Spuren = oben markierte Tags und Abzweig-Boards. Klick auf eine Karte zeigt sie im Board.'),
           style: TextStyle(fontSize: 12, color: p.muted),
         ),
       ],
@@ -3179,7 +3178,7 @@ class _TimelineCard extends StatelessWidget {
     final title = label ??
         (note
             ? card.text.trim().replaceAll('\n', ' ')
-            : (e == null || e.deleted ? 'Idee wurde gelöscht' : (e.title.isEmpty ? 'Ohne Titel' : e.title)));
+            : (e == null || e.deleted ? tr('Idee wurde gelöscht') : (e.title.isEmpty ? tr('Ohne Titel') : e.title)));
     final done = e?.done ?? false;
     final tile = Material(
       color: note ? (p.dark ? const Color(0xFF3A3218) : const Color(0xFFFEF3C7)) : p.card,
@@ -3197,7 +3196,7 @@ class _TimelineCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                note ? 'Notiz' : (cat?.name ?? 'Idee'),
+                note ? tr('Notiz') : (cat?.name ?? tr('Idee')),
                 style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: cat == null ? p.muted : p.category(cat.color)),
               ),
               const SizedBox(height: 2),
@@ -3227,24 +3226,24 @@ String cardLabel(AppStore store, Board b, BoardCard c) {
   switch (c.kind) {
     case CardKind.note:
       final t = c.text.trim().split('\n').first;
-      return t.isEmpty ? 'Notiz' : t;
+      return t.isEmpty ? tr('Notiz') : t;
     case CardKind.idea:
       final e = c.entryId == null ? null : store.entry(c.entryId!);
-      if (e == null || e.deleted) return 'Gelöschte Idee';
-      return e.title.isEmpty ? 'Ohne Titel' : e.title;
+      if (e == null || e.deleted) return tr('Gelöschte Idee');
+      return e.title.isEmpty ? tr('Ohne Titel') : e.title;
     case CardKind.branch:
-      return 'Abzweig: ${store.board(c.targetBoardId ?? '')?.name ?? 'gelöschtes Board'}';
+      return tr('Abzweig: {0}', {'0': store.board(c.targetBoardId ?? '')?.name ?? tr('gelöschtes Board')});
     case CardKind.entry:
-      return 'Einstieg';
+      return tr('Einstieg');
     case CardKind.back:
-      return 'Rückkehr';
+      return tr('Rückkehr');
   }
 }
 
 /// Wohin die Sprungkarte führt, als Text („Board › Karte“).
 String jumpTargetLabel(AppStore store, BoardCard c) {
   final tb = c.targetBoardId == null ? null : store.board(c.targetBoardId!);
-  if (tb == null) return 'Board gibt es nicht mehr';
+  if (tb == null) return tr('Board gibt es nicht mehr');
   final tc = c.targetCardId == null ? null : tb.card(c.targetCardId!);
   return tc == null ? tb.name : '${tb.name} › ${cardLabel(store, tb, tc)}';
 }
@@ -3281,7 +3280,7 @@ class _BranchDialogState extends State<_BranchDialog> {
     final p = Palette.of(context);
     final others = store.boards.where((x) => x.id != widget.board.id).toList();
     return AlertDialog(
-      title: const Text('Abzweig anlegen'),
+      title: Text(tr('Abzweig anlegen')),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -3289,28 +3288,27 @@ class _BranchDialogState extends State<_BranchDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Ein Abzweig führt in ein eigenes Board, z. B. für eine optionale Route. Dort steht eine Einstiegskarte, '
-              'und mit „Rückkehr“ legst du fest, wo die Route wieder ins Hauptboard zurückführt.',
+              tr('Ein Abzweig führt in ein eigenes Board, z. B. für eine optionale Route. Mit „Rückkehr“ legst du fest, wo es zurückgeht.'),
               style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
             ),
             const SizedBox(height: 12),
             SegmentedButton<bool>(
               showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: false, label: Text('Neues Board')),
-                ButtonSegment(value: true, label: Text('Bestehendes Board')),
+              segments: [
+                ButtonSegment(value: false, label: Text(tr('Neues Board'))),
+                ButtonSegment(value: true, label: Text(tr('Bestehendes Board'))),
               ],
               selected: {existing},
               onSelectionChanged: others.isEmpty ? null : (v) => setState(() => existing = v.first),
             ),
             const SizedBox(height: 12),
             if (!existing)
-              TextField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'Name des neuen Boards'))
+              TextField(controller: name, autofocus: true, decoration: InputDecoration(labelText: tr('Name des neuen Boards')))
             else
               DropdownButtonFormField<String>(
                 initialValue: boardId,
                 isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Board'),
+                decoration: InputDecoration(labelText: tr('Board')),
                 items: [for (final x in others) DropdownMenuItem(value: x.id, child: Text(x.name))],
                 onChanged: (v) => setState(() => boardId = v),
               ),
@@ -3318,7 +3316,7 @@ class _BranchDialogState extends State<_BranchDialog> {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen')),
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen'))),
         FilledButton(
           onPressed: existing && boardId == null
               ? null
@@ -3326,7 +3324,7 @@ class _BranchDialogState extends State<_BranchDialog> {
                     context,
                     existing ? _BranchChoice(boardId: boardId) : _BranchChoice(name: name.text.trim().isEmpty ? widget.suggestion : name.text.trim()),
                   ),
-          child: const Text('Anlegen'),
+          child: Text(tr('Anlegen')),
         ),
       ],
     );
@@ -3360,32 +3358,32 @@ class _ReturnDialogState extends State<_ReturnDialog> {
           if (!c.isJump && (q.isEmpty || cardLabel(store, target, c).toLowerCase().contains(q.toLowerCase()))) c,
     ];
     return AlertDialog(
-      title: const Text('Rückkehr-Punkt anlegen'),
+      title: Text(tr('Rückkehr-Punkt anlegen')),
       content: SizedBox(
         width: 440,
         height: 440,
         child: others.isEmpty
-            ? Text('Es gibt noch kein anderes Board.', style: TextStyle(color: p.muted))
+            ? Text(tr('Es gibt noch kein anderes Board.'), style: TextStyle(color: p.muted))
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   DropdownButtonFormField<String>(
                     initialValue: boardId,
                     isExpanded: true,
-                    decoration: const InputDecoration(labelText: 'Zurück in das Board'),
+                    decoration: InputDecoration(labelText: tr('Zurück in das Board')),
                     items: [for (final x in others) DropdownMenuItem(value: x.id, child: Text(x.name))],
                     onChanged: (v) => setState(() => boardId = v),
                   ),
                   const SizedBox(height: 8),
                   TextField(
-                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Karte suchen …', isDense: true),
+                    decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: tr('Karte suchen …'), isDense: true),
                     onChanged: (v) => setState(() => q = v.trim()),
                   ),
                   const SizedBox(height: 6),
-                  Text('An welcher Karte geht es weiter?', style: TextStyle(fontSize: 13, color: p.muted)),
+                  Text(tr('An welcher Karte geht es weiter?'), style: TextStyle(fontSize: 13, color: p.muted)),
                   Expanded(
                     child: cards.isEmpty
-                        ? Center(child: Text('Keine Karten in diesem Board.', style: TextStyle(color: p.muted)))
+                        ? Center(child: Text(tr('Keine Karten in diesem Board.'), style: TextStyle(color: p.muted)))
                         : ListView(
                             children: [
                               for (final c in cards)
@@ -3403,7 +3401,7 @@ class _ReturnDialogState extends State<_ReturnDialog> {
                 ],
               ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
     );
   }
 }

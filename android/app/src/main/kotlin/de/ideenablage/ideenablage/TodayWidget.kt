@@ -64,12 +64,12 @@ class TodayWidget : AppWidgetProvider() {
             val showUpcoming = todays.isEmpty()
             val shown = if (showUpcoming) all.take(ROWS) else todays.take(ROWS)
             val rest = (if (showUpcoming) 0 else todays.size - shown.size).coerceAtLeast(0)
-            val head = SimpleDateFormat("EEE, d. MMM", Locale.GERMANY).format(today.time)
+            val head = SimpleDateFormat(context.getString(R.string.today_head_format), Locale.getDefault()).format(today.time)
             val title = when {
-                raw == null -> "Heute · App einmal öffnen"
-                showUpcoming && shown.isEmpty() -> "Heute · $head · nichts geplant"
-                showUpcoming -> "Heute nichts · Demnächst"
-                else -> "Heute · $head"
+                raw == null -> context.getString(R.string.today_open_app)
+                showUpcoming && shown.isEmpty() -> context.getString(R.string.today_nothing, head)
+                showUpcoming -> context.getString(R.string.today_upcoming)
+                else -> context.getString(R.string.today_head, head)
             }
 
             val open = Intent(context, MainActivity::class.java).apply {
@@ -86,7 +86,7 @@ class TodayWidget : AppWidgetProvider() {
             val titleIds = intArrayOf(R.id.today_title1, R.id.today_title2, R.id.today_title3, R.id.today_title4, R.id.today_title5, R.id.today_title6)
             val subIds = intArrayOf(R.id.today_sub1, R.id.today_sub2, R.id.today_sub3, R.id.today_sub4, R.id.today_sub5, R.id.today_sub6)
             val parse = SimpleDateFormat("yyyy-MM-dd", Locale.GERMANY)
-            val shortDay = SimpleDateFormat("EE d.M.", Locale.GERMANY)
+            val shortDay = SimpleDateFormat(context.getString(R.string.today_short_day_format), Locale.getDefault())
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.today_widget)
                 views.setTextViewText(R.id.today_head, title)
@@ -101,7 +101,7 @@ class TodayWidget : AppWidgetProvider() {
                     if (showUpcoming) {
                         parts.add(try { shortDay.format(parse.parse(day)!!) } catch (e: Exception) { day })
                     }
-                    parts.add(it.optString("time").ifEmpty { "ganztägig" })
+                    parts.add(it.optString("time").ifEmpty { context.getString(R.string.today_all_day) })
                     it.optString("where").takeIf { w -> w.isNotEmpty() }?.let { w -> parts.add(w) }
                     it.optString("kind").takeIf { k -> k.isNotEmpty() }?.let { k -> parts.add(k) }
                     views.setViewVisibility(rowIds[i], View.VISIBLE)

@@ -7,6 +7,7 @@ import 'board.dart';
 import 'calendar.dart';
 import 'event_dialog.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 enum _DoneFilter { all, ideas, events }
 
@@ -49,12 +50,12 @@ class _DonePageState extends State<DonePage> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 48),
         children: [
-          Text('Erledigt', style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+          Text(tr('Erledigt'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
           const SizedBox(height: 4),
           Text(
             all.isEmpty
-                ? 'Hier landet alles, was du abhakst.'
-                : 'Diese Woche $thisWeek erledigt, insgesamt ${all.length}.',
+                ? tr('Hier landet alles, was du abhakst.')
+                : tr('Diese Woche {thisWeek} erledigt, insgesamt {0}.', {'thisWeek': thisWeek, '0': all.length}),
             style: TextStyle(fontSize: 14, color: p.muted),
           ),
           const SizedBox(height: 14),
@@ -62,9 +63,9 @@ class _DonePageState extends State<DonePage> {
             spacing: 8,
             children: [
               for (final (f, label) in [
-                (_DoneFilter.all, 'Alles'),
-                (_DoneFilter.ideas, 'Ideen'),
-                (_DoneFilter.events, 'Termine'),
+                (_DoneFilter.all, tr('Alles')),
+                (_DoneFilter.ideas, tr('Ideen')),
+                (_DoneFilter.events, tr('Termine')),
               ])
                 ChoiceChip(label: Text(label), selected: filter == f, onSelected: (_) => setState(() => filter = f)),
             ],
@@ -74,7 +75,7 @@ class _DonePageState extends State<DonePage> {
             Padding(
               padding: const EdgeInsets.only(top: 24),
               child: Text(
-                'Noch nichts abgehakt. Den Haken setzt du auf einer Ideen-Karte, in einer Idee oder im Kalender bei einem Termin.',
+                tr('Noch nichts abgehakt. Haken setzt du an Ideen und Terminen.'),
                 style: TextStyle(fontSize: 14, color: p.muted),
               ),
             ),
@@ -102,10 +103,10 @@ class _DonePageState extends State<DonePage> {
 
   String _dayLabel(DateTime day, DateTime today) {
     final diff = today.difference(day).inDays;
-    if (diff == 0) return 'Heute';
-    if (diff == 1) return 'Gestern';
-    if (day.year == today.year) return DateFormat('EEEE, d. MMMM').format(day);
-    return DateFormat('EEEE, d. MMMM yyyy').format(day);
+    if (diff == 0) return tr('Heute');
+    if (diff == 1) return tr('Gestern');
+    if (day.year == today.year) return DateFormat(tr('EEEE, d. MMMM')).format(day);
+    return DateFormat(tr('EEEE, d. MMMM yyyy')).format(day);
   }
 }
 
@@ -122,14 +123,14 @@ class _DoneRow extends StatelessWidget {
     final Color color;
     if (d.entry != null) {
       final cat = store.category(d.entry!.categoryId);
-      kind = cat == null ? 'Idee' : 'Idee · ${cat.name}';
+      kind = cat == null ? tr('Idee') : tr('Idee · {0}', {'0': cat.name});
       color = cat == null ? p.kind(DayItemKind.idea) : p.category(cat.color);
     } else if (d.event != null) {
-      kind = 'Termin am ${_date(d.occurrence ?? d.event!.start, d.event!.allDay)}';
+      kind = tr('Termin am {0}', {'0': _date(d.occurrence ?? d.event!.start, d.event!.allDay)});
       color = p.kind(DayItemKind.event);
     } else {
       final x = d.external!;
-      kind = '${x.feedName.isEmpty ? 'Abonniert' : x.feedName} · Termin am ${_date(x.start, x.allDay)}';
+      kind = tr('{0} · Termin am {1}', {'0': x.feedName.isEmpty ? tr('Abonniert') : x.feedName, '1': _date(x.start, x.allDay)});
       color = p.external;
     }
 
@@ -165,7 +166,7 @@ class _DoneRow extends StatelessWidget {
                         decoration: TextDecoration.lineThrough,
                         decorationColor: p.muted,
                       )),
-                  Text('$kind · abgehakt um ${DateFormat('HH:mm').format(d.doneAt)} Uhr',
+                  Text(tr('{kind} · abgehakt um {0} Uhr', {'kind': kind, '0': DateFormat('HH:mm').format(d.doneAt)}),
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.muted)),
                 ],
               ),
@@ -189,5 +190,5 @@ class _DoneRow extends StatelessWidget {
   }
 
   static String _date(DateTime t, bool allDay) =>
-      allDay ? DateFormat('d.M.yyyy').format(t) : DateFormat('d.M.yyyy, HH:mm').format(t);
+      allDay ? DateFormat(tr('d.M.yyyy')).format(t) : DateFormat(tr('d.M.yyyy, HH:mm')).format(t);
 }

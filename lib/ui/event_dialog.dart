@@ -8,6 +8,7 @@ import 'board.dart';
 import 'calendar.dart';
 import 'entry_page.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 enum _Scope { one, all }
 
@@ -17,14 +18,14 @@ enum _EndKind { never, date, count }
 Future<_Scope?> _askScope(BuildContext context, {required bool delete}) => showDialog<_Scope>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(delete ? 'Serientermin löschen' : 'Serientermin ändern'),
+        title: Text(delete ? tr('Serientermin löschen') : tr('Serientermin ändern')),
         content: Text(delete
-            ? 'Möchtest du nur diesen einen Termin löschen oder die ganze Serie?'
-            : 'Soll die Änderung nur für diesen einen Termin gelten oder für alle Termine der Serie?'),
+            ? tr('Nur diesen Termin löschen oder die ganze Serie?')
+            : tr('Nur diesen Termin ändern oder die ganze Serie?')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
-          OutlinedButton(onPressed: () => Navigator.pop(c, _Scope.one), child: const Text('Nur diesen')),
-          FilledButton(onPressed: () => Navigator.pop(c, _Scope.all), child: Text(delete ? 'Ganze Serie' : 'Alle Termine')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Abbrechen'))),
+          OutlinedButton(onPressed: () => Navigator.pop(c, _Scope.one), child: Text(tr('Nur diesen'))),
+          FilledButton(onPressed: () => Navigator.pop(c, _Scope.all), child: Text(delete ? tr('Ganze Serie') : tr('Alle Termine'))),
         ],
       ),
     );
@@ -169,7 +170,7 @@ Future<void> showEventDialog(BuildContext context,
 
         Widget dateButton(DateTime d, ValueChanged<DateTime> onPick) => OutlinedButton.icon(
               icon: const Icon(Icons.event, size: 18),
-              label: Text(DateFormat('EE, d. MMM yyyy').format(d)),
+              label: Text(DateFormat(tr('EE, d. MMM yyyy')).format(d)),
               onPressed: () async {
                 final x = await pickDate(d);
                 if (x != null) setState(() => onPick(x));
@@ -178,7 +179,7 @@ Future<void> showEventDialog(BuildContext context,
 
         Widget timeButton(TimeOfDay t, ValueChanged<TimeOfDay> onPick) => OutlinedButton.icon(
               icon: const Icon(Icons.schedule, size: 18),
-              label: Text('${_hm(t)} Uhr'),
+              label: Text(tr('{0} Uhr', {'0': _hm(t)})),
               onPressed: () async {
                 final x = await showTimePicker(context: ctx, initialTime: t);
                 if (x != null) setState(() => onPick(x));
@@ -192,7 +193,7 @@ Future<void> showEventDialog(BuildContext context,
 
         final r = repeat();
         return AlertDialog(
-          title: Text(existing == null ? 'Neuer Termin' : 'Termin bearbeiten'),
+          title: Text(existing == null ? tr('Neuer Termin') : tr('Termin bearbeiten')),
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
@@ -204,27 +205,27 @@ Future<void> showEventDialog(BuildContext context,
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        'Teil einer Serie: ${describeRepeat(existing!.repeat!, existing.start)}',
+                        tr('Teil einer Serie: {0}', {'0': describeRepeat(existing!.repeat!, existing.start)}),
                         style: TextStyle(fontSize: 13, color: p.muted),
                       ),
                     ),
                   TextField(
                     controller: title,
                     autofocus: existing == null,
-                    decoration: const InputDecoration(labelText: 'Titel'),
+                    decoration: InputDecoration(labelText: tr('Titel')),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: location,
-                    decoration: const InputDecoration(labelText: 'Ort (optional)', prefixIcon: Icon(Icons.place_outlined)),
+                    decoration: InputDecoration(labelText: tr('Ort (optional)'), prefixIcon: Icon(Icons.place_outlined)),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Ganztägig'),
+                    title: Text(tr('Ganztägig')),
                     value: allDay,
                     onChanged: (v) => setState(() => allDay = v),
                   ),
-                  label('Beginn'),
+                  label(tr('Beginn')),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
@@ -240,7 +241,7 @@ Future<void> showEventDialog(BuildContext context,
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text(allDay ? 'Mehrere Tage' : 'Mit Ende'),
+                    title: Text(allDay ? tr('Mehrere Tage') : tr('Mit Ende')),
                     value: hasEnd,
                     onChanged: (v) => setState(() {
                       hasEnd = v;
@@ -254,7 +255,7 @@ Future<void> showEventDialog(BuildContext context,
                       runSpacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text(allDay ? 'Bis einschließlich' : 'Ende', style: TextStyle(fontSize: 13, color: p.muted)),
+                        Text(allDay ? tr('Bis einschließlich') : tr('Ende'), style: TextStyle(fontSize: 13, color: p.muted)),
                         dateButton(endDate, (x) => endDate = x),
                         if (!allDay) timeButton(endTime, (x) => endTime = x),
                       ],
@@ -262,20 +263,20 @@ Future<void> showEventDialog(BuildContext context,
                     if (end() == null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Text('Das Ende liegt nicht nach dem Beginn und wird ignoriert.',
+                        child: Text(tr('Das Ende liegt nicht nach dem Beginn und wird ignoriert.'),
                             style: TextStyle(fontSize: 12, color: p.reminder)),
                       ),
                   ],
-                  label('Wiederholen'),
+                  label(tr('Wiederholen')),
                   DropdownButtonFormField<RepeatFreq?>(
                     initialValue: freq,
                     decoration: const InputDecoration(isDense: true),
-                    items: const [
-                      DropdownMenuItem(value: null, child: Text('Nie')),
-                      DropdownMenuItem(value: RepeatFreq.daily, child: Text('Täglich')),
-                      DropdownMenuItem(value: RepeatFreq.weekly, child: Text('Wöchentlich')),
-                      DropdownMenuItem(value: RepeatFreq.monthly, child: Text('Monatlich')),
-                      DropdownMenuItem(value: RepeatFreq.yearly, child: Text('Jährlich')),
+                    items: [
+                      DropdownMenuItem(value: null, child: Text(tr('Nie'))),
+                      DropdownMenuItem(value: RepeatFreq.daily, child: Text(tr('Täglich'))),
+                      DropdownMenuItem(value: RepeatFreq.weekly, child: Text(tr('Wöchentlich'))),
+                      DropdownMenuItem(value: RepeatFreq.monthly, child: Text(tr('Monatlich'))),
+                      DropdownMenuItem(value: RepeatFreq.yearly, child: Text(tr('Jährlich'))),
                     ],
                     onChanged: (v) => setState(() {
                       freq = v;
@@ -286,7 +287,7 @@ Future<void> showEventDialog(BuildContext context,
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        Text('Alle', style: TextStyle(fontSize: 14, color: p.ink)),
+                        Text(tr('Alle'), style: TextStyle(fontSize: 14, color: p.ink)),
                         const SizedBox(width: 8),
                         SizedBox(
                           width: 64,
@@ -301,10 +302,10 @@ Future<void> showEventDialog(BuildContext context,
                         const SizedBox(width: 8),
                         Text(
                           switch (freq!) {
-                            RepeatFreq.daily => 'Tag(e)',
-                            RepeatFreq.weekly => 'Woche(n)',
-                            RepeatFreq.monthly => 'Monat(e)',
-                            RepeatFreq.yearly => 'Jahr(e)',
+                            RepeatFreq.daily => tr('Tag(e)'),
+                            RepeatFreq.weekly => tr('Woche(n)'),
+                            RepeatFreq.monthly => tr('Monat(e)'),
+                            RepeatFreq.yearly => tr('Jahr(e)'),
                           },
                           style: TextStyle(fontSize: 14, color: p.ink),
                         ),
@@ -350,7 +351,7 @@ Future<void> showEventDialog(BuildContext context,
                       runSpacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text('Endet', style: TextStyle(fontSize: 14, color: p.ink)),
+                        Text(tr('Endet'), style: TextStyle(fontSize: 14, color: p.ink)),
                         DropdownButton<_EndKind>(
                           value: endKind,
                           items: const [
@@ -372,7 +373,7 @@ Future<void> showEventDialog(BuildContext context,
                               onChanged: (_) => setState(() {}),
                             ),
                           ),
-                          Text('Terminen', style: TextStyle(fontSize: 14, color: p.ink)),
+                          Text(tr('Terminen'), style: TextStyle(fontSize: 14, color: p.ink)),
                         ],
                       ],
                     ),
@@ -385,7 +386,7 @@ Future<void> showEventDialog(BuildContext context,
                   const SizedBox(height: 14),
                   DropdownButtonFormField<int?>(
                     initialValue: reminderOptions.containsKey(reminder) ? reminder : null,
-                    decoration: const InputDecoration(labelText: 'Erinnerung'),
+                    decoration: InputDecoration(labelText: tr('Erinnerung')),
                     items: [
                       for (final e in reminderOptions.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
                     ],
@@ -395,7 +396,7 @@ Future<void> showEventDialog(BuildContext context,
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        'Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.',
+                        tr('Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.'),
                         style: TextStyle(fontSize: 12, color: p.muted),
                       ),
                     ),
@@ -403,11 +404,11 @@ Future<void> showEventDialog(BuildContext context,
                   TextField(
                     controller: note,
                     maxLines: 3,
-                    decoration: const InputDecoration(labelText: 'Notiz (optional)'),
+                    decoration: InputDecoration(labelText: tr('Notiz (optional)')),
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'Verknüpfte Ideen',
+                    tr('Verknüpfte Ideen'),
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
                   ),
                   const SizedBox(height: 4),
@@ -417,11 +418,11 @@ Future<void> showEventDialog(BuildContext context,
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         leading: Icon(Icons.lightbulb_outline, size: 20, color: p.kind(DayItemKind.idea)),
-                        title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                        title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title, overflow: TextOverflow.ellipsis),
                         subtitle: Text(store.category(e.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
                         onTap: () => openEntry(ctx, e),
                         trailing: IconButton(
-                          tooltip: 'Verknüpfung entfernen',
+                          tooltip: tr('Verknüpfung entfernen'),
                           icon: const Icon(Icons.close, size: 18),
                           onPressed: () => setState(() => linked = linked.where((x) => x != id).toList()),
                         ),
@@ -430,7 +431,7 @@ Future<void> showEventDialog(BuildContext context,
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       icon: const Icon(Icons.add_link, size: 18),
-                      label: const Text('Idee verknüpfen'),
+                      label: Text(tr('Idee verknüpfen')),
                       onPressed: () async {
                         final e = await showDialog<Entry>(
                           context: ctx,
@@ -445,9 +446,9 @@ Future<void> showEventDialog(BuildContext context,
             ),
           ),
           actions: [
-            if (existing != null) TextButton(onPressed: delete, child: const Text('Löschen')),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
-            FilledButton(onPressed: save, child: const Text('Speichern')),
+            if (existing != null) TextButton(onPressed: delete, child: Text(tr('Löschen'))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen'))),
+            FilledButton(onPressed: save, child: Text(tr('Speichern'))),
           ],
         );
       },

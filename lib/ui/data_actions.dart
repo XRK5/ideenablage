@@ -12,12 +12,13 @@ import '../export.dart';
 import '../main.dart';
 import '../models.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 final _stamp = DateFormat('yyyy-MM-dd');
-final _when = DateFormat('d.M.yyyy, HH:mm', 'de');
+final _when = DateFormat(tr('d.M.yyyy, HH:mm'));
 
-String _count(int n, String one, String many) => '$n ${n == 1 ? one : many}';
-String _content(BackupInfo b) => '${_count(b.ideas, 'Idee', 'Ideen')}, ${_count(b.files, 'Datei', 'Dateien')}';
+String _content(BackupInfo b) => '${countLabel(b.ideas, tr('1 Idee'), tr('{n} Ideen'))}, '
+    '${countLabel(b.files, tr('1 Datei'), tr('{n} Dateien'))}';
 
 /// Zeigt einen Wartedialog, solange [work] läuft. Fehler kommen als Meldung unten.
 Future<T?> _withProgress<T>(BuildContext context, String label, Future<T> Function() work) async {
@@ -40,7 +41,7 @@ Future<T?> _withProgress<T>(BuildContext context, String label, Future<T> Functi
   try {
     return await work();
   } catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text('Hat nicht geklappt: $e')));
+    messenger.showSnackBar(SnackBar(content: Text(tr('Hat nicht geklappt: {e}', {'e': e}))));
     return null;
   } finally {
     nav.pop();
@@ -75,13 +76,13 @@ void _done(BuildContext context, String text) {
 /// Ganzes Backup als ZIP an einen Ort nach Wahl.
 Future<void> createBackupFlow(BuildContext context) async {
   final store = AppScope.of(context);
-  final name = 'Ideenablage-Backup-${_stamp.format(DateTime.now())}.zip';
+  final name = tr('Ideenablage-Backup-{0}.zip', {'0': _stamp.format(DateTime.now())});
   final tmp = await _tempFile(name);
   if (!context.mounted) return;
-  final info = await _withProgress(context, 'Backup wird erstellt …', () => store.backupTo(tmp.path));
+  final info = await _withProgress(context, tr('Backup wird erstellt …'), () => store.backupTo(tmp.path));
   if (info == null) return;
   final saved = await _saveForUser(name, tmp);
-  if (saved && context.mounted) _done(context, 'Backup gespeichert: ${_content(info)}.');
+  if (saved && context.mounted) _done(context, tr('Backup gespeichert: {0}.', {'0': _content(info)}));
 }
 
 /// Backup zurückspielen: aus einer gewählten Datei oder aus [path] (automatisches Backup).
@@ -90,7 +91,7 @@ Future<void> restoreFlow(BuildContext context, {String? path}) async {
   var zip = path;
   if (zip == null) {
     final picked = await FilePicker.pickFiles(
-      dialogTitle: 'Backup wählen',
+      dialogTitle: tr('Backup wählen'),
       type: FileType.custom,
       allowedExtensions: ['zip'],
     );
@@ -108,46 +109,44 @@ Future<void> restoreFlow(BuildContext context, {String? path}) async {
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Backup zurückspielen?'),
+      title: Text(tr('Backup zurückspielen?')),
       content: SizedBox(
         width: 420,
         child: Text(
-          'Backup vom ${_when.format(info.createdAt)} (Version ${info.appVersion}) mit ${_content(info)}.\n\n'
-          'Alle Daten auf diesem Gerät werden durch das Backup ersetzt und danach auch in die Dropbox übernommen. '
-          'Dein jetziger Stand wird vorher automatisch gesichert.',
+          tr('Backup vom {0} (Version {1}) mit {2}.\n\nDieses Gerät und die Dropbox bekommen den Stand des Backups. Der jetzige Stand wird vorher gesichert.', {'0': _when.format(info.createdAt), '1': info.appVersion, '2': _content(info)}),
           style: const TextStyle(height: 1.45),
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Abbrechen')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Zurückspielen')),
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Abbrechen'))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Zurückspielen'))),
       ],
     ),
   );
   if (ok != true || !context.mounted) return;
-  final res = await _withProgress(context, 'Backup wird zurückgespielt …', () => store.restoreFrom(zip!));
-  if (res != null && context.mounted) _done(context, 'Backup vom ${_when.format(res.createdAt)} ist zurückgespielt.');
+  final res = await _withProgress(context, tr('Backup wird zurückgespielt …'), () => store.restoreFrom(zip!));
+  if (res != null && context.mounted) _done(context, tr('Backup vom {0} ist zurückgespielt.', {'0': _when.format(res.createdAt)}));
 }
 
 /// Ideen als Markdown samt Anhängen in einer ZIP-Datei.
 Future<void> exportEntriesFlow(BuildContext context, List<Entry> entries, String name, {bool byCategory = false}) async {
   final store = AppScope.of(context);
   if (entries.isEmpty) {
-    _done(context, 'Hier gibt es keine Ideen zum Exportieren.');
+    _done(context, tr('Hier gibt es keine Ideen zum Exportieren.'));
     return;
   }
   final fileName = '${safeFileName(name)}.zip';
   final tmp = await _tempFile(fileName);
   if (!context.mounted) return;
   final items = store.exportItems(entries, byCategory: byCategory);
-  final ok = await _withProgress(context, 'Export wird erstellt …', () async {
+  final ok = await _withProgress(context, tr('Export wird erstellt …'), () async {
     await writeMarkdownZip(tmp.path, items);
     return true;
   });
   if (ok != true) return;
   final saved = await _saveForUser(fileName, tmp);
   if (saved && context.mounted) {
-    _done(context, entries.length == 1 ? 'Idee exportiert.' : '${entries.length} Ideen exportiert.');
+    _done(context, entries.length == 1 ? tr('Idee exportiert.') : tr('{0} Ideen exportiert.', {'0': entries.length}));
   }
 }
 
@@ -156,14 +155,14 @@ Future<void> exportCalendarFlow(BuildContext context) async {
   final store = AppScope.of(context);
   final events = store.events;
   if (events.isEmpty) {
-    _done(context, 'Es gibt noch keine eigenen Termine.');
+    _done(context, tr('Es gibt noch keine eigenen Termine.'));
     return;
   }
-  final name = 'Ideenablage-Termine-${_stamp.format(DateTime.now())}.ics';
+  final name = tr('Ideenablage-Termine-{0}.ics', {'0': _stamp.format(DateTime.now())});
   final tmp = await _tempFile(name);
   await tmp.writeAsString(eventsToIcs(events));
   final saved = await _saveForUser(name, tmp, mime: 'text/calendar');
-  if (saved && context.mounted) _done(context, '${_count(events.length, 'Termin', 'Termine')} exportiert.');
+  if (saved && context.mounted) _done(context, countLabel(events.length, tr('1 Termin exportiert.'), tr('{n} Termine exportiert.')));
 }
 
 /// Bereich „Backup und Export“ in den Einstellungen.
@@ -188,8 +187,7 @@ class _BackupSectionState extends State<BackupSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Ein Backup ist eine ZIP-Datei mit allen Ideen, Dateien, Terminen und Storyboards. '
-          'Bewahre es außerhalb der Dropbox auf, z. B. auf einem USB-Stick.',
+          tr('Eine ZIP-Datei mit allem. Am besten außerhalb der Dropbox aufbewahren.'),
           style: muted,
         ),
         const SizedBox(height: 12),
@@ -200,7 +198,7 @@ class _BackupSectionState extends State<BackupSection> {
             FilledButton.tonalIcon(
               onPressed: store.restoring ? null : () => createBackupFlow(context),
               icon: const Icon(Icons.archive_outlined, size: 18),
-              label: const Text('Backup erstellen'),
+              label: Text(tr('Backup erstellen')),
             ),
             OutlinedButton.icon(
               onPressed: store.restoring
@@ -210,30 +208,29 @@ class _BackupSectionState extends State<BackupSection> {
                       setState(() => _auto = null);
                     },
               icon: const Icon(Icons.unarchive_outlined, size: 18),
-              label: const Text('Backup zurückspielen'),
+              label: Text(tr('Backup zurückspielen')),
             ),
           ],
         ),
         const SizedBox(height: 16),
-        Text('Exportieren', style: TextStyle(fontWeight: FontWeight.w600, color: pal.ink)),
+        Text(tr('Exportieren'), style: TextStyle(fontWeight: FontWeight.w600, color: pal.ink)),
         const SizedBox(height: 4),
-        Text('Zum Weitergeben oder für andere Programme: Ideen als Textdateien (Markdown) mit Anhängen, '
-            'Termine als Kalenderdatei (.ics).', style: muted),
+        Text(tr('Ideen als Markdown mit Anhängen, Termine als .ics-Datei.'), style: muted),
         const SizedBox(height: 8),
         Wrap(
           spacing: 12,
           runSpacing: 8,
           children: [
             OutlinedButton.icon(
-              onPressed: () => exportEntriesFlow(context, store.entries, 'Ideenablage-Export-${_stamp.format(DateTime.now())}',
+              onPressed: () => exportEntriesFlow(context, store.entries, tr('Ideenablage-Export-{0}', {'0': _stamp.format(DateTime.now())}),
                   byCategory: true),
               icon: const Icon(Icons.description_outlined, size: 18),
-              label: const Text('Alle Ideen exportieren'),
+              label: Text(tr('Alle Ideen exportieren')),
             ),
             OutlinedButton.icon(
               onPressed: () => exportCalendarFlow(context),
               icon: const Icon(Icons.event_outlined, size: 18),
-              label: const Text('Termine exportieren'),
+              label: Text(tr('Termine exportieren')),
             ),
           ],
         ),
@@ -248,8 +245,8 @@ class _BackupSectionState extends State<BackupSection> {
                 ListTile(
                   contentPadding: EdgeInsets.zero,
                   onTap: () => setState(() => _showAuto = !_showAuto),
-                  title: Text('Automatische Backups (${list.length})', style: TextStyle(fontWeight: FontWeight.w600, color: pal.ink)),
-                  subtitle: Text('Vor jedem Update und vor dem Zurückspielen. Die letzten 3 bleiben auf diesem Gerät.',
+                  title: Text(tr('Automatische Backups ({0})', {'0': list.length}), style: TextStyle(fontWeight: FontWeight.w600, color: pal.ink)),
+                  subtitle: Text(tr('Vor jedem Update und Zurückspielen. Die letzten 3 bleiben.'),
                       style: muted),
                   trailing: Icon(_showAuto ? Icons.expand_less : Icons.expand_more),
                 ),
@@ -267,13 +264,13 @@ class _BackupSectionState extends State<BackupSection> {
                                 await restoreFlow(context, path: b.path);
                                 setState(() => _auto = null);
                               },
-                        child: const Text('Zurückspielen'),
+                        child: Text(tr('Zurückspielen')),
                       ),
                     ),
                 if (_showAuto && list.isEmpty)
                   Padding(
                     padding: const EdgeInsets.only(left: 8, bottom: 4),
-                    child: Text('Noch keine automatischen Backups.', style: muted),
+                    child: Text(tr('Noch keine automatischen Backups.'), style: muted),
                   ),
               ],
             );

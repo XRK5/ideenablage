@@ -13,6 +13,7 @@ import 'settings_page.dart';
 import 'storyboard.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 enum Section { board, calendar, storyboard, done, settings }
 
@@ -61,7 +62,7 @@ class _ShellState extends State<Shell> {
     _lastBack = now;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(const SnackBar(content: Text('Nochmal zurück zum Beenden'), duration: Duration(seconds: 2)));
+      ..showSnackBar(SnackBar(content: Text(tr('Nochmal zurück zum Beenden')), duration: Duration(seconds: 2)));
   }
   String? categoryId; // null = alle Ideen
   String? boardId; // gewähltes Storyboard
@@ -164,12 +165,12 @@ class _ShellState extends State<Shell> {
         child: NavigationBar(
         selectedIndex: section.index,
         onDestinationSelected: (i) => setState(() => section = Section.values[i]),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: 'Pinnwand'),
-          NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: 'Kalender'),
-          NavigationDestination(icon: Icon(Icons.account_tree_outlined), selectedIcon: Icon(Icons.account_tree), label: 'Storyboard'),
-          NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt), label: 'Erledigt'),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Einstellungen'),
+        destinations: [
+          NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: tr('Pinnwand')),
+          NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: tr('Kalender')),
+          NavigationDestination(icon: Icon(Icons.account_tree_outlined), selectedIcon: Icon(Icons.account_tree), label: tr('Storyboard')),
+          NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt), label: tr('Erledigt')),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: tr('Einstellungen')),
         ],
         ),
       ),
@@ -216,10 +217,10 @@ class _Sidebar extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Text('Ideenablage', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: p.ink)),
+                child: Text(tr('Ideenablage'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: p.ink)),
               ),
               IconButton(
-                tooltip: dark ? 'Hellen Modus einschalten' : 'Dunklen Modus einschalten',
+                tooltip: dark ? tr('Hellen Modus einschalten') : tr('Dunklen Modus einschalten'),
                 onPressed: () => store.themeMode = dark ? ThemeModeSetting.light : ThemeModeSetting.dark,
                 icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
               ),
@@ -228,27 +229,27 @@ class _Sidebar extends StatelessWidget {
           const SizedBox(height: 20),
           _NavTile(
             icon: Icons.dashboard_outlined,
-            label: 'Pinnwand',
+            label: tr('Pinnwand'),
             selected: section == Section.board && categoryId == null,
             onTap: () => onCategory(null),
             trailing: '${entries.length}',
           ),
           _NavTile(
             icon: Icons.calendar_month_outlined,
-            label: 'Kalender',
+            label: tr('Kalender'),
             selected: section == Section.calendar,
             onTap: () => onSection(Section.calendar),
           ),
           _NavTile(
             icon: Icons.account_tree_outlined,
-            label: 'Storyboard',
+            label: tr('Storyboard'),
             selected: section == Section.storyboard,
             onTap: () => onBoard(boardId),
             trailing: '${store.boards.length}',
           ),
           _NavTile(
             icon: Icons.task_alt_outlined,
-            label: 'Erledigt',
+            label: tr('Erledigt'),
             selected: section == Section.done,
             onTap: () => onSection(Section.done),
             trailing: '${store.doneItems.length}',
@@ -284,7 +285,7 @@ class _Sidebar extends StatelessWidget {
                     if (c != null) onCategory(c.id);
                   },
                   icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Neue Kategorie'),
+                  label: Text(tr('Neue Kategorie')),
                 ),
               ],
             ),
@@ -292,7 +293,7 @@ class _Sidebar extends StatelessWidget {
           SyncCard(openSettings: () => onSection(Section.settings)),
           _NavTile(
             icon: Icons.settings_outlined,
-            label: 'Einstellungen',
+            label: tr('Einstellungen'),
             selected: section == Section.settings,
             onTap: () => onSection(Section.settings),
           ),
@@ -354,7 +355,7 @@ class _NavTile extends StatelessWidget {
                     SizedBox(
                       width: 28,
                       child: IconButton(
-                        tooltip: 'Kategorie bearbeiten',
+                        tooltip: tr('Kategorie bearbeiten'),
                         padding: EdgeInsets.zero,
                         iconSize: 16,
                         onPressed: onEdit,
@@ -389,7 +390,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
           final taken = store.categories.any((c) =>
               c.id != existing?.id && normalizeCategoryName(c.name) == normalizeCategoryName(n));
           if (taken && existing != null) {
-            setState(() => nameError = 'Diesen Namen gibt es schon.');
+            setState(() => nameError = tr('Diesen Namen gibt es schon.'));
             return;
           }
           if (existing != null) {
@@ -404,7 +405,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
         }
 
         return AlertDialog(
-          title: Text(existing == null ? 'Neue Kategorie' : 'Kategorie bearbeiten'),
+          title: Text(existing == null ? tr('Neue Kategorie') : tr('Kategorie bearbeiten')),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -414,7 +415,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                 TextField(
                   controller: name,
                   autofocus: true,
-                  decoration: InputDecoration(labelText: 'Name', errorText: nameError),
+                  decoration: InputDecoration(labelText: tr('Name'), errorText: nameError),
                   onSubmitted: (_) => save(),
                 ),
                 const SizedBox(height: 16),
@@ -424,7 +425,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                   children: [
                     for (final c in categoryColors)
                       Semantics(
-                        label: 'Farbe',
+                        label: tr('Farbe'),
                         selected: c == color,
                         child: InkWell(
                           borderRadius: BorderRadius.circular(22),
@@ -453,11 +454,11 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                   final ok = await showDialog<bool>(
                     context: ctx,
                     builder: (c2) => AlertDialog(
-                      title: const Text('Kategorie löschen?'),
-                      content: Text('Die Einträge werden nach „${others.first.name}“ verschoben.'),
+                      title: Text(tr('Kategorie löschen?')),
+                      content: Text(tr('Die Einträge werden nach „{0}“ verschoben.', {'0': others.first.name})),
                       actions: [
-                        TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('Abbrechen')),
-                        FilledButton(onPressed: () => Navigator.pop(c2, true), child: const Text('Löschen')),
+                        TextButton(onPressed: () => Navigator.pop(c2, false), child: Text(tr('Abbrechen'))),
+                        FilledButton(onPressed: () => Navigator.pop(c2, true), child: Text(tr('Löschen'))),
                       ],
                     ),
                   );
@@ -466,16 +467,16 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                     if (ctx.mounted) Navigator.pop(ctx);
                   }
                 },
-                child: const Text('Löschen'),
+                child: Text(tr('Löschen')),
               ),
             if (existing != null)
               TextButton(
                 onPressed: () => exportEntriesFlow(
                     ctx, store.entries.where((e) => e.categoryId == existing.id).toList(), existing.name),
-                child: const Text('Exportieren'),
+                child: Text(tr('Exportieren')),
               ),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
-            FilledButton(onPressed: save, child: const Text('Speichern')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen'))),
+            FilledButton(onPressed: save, child: Text(tr('Speichern'))),
           ],
         );
       },

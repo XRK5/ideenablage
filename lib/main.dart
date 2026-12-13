@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'intake.dart';
 import 'notifications.dart';
@@ -11,11 +12,13 @@ import 'today_widget.dart';
 import 'ui/mini_calendar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'i18n.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  Intl.defaultLocale = 'de_DE';
-  await initializeDateFormatting('de_DE');
+  await I18n.load((await SharedPreferences.getInstance()).getString('language'));
+  Intl.defaultLocale = I18n.locale;
+  await initializeDateFormatting(I18n.locale);
   if (args.contains('--widget')) {
     // Kleiner Kalender für den Linux-Desktop (eigenes Fenster, siehe ui/mini_calendar.dart).
     final store = AppStore();
@@ -47,6 +50,9 @@ Future<void> main(List<String> args) async {
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();
+
+Locale get appLocale => I18n.lang == 'de' ? const Locale('de', 'DE') : const Locale('en', 'US');
+const supportedAppLocales = [Locale('de', 'DE'), Locale('en', 'US')];
 // ignore: unused_element
 late final AppLifecycleListener _lifecycle;
 
@@ -76,7 +82,7 @@ class App extends StatelessWidget {
       child: ValueListenableBuilder(
         valueListenable: store.themeModeNotifier,
         builder: (context, _, _) => MaterialApp(
-          title: 'Ideenablage',
+          title: tr('Ideenablage'),
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Palette.light),
           darkTheme: buildTheme(Palette.darkPalette),
@@ -85,8 +91,8 @@ class App extends StatelessWidget {
             ThemeModeSetting.light => ThemeMode.light,
             ThemeModeSetting.dark => ThemeMode.dark,
           },
-          locale: const Locale('de', 'DE'),
-          supportedLocales: const [Locale('de', 'DE')],
+          locale: appLocale,
+          supportedLocales: supportedAppLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
           home: const Shell(),

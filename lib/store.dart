@@ -17,11 +17,13 @@ import 'backup.dart';
 import 'category_merge.dart';
 import 'export.dart';
 import 'entry_filter.dart';
+import 'holiday_region.dart';
 import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
 import 'storyboard_model.dart';
 import 'sync/sync_service.dart';
+import 'i18n.dart';
 
 const _uuid = Uuid();
 
@@ -134,12 +136,25 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  String get bundesland => prefs.getString('bundesland') ?? 'NW';
-  set bundesland(String s) {
-    prefs.setString('bundesland', s);
+  /// Woher die Feiertage kommen (siehe [HolidayRegion]). Ältere Versionen speicherten nur das Bundesland.
+  HolidayRegion get holidayRegion {
+    final s = prefs.getString('holidayRegion');
+    if (s != null) return HolidayRegion.parse(s);
+    final old = prefs.getString('bundesland');
+    if (old != null) return HolidayRegion.parse('DE-$old');
+    return HolidayRegion.parse(HolidayRegion.defaultFor(country: I18n.systemCountry, language: I18n.lang));
+  }
+
+  set holidayRegion(HolidayRegion r) {
+    prefs.setString('holidayRegion', r.toString());
     _holidayCache.clear();
+    holidayError = null;
     notifyListeners();
   }
+
+  /// Fehler beim Laden von OpenHolidays (z. B. offline beim ersten Mal).
+  String? holidayError;
+  late final OpenHolidaysClient openHolidays = OpenHolidaysClient(cacheDir);
 
   List<IcsFeed> get feeds {
     final raw = prefs.getString('feeds');
@@ -171,7 +186,7 @@ class AppStore extends ChangeNotifier {
   Future<void> init({bool widgetMode = false}) async {
     this.widgetMode = widgetMode;
     prefs = await SharedPreferences.getInstance();
-    root = Directory(p.join(await _documentsPath(), 'Ideenablage'));
+    root = Directory(p.join(await _documentsPath(), tr('Ideenablage')));
     final support = (await getApplicationSupportDirectory()).path;
     cacheDir = Directory(p.join(support, 'ics_cache'));
     autoBackups = AutoBackups(Directory(p.join(support, 'backups')));
@@ -181,8 +196,8 @@ class AppStore extends ChangeNotifier {
     await cacheDir.create(recursive: true);
     await reload();
     if (_categories.isEmpty && !widgetMode) {
-      await saveCategory(IdeaCategory(id: defaultWorldbuildingId, name: 'Worldbuilding', color: categoryColors[0], order: 0));
-      await saveCategory(IdeaCategory(id: defaultInspirationId, name: 'Inspiration', color: categoryColors[3], order: 1));
+      await saveCategory(IdeaCategory(id: defaultWorldbuildingId, name: tr('Worldbuilding'), color: categoryColors[0], order: 0));
+      await saveCategory(IdeaCategory(id: defaultInspirationId, name: tr('Inspiration'), color: categoryColors[3], order: 1));
     }
     await _loadFeedsFromCache();
     // Der Mini-Kalender lädt nur, wenn die große App nicht kürzlich geladen hat.
@@ -201,7 +216,7 @@ class AppStore extends ChangeNotifier {
     if (last != appVersion) {
       if (_entries.isNotEmpty) {
         try {
-          await autoBackups.create(root.path, last == null ? 'Erster Start mit Version $appVersion' : 'Update $last → $appVersion');
+          await autoBackups.create(root.path, last == null ? tr('Erster Start mit Version {appVersion}', {'appVersion': appVersion}) : tr('Update {last} → {appVersion}', {'last': last, 'appVersion': appVersion}));
         } catch (e) {
           debugPrint('Automatisches Backup fehlgeschlagen: $e');
         }
@@ -371,7 +386,7 @@ class AppStore extends ChangeNotifier {
       }
       // Erst abgleichen: dann ist Dropbox auf dem Stand dieses Geräts und das Backup gewinnt danach.
       if (sync.connected) await sync.sync();
-      await autoBackups.create(root.path, 'Vor dem Zurückspielen eines Backups');
+      await autoBackups.create(root.path, tr('Vor dem Zurückspielen eines Backups'));
       final BackupInfo info;
       swappingData = true;
       try {
@@ -399,7 +414,7 @@ class AppStore extends ChangeNotifier {
       folders.add(byCategory ? '${safeFileName(category(e.categoryId)?.name ?? 'Ohne Kategorie')}/$name' : name);
     }
     final unique = uniqueNames(folders);
-    final titles = {for (final e in _entries.values) e.id: e.title.trim().isEmpty ? 'Ohne Titel' : e.title.trim()};
+    final titles = {for (final e in _entries.values) e.id: e.title.trim().isEmpty ? tr('Ohne Titel') : e.title.trim()};
     return [
       for (var i = 0; i < sorted.length; i++)
         ExportItem(
@@ -800,7 +815,7 @@ class AppStore extends ChangeNotifier {
 
   Future<Board> createBoard(String name, BoardTemplate template) async {
     final order = boards.isEmpty ? 0 : boards.map((b) => b.order).reduce((a, b) => a > b ? a : b) + 1;
-    final b = Board(id: newId(), name: name.trim().isEmpty ? 'Neues Board' : name.trim(), order: order,
+    final b = Board(id: newId(), name: name.trim().isEmpty ? tr('Neues Board') : name.trim(), order: order,
         groups: templateGroups(template, categoryColors, newId));
     await saveBoard(b);
     return b;
@@ -923,18 +938,18 @@ class AppStore extends ChangeNotifier {
   List<DoneItem> get doneItems {
     final out = <DoneItem>[
       for (final e in entries)
-        if (e.doneAt != null) DoneItem(e.doneAt!, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e),
+        if (e.doneAt != null) DoneItem(e.doneAt!, e.title.isEmpty ? tr('Ohne Titel') : e.title, entry: e),
       for (final ev in events)
-        if (!ev.isSeries && ev.doneAt != null) DoneItem(ev.doneAt!, ev.title.isEmpty ? 'Termin' : ev.title, event: ev),
+        if (!ev.isSeries && ev.doneAt != null) DoneItem(ev.doneAt!, ev.title.isEmpty ? tr('Termin') : ev.title, event: ev),
       for (final ev in events)
         if (ev.isSeries)
           for (final k in ev.doneDates)
             if (parseDayKey(k) case final d?)
               DoneItem(DateTime(d.year, d.month, d.day, ev.start.hour, ev.start.minute),
-                  ev.title.isEmpty ? 'Termin' : ev.title,
+                  ev.title.isEmpty ? tr('Termin') : ev.title,
                   event: ev, occurrence: d),
       for (final d in _externalDone.values)
-        if (d.doneAt != null) DoneItem(d.doneAt!, d.title.isEmpty ? 'Termin' : d.title, external: d),
+        if (d.doneAt != null) DoneItem(d.doneAt!, d.title.isEmpty ? tr('Termin') : d.title, external: d),
     ];
     out.sort((a, b) => b.doneAt.compareTo(a.doneAt));
     return out;
@@ -942,7 +957,38 @@ class AppStore extends ChangeNotifier {
 
   // ---- Feiertage ----
   final Map<int, List<Holiday>> _holidayCache = {};
-  List<Holiday> holidays(int year) => _holidayCache.putIfAbsent(year, () => holidaysFor(year, bundesland));
+  final Set<int> _holidayLoading = {};
+  List<Holiday> holidays(int year) {
+    final cached = _holidayCache[year];
+    if (cached != null) return cached;
+    final r = holidayRegion;
+    switch (r.kind) {
+      case 'DE':
+        return _holidayCache[year] = holidaysFor(year, r.subdivision);
+      case 'US':
+        return _holidayCache[year] = usHolidays(year);
+      case 'OH':
+        // Wird im Hintergrund geladen; bis dahin leer.
+        if (_holidayLoading.add(year)) unawaited(_loadOnlineHolidays(r, year));
+        return const [];
+      default:
+        return _holidayCache[year] = const [];
+    }
+  }
+
+  Future<void> _loadOnlineHolidays(HolidayRegion r, int year) async {
+    try {
+      final list = await openHolidays.holidays(r.country, r.subdivision, year, I18n.lang);
+      if (holidayRegion.toString() != r.toString()) return;
+      _holidayCache[year] = list;
+      holidayError = null;
+    } catch (e) {
+      holidayError = tr('Feiertage konnten nicht geladen werden ({0}).', {'0': e});
+    } finally {
+      _holidayLoading.remove(year);
+    }
+    notifyListeners();
+  }
 
   // ---- Kalender-Abos (iCal) ----
   /// Fester Dateiname je Adresse (String.hashCode kann sich zwischen Versionen ändern).
@@ -1017,11 +1063,11 @@ class AppStore extends ChangeNotifier {
         final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
         if (res.statusCode != 200) throw 'HTTP ${res.statusCode}';
         final body = utf8.decode(res.bodyBytes, allowMalformed: true);
-        if (!body.contains('BEGIN:VCALENDAR')) throw 'kein iCal-Kalender';
+        if (!body.contains('BEGIN:VCALENDAR')) throw tr('kein iCal-Kalender');
         await File(_cacheFile(f)).writeAsString(body);
         list.addAll(_parseFeed(f, body));
       } catch (e) {
-        feedError = '„${f.name}“ konnte nicht geladen werden ($e).';
+        feedError = tr('„{0}“ konnte nicht geladen werden ({e}).', {'0': f.name, 'e': e});
         final file = File(_cacheFile(f));
         if (await file.exists()) list.addAll(_parseFeed(f, await file.readAsString()));
       }
@@ -1066,12 +1112,12 @@ class AppStore extends ChangeNotifier {
     final list = entries;
     for (final e in list) {
       if (e.reminderAt != null) {
-        add(e.reminderAt!, DayItem(DayItemKind.reminder, e.title.isEmpty ? 'Ohne Titel' : e.title,
+        add(e.reminderAt!, DayItem(DayItemKind.reminder, e.title.isEmpty ? tr('Ohne Titel') : e.title,
             entry: e, time: e.reminderAt, done: e.done));
       }
     }
     for (final e in showIdeasInCalendar ? list : const <Entry>[]) {
-      add(e.createdAt, DayItem(DayItemKind.idea, e.title.isEmpty ? 'Ohne Titel' : e.title, entry: e, done: e.done));
+      add(e.createdAt, DayItem(DayItemKind.idea, e.title.isEmpty ? tr('Ohne Titel') : e.title, entry: e, done: e.done));
     }
     return idx;
   }

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../store.dart';
 import 'dropbox.dart';
 import 'sync_engine.dart';
+import '../i18n.dart';
 
 /// Verbindet Datenhaltung und Dropbox, merkt sich Status und Zugangsdaten.
 class SyncService extends ChangeNotifier {
@@ -67,8 +68,8 @@ class SyncService extends ChangeNotifier {
     } catch (e) {
       final text = e.toString();
       spaceError = text.contains('missing_scope') || text.contains('account_info.read')
-          ? 'Für die Speicheranzeige fehlt der Dropbox-Zugriff „account_info.read“.'
-          : 'Speicherplatz konnte nicht abgefragt werden.';
+          ? tr('Für die Speicheranzeige fehlt der Dropbox-Zugriff „account_info.read“.')
+          : tr('Speicherplatz konnte nicht abgefragt werden.');
       debugPrint('Speicherplatz-Fehler: $e');
     }
     notifyListeners();
@@ -89,7 +90,7 @@ class SyncService extends ChangeNotifier {
   /// Schritt 2: den von Dropbox angezeigten Code eintragen.
   Future<void> finishConnect(String code) async {
     final auth = _pendingAuth;
-    if (auth == null) throw DropboxException('Bitte zuerst „Mit Dropbox verbinden“ drücken.');
+    if (auth == null) throw DropboxException(tr('Bitte zuerst „Mit Dropbox verbinden“ drücken.'));
     final token = await auth.finish(code);
     await store.prefs.setString('dropboxRefreshToken', token);
     _pendingAuth = null;
@@ -162,8 +163,7 @@ class SyncService extends ChangeNotifier {
   Future<void> sync() async {
     if (!connected || store.swappingData) return;
     if (store.formatTooNew) {
-      lastError = 'Die Daten stammen von einer neueren Version der App. Bitte aktualisiere die App auf diesem Gerät, '
-          'erst dann wird wieder abgeglichen.';
+      lastError = tr('Daten von einer neueren App-Version. Bitte App aktualisieren, dann wird wieder abgeglichen.');
       notifyListeners();
       return;
     }
@@ -184,15 +184,15 @@ class SyncService extends ChangeNotifier {
       // Nur neu einlesen, wenn sich hier etwas geändert hat (reines Hochladen ändert nichts auf dem Gerät).
       if (result.downloaded + result.deletedLocal > 0) await store.reload();
       if (result.failed.isNotEmpty) {
-        lastError = '${result.failed.length == 1 ? 'Eine Datei konnte' : '${result.failed.length} Dateien konnten'} '
-            'nicht abgeglichen werden, alles andere ist aktuell:\n${result.failed.take(3).join('\n')}';
+        lastError = '${countLabel(result.failed.length, tr('1 Datei nicht abgeglichen, der Rest ist aktuell:'), tr('{n} Dateien nicht abgeglichen, der Rest ist aktuell:'))}'
+            '\n${result.failed.take(3).join('\n')}';
       }
       // Speicherplatz höchstens einmal pro Stunde abfragen.
       if (_spaceAt == null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
         await refreshSpace(remote);
       }
     } on SocketException {
-      lastError = 'Keine Internetverbindung.';
+      lastError = tr('Keine Internetverbindung.');
       hardError = true;
       _pending = true;
     } catch (e) {
