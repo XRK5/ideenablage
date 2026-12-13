@@ -2129,7 +2129,7 @@ class _CardView extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: jumpBg, borderRadius: BorderRadius.circular(8), border: Border.all(color: green)),
                 child: Text(
-                  tr('↩ Rückkehr aus {0}', {'0': returns.map((n) => '„$n“').join(', ')}),
+                  tr('↩ Rückkehr aus {0}', {'0': returns.map(quote).join(', ')}),
                   style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: green),
                 ),
               ),
@@ -2176,7 +2176,7 @@ class _CardView extends StatelessWidget {
     if (tb == null) return tr('Das Board gibt es nicht mehr.');
     final n = tb.cards.where((x) => !x.isJump).length;
     final backs = tb.cards.where((x) => x.kind == CardKind.back).toList();
-    final back = backs.isEmpty ? '' : tr(' · zurück bei {0}', {'0': backs.map((x) => '„${jumpTargetLabel(store, x).split(' › ').last}“').join(', ')});
+    final back = backs.isEmpty ? '' : tr(' · zurück bei {0}', {'0': backs.map((x) => quote(jumpTargetLabel(store, x).split(' › ').last)).join(', ')});
     return '${countLabel(n, tr('1 Karte'), tr('{n} Karten'))}$back';
   }
 }
@@ -2572,7 +2572,7 @@ class _CardPanelState extends State<_CardPanel> {
               child: Text(tr('Idee bearbeiten'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
             ),
             Text(
-              (_debounce?.isActive ?? false) ? tr('speichert …') : 'gespeichert',
+              (_debounce?.isActive ?? false) ? tr('speichert …') : tr('gespeichert'),
               style: TextStyle(fontSize: 12, color: p.muted),
             ),
           ],
@@ -3045,7 +3045,7 @@ class _TimelineView extends StatelessWidget {
                                 Padding(
                                   padding: const EdgeInsets.only(top: 4, left: 4),
                                   child: Text(
-                                    tr('mit {0}', {'0': col.groups.skip(1).map((g) => '„${g.title}“').join(', ')}),
+                                    tr('mit {0}', {'0': col.groups.skip(1).map((g) => quote(g.title)).join(', ')}),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 11, color: p.muted),
