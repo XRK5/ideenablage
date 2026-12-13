@@ -69,3 +69,13 @@ String tr(String de, [Map<String, Object?> args = const {}]) {
 
 /// Wählt Einzahl oder Mehrzahl: `countLabel(n, tr('1 Idee'), tr('{n} Ideen'))`.
 String countLabel(int n, String one, String many) => n == 1 ? one : many.replaceAll('{n}', '$n');
+
+/// Setzt [s] in Anführungszeichen der aktuellen Sprache („…“ bzw. “…”).
+String quote(String s) => I18n.lang == 'de' ? '„$s“' : '“$s”';
+
+/// Wie [tr], aber für kurze Wörter mit mehreren Bedeutungen: Der Schlüssel in der
+/// Übersetzungsdatei ist `Zusammenhang|Text`, z. B. `Intervall|Alle` → „Every“.
+String trc(String context, String de) {
+  final s = I18n._table['$context|$de'];
+  return s == null || s.isEmpty ? de : s;
+}

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -357,7 +356,7 @@ class SyncService extends ChangeNotifier {
         if (needsPassword) throw CryptoException(tr('Die Dropbox ist schon verschlüsselt. Bitte Passwort eingeben.'));
         await store.autoBackups.create(store.root.path, tr('Vor dem Verschlüsseln'));
         final master = randomBytes(32);
-        final kf = await Isolate.run(() => KeyFile.create(master, password, recoveryCode));
+        final kf = await createKeyFileInBackground(master, password, recoveryCode);
         await _uploadKeyFile(_remoteFor(), kf);
         await _saveKey(master, kf);
         // Ältere App-Versionen können verschlüsselte Dateien nicht lesen: sie gleichen ab jetzt nicht mehr ab.
@@ -369,7 +368,7 @@ class SyncService extends ChangeNotifier {
   Future<bool> unlock(String password) => _exclusive(() async {
         final kf = _remoteKeyFile;
         if (kf == null) return true;
-        final master = await Isolate.run(() => kf.unlockWithPassword(password));
+        final master = await unlockInBackground(kf, password);
         if (master == null) return false;
         await _saveKey(master, kf);
         lastError = null;
@@ -383,7 +382,7 @@ class SyncService extends ChangeNotifier {
         if (kf == null) return true;
         final master = kf.unlockWithRecovery(code);
         if (master == null) return false;
-        final updated = await Isolate.run(() => kf.withPassword(master, newPassword));
+        final updated = await withPasswordInBackground(kf, master, newPassword);
         await _uploadKeyFile(_remoteFor(), updated);
         await _saveKey(master, updated);
         lastError = null;
@@ -396,7 +395,7 @@ class SyncService extends ChangeNotifier {
         final key = _key;
         if (key == null) return;
         final kf = KeyFile.parse(key.keyFileJson);
-        final updated = await Isolate.run(() => kf.withPassword(key.master, newPassword));
+        final updated = await withPasswordInBackground(kf, key.master, newPassword);
         await _uploadKeyFile(_remoteFor(), updated);
         await _saveKey(key.master, updated);
       });
@@ -406,7 +405,7 @@ class SyncService extends ChangeNotifier {
     final key = _key;
     if (key == null) return false;
     final kf = KeyFile.parse(key.keyFileJson);
-    return await Isolate.run(() => kf.unlockWithPassword(password)) != null;
+    return await unlockInBackground(kf, password) != null;
   }
 
   /// Schaltet die Verschlüsselung aus: alles wird wieder lesbar in die Dropbox geladen.

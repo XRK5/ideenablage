@@ -287,7 +287,7 @@ Future<void> showEventDialog(BuildContext context,
                     const SizedBox(height: 10),
                     Row(
                       children: [
-                        Text(tr('Alle'), style: TextStyle(fontSize: 14, color: p.ink)),
+                        Text(trc('Intervall', 'Alle'), style: TextStyle(fontSize: 14, color: p.ink)),
                         const SizedBox(width: 8),
                         SizedBox(
                           width: 64,

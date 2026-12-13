@@ -69,6 +69,16 @@ void main() {
     expect(a.length, 32);
   });
 
+  test('Schlüssel im Hintergrund aus einem Objekt mit offenen Futures heraus (Fehler 1.12.0)', () async {
+    final o = _LikeSyncService();
+    final code = newRecoveryCode();
+    final kf = await o.create('geheim123', code);
+    expect(await o.unlock(kf, 'geheim123'), master);
+    expect(await o.unlock(kf, 'falsch'), isNull);
+    final changed = await o.rewrap(kf, 'neuesPasswort');
+    expect(await o.unlock(changed, 'neuesPasswort'), master);
+  });
+
   group('Abgleich mit Verschlüsselung', () {
     late Directory tmp;
     late FakeRemote remote;
@@ -165,4 +175,22 @@ void main() {
       expect(remote.get('/crypt.json'), '{}');
     });
   });
+}
+
+/// Wie der SyncService: hält eine offene Future und ruft aus verschachtelten Funktionen auf.
+class _LikeSyncService {
+  final pending = Future<void>.delayed(const Duration(seconds: 1));
+  final master = Uint8List.fromList(List.generate(32, (i) => i));
+
+  Future<T> _exclusive<T>(Future<T> Function() body) async {
+    await Future<void>.value();
+    return body();
+  }
+
+  Future<KeyFile> create(String pw, String code) => _exclusive(() async {
+        await pending.timeout(Duration.zero, onTimeout: () {});
+        return createKeyFileInBackground(master, pw, code);
+      });
+  Future<Uint8List?> unlock(KeyFile kf, String pw) => _exclusive(() => unlockInBackground(kf, pw));
+  Future<KeyFile> rewrap(KeyFile kf, String pw) => _exclusive(() => withPasswordInBackground(kf, master, pw));
 }

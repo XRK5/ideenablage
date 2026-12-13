@@ -133,17 +133,26 @@ Future<int> readDataFormat(String rootPath) async {
 }
 
 /// Liest nur die Beschreibung eines Backups. Wirft [BackupException], wenn es kein Backup dieser App ist.
-Future<BackupInfo> readBackupInfo(String zipPath) => Isolate.run(() {
+Future<BackupInfo> readBackupInfo(String zipPath) => _readBackupInfo(zipPath, _BackupTexts());
+
+/// Fehlertexte schon hier übersetzen: im Isolate ist die Übersetzung nicht geladen.
+class _BackupTexts {
+  final noZip = tr('Die Datei ist keine gültige ZIP-Datei.');
+  final noBackup = tr('Die Datei ist kein Backup der Ideenablage.');
+  final tooNew = tr('Backup von einer neueren Version ({0}). Bitte erst die App aktualisieren.');
+}
+
+Future<BackupInfo> _readBackupInfo(String zipPath, _BackupTexts t) => Isolate.run(() {
       final input = InputFileStream(zipPath);
       try {
         final Archive archive;
         try {
           archive = ZipDecoder().decodeStream(input);
         } catch (_) {
-          throw BackupException(tr('Die Datei ist keine gültige ZIP-Datei.'));
+          throw BackupException(t.noZip);
         }
         final m = archive.findFile(backupManifestName);
-        if (m == null) throw BackupException(tr('Die Datei ist kein Backup der Ideenablage.'));
+        if (m == null) throw BackupException(t.noBackup);
         return BackupInfo.fromJson(jsonDecode(utf8.decode(m.content)) as Map<String, dynamic>, path: zipPath);
       } finally {
         input.closeSync();
@@ -154,7 +163,9 @@ Future<BackupInfo> readBackupInfo(String zipPath) => Isolate.run(() {
 ///
 /// Erst wird alles in einen Nachbarordner entpackt und geprüft. Nur wenn das klappt,
 /// wird der alte Ordner gegen den neuen getauscht; bei einem Fehler bleibt alles wie vorher.
-Future<BackupInfo> restoreBackup(String rootPath, String zipPath) => Isolate.run(() async {
+Future<BackupInfo> restoreBackup(String rootPath, String zipPath) => _restoreBackup(rootPath, zipPath, _BackupTexts());
+
+Future<BackupInfo> _restoreBackup(String rootPath, String zipPath, _BackupTexts t) => Isolate.run(() async {
       final input = InputFileStream(zipPath);
       final staging = Directory('$rootPath.wiederherstellen');
       final old = Directory('$rootPath.alt');
@@ -163,13 +174,13 @@ Future<BackupInfo> restoreBackup(String rootPath, String zipPath) => Isolate.run
         try {
           archive = ZipDecoder().decodeStream(input);
         } catch (_) {
-          throw BackupException(tr('Die Datei ist keine gültige ZIP-Datei.'));
+          throw BackupException(t.noZip);
         }
         final m = archive.findFile(backupManifestName);
-        if (m == null) throw BackupException(tr('Die Datei ist kein Backup der Ideenablage.'));
+        if (m == null) throw BackupException(t.noBackup);
         final info = BackupInfo.fromJson(jsonDecode(utf8.decode(m.content)) as Map<String, dynamic>, path: zipPath);
         if (info.format > dataFormat) {
-          throw BackupException(tr('Backup von einer neueren Version ({0}). Bitte erst die App aktualisieren.', {'0': info.appVersion}));
+          throw BackupException(t.tooNew.replaceAll('{0}', info.appVersion));
         }
         if (await staging.exists()) await staging.delete(recursive: true);
         await staging.create(recursive: true);
