@@ -8,6 +8,7 @@ import 'models.dart';
 import 'store.dart';
 import 'ui/board.dart';
 import 'ui/calendar.dart';
+import 'i18n.dart';
 
 /// Empfängt auf Android Schnell-Notizen (Startbildschirm-Widget) und Inhalte aus „Teilen mit“.
 class Intake {
@@ -62,7 +63,7 @@ class Intake {
         await store.saveEntry(e);
         if (!ctx.mounted) return;
         ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
-          const SnackBar(content: Text('Als neue Idee gespeichert.'), duration: Duration(seconds: 2)),
+          SnackBar(content: Text(tr('Als neue Idee gespeichert.')), duration: Duration(seconds: 2)),
         );
         await openEntry(ctx, e);
     }

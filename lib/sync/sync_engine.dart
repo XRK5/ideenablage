@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import '../i18n.dart';
 
 /// Datei auf der Gegenseite (Dropbox). [path] beginnt mit '/', so wie Dropbox ihn anzeigt.
 class RemoteFile {
@@ -44,11 +45,11 @@ class SyncResult {
 
   @override
   String toString() {
-    if (nothingChanged) return 'Alles aktuell';
+    if (nothingChanged) return tr('Alles aktuell');
     final parts = <String>[
-      if (uploaded > 0) '$uploaded hochgeladen',
-      if (downloaded > 0) '$downloaded heruntergeladen',
-      if (deletedLocal + deletedRemote > 0) '${deletedLocal + deletedRemote} gelöscht',
+      if (uploaded > 0) tr('{0} hochgeladen', {'0': uploaded}),
+      if (downloaded > 0) tr('{0} heruntergeladen', {'0': downloaded}),
+      if (deletedLocal + deletedRemote > 0) tr('{0} gelöscht', {'0': deletedLocal + deletedRemote}),
     ];
     return parts.join(', ');
   }
@@ -83,6 +84,33 @@ Future<String> dropboxContentHashOfFile(File f) async {
   return sha256.convert(digests).toString();
 }
 
+/// Verwandelt Dateien auf dem Weg in die Dropbox und zurück (Verschlüsselung, siehe crypto.dart).
+/// Wichtig: gleicher Inhalt muss dieselbe verwandelte Datei ergeben, sonst erkennt der Abgleich
+/// unveränderte Dateien nicht.
+abstract class SyncCodec {
+  /// Kennung, z. B. Schlüssel-ID. Ändert sie sich, werden alle Hashes neu berechnet.
+  String get id;
+
+  /// Gilt der Codec für diese Datei? (Manche Dateien bleiben lesbar.)
+  bool handles(String rel);
+
+  /// Ist [head] (Dateianfang) schon verwandelt?
+  bool isEncoded(List<int> head);
+
+  /// content_hash der verwandelten Fassung von [f].
+  Future<String> encodedHash(File f, String rel);
+
+  /// Verwandelte Fassung von [f] als temporäre Datei (der Aufrufer löscht sie).
+  Future<File> encodeToTemp(File f, String rel);
+
+  /// [src] zurückverwandeln nach [dst]. Nicht verwandelte Dateien werden nur kopiert.
+  Future<void> decodeFile(File src, File dst, String rel);
+  List<int> decodeBytes(List<int> data, String rel);
+}
+
+/// Datei, die nicht abgeglichen wird: Schlüsseldatei der Verschlüsselung (verwaltet der SyncService).
+const keyFileName = 'crypt.json';
+
 class _Local {
   _Local(this.rel, this.file, this.hash, this.modified);
   final String rel; // z. B. entries/abc/entry.json
@@ -98,10 +126,17 @@ class _Local {
 /// (bei JSON-Dateien zählt das Feld updatedAt, sonst das Änderungsdatum).
 /// Gelöschte Dateien werden auf der anderen Seite ebenfalls gelöscht.
 class SyncEngine {
-  SyncEngine({required this.root, required this.stateFile, required this.remote});
+  SyncEngine({required this.root, required this.stateFile, required this.remote, this.codec});
   final Directory root;
   final File stateFile;
   final Remote remote;
+
+  /// Verschlüsselung der Dropbox-Kopie, oder null (Dateien bleiben lesbar).
+  final SyncCodec? codec;
+  String get _mode => codec?.id ?? 'plain';
+
+  /// Dateien, die hier nicht gelesen werden konnten: diesmal überspringen.
+  final _skip = <String, String>{};
 
   /// Pfad (klein geschrieben) → Hash beim letzten Abgleich.
   Map<String, String> _state = {};
@@ -115,6 +150,8 @@ class SyncEngine {
       final j = jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
       _state = (j['synced'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as String));
       _hashCache = (j['hashCache'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as List<dynamic>));
+      // Verschlüsselung an- oder ausgeschaltet: die gemerkten Hashes passen nicht mehr.
+      if ((j['mode'] as String? ?? 'plain') != _mode) _hashCache = {};
     } catch (_) {
       _state = {};
       _hashCache = {};
@@ -123,7 +160,7 @@ class SyncEngine {
 
   Future<void> _saveState() async {
     await stateFile.parent.create(recursive: true);
-    await stateFile.writeAsString(jsonEncode({'synced': _state, 'hashCache': _hashCache}));
+    await stateFile.writeAsString(jsonEncode({'synced': _state, 'hashCache': _hashCache, 'mode': _mode}));
   }
 
   Future<Map<String, _Local>> _listLocal() async {
@@ -140,29 +177,67 @@ class SyncEngine {
       if (cached != null && cached[0] == stat.size && cached[1] == stat.modified.millisecondsSinceEpoch) {
         hash = cached[2] as String;
       } else {
-        hash = await dropboxContentHashOfFile(f);
-        _hashCache[key] = [stat.size, stat.modified.millisecondsSinceEpoch, hash];
+        final c = codec;
+        if (c != null && c.handles(rel)) {
+          try {
+            hash = await _encodedHashRepairing(c, f, rel);
+          } on SocketException {
+            rethrow;
+          } catch (e) {
+            _skip[key] = '$rel (${_short(e)})';
+            continue;
+          }
+        } else {
+          hash = await dropboxContentHashOfFile(f);
+        }
+        final now = await f.stat();
+        _hashCache[key] = [now.size, now.modified.millisecondsSinceEpoch, hash];
+        out[key] = _Local(rel, f, hash, now.modified);
+        continue;
       }
       out[key] = _Local(rel, f, hash, stat.modified);
     }
     return out;
   }
 
-  Future<SyncResult> run() async {
+  /// Hash der verschlüsselten Fassung. Liegt hier schon eine verschlüsselte Datei (z. B. von einer
+  /// alten App-Version heruntergeladen), wird sie vorher entschlüsselt.
+  Future<String> _encodedHashRepairing(SyncCodec c, File f, String rel) async {
+    final raf = await f.open();
+    List<int> head;
+    try {
+      head = await raf.read(16);
+    } finally {
+      await raf.close();
+    }
+    if (c.isEncoded(head)) {
+      final tmp = File('${f.path}.r.tmp');
+      await c.decodeFile(f, tmp, rel);
+      await tmp.rename(f.path);
+    }
+    return c.encodedHash(f, rel);
+  }
+
+  /// [remoteList]: schon abgerufene Dateiliste der Dropbox (sonst wird sie hier geholt).
+  Future<SyncResult> run({List<RemoteFile>? remoteList}) async {
     await _loadState();
     final result = SyncResult();
-    final local = await _listLocal();
-    final remoteList = await remote.listAll();
-    final remoteMap = {for (final r in remoteList) r.path.substring(1).toLowerCase(): r};
+    _skip.clear();
+    final local = await _listLocal()
+      ..remove(keyFileName);
+    remoteList ??= await remote.listAll();
+    final remoteMap = {for (final r in remoteList) r.path.substring(1).toLowerCase(): r}..remove(keyFileName);
 
     // Schutz: Ist eine Seite plötzlich komplett leer, wird nichts gelöscht, sondern neu aufgebaut.
     if (remoteMap.isEmpty && local.isNotEmpty || local.isEmpty && remoteMap.isNotEmpty) {
       _state = {};
     }
 
-    final keys = {...local.keys, ...remoteMap.keys};
+    final keys = {...local.keys, ...remoteMap.keys, ..._skip.keys};
+    result.failed.addAll(_skip.values);
     try {
       for (final key in keys) {
+        if (_skip.containsKey(key)) continue;
         try {
           await _syncOne(key, local[key], remoteMap[key], result);
         } on SocketException {
@@ -203,7 +278,7 @@ class SyncEngine {
         (upload, remoteBytes) = await _localIsNewer(l, r);
       }
       if (upload) {
-        _state[key] = await remote.upload('/${l.rel}', l.file);
+        _state[key] = await _upload(l);
         result.uploaded++;
       } else {
         await _download(r, l.file, bytes: remoteBytes);
@@ -217,7 +292,7 @@ class SyncEngine {
         _hashCache.remove(key);
         result.deletedLocal++;
       } else {
-        _state[key] = await remote.upload('/${l.rel}', l.file);
+        _state[key] = await _upload(l);
         result.uploaded++;
       }
     } else if (r != null) {
@@ -238,18 +313,58 @@ class SyncEngine {
     return t.length > 120 ? '${t.substring(0, 120)}…' : t;
   }
 
+  Future<String> _upload(_Local l) async {
+    final c = codec;
+    if (c == null || !c.handles(l.rel)) return remote.upload('/${l.rel}', l.file);
+    final enc = await c.encodeToTemp(l.file, l.rel);
+    try {
+      return await remote.upload('/${l.rel}', enc);
+    } finally {
+      if (await enc.exists()) await enc.delete();
+    }
+  }
+
   Future<void> _download(RemoteFile r, File target, {List<int>? bytes}) async {
     await target.parent.create(recursive: true);
+    final rel = r.path.substring(1);
+    final key = rel.toLowerCase();
+    final c = codec != null && codec!.handles(rel) ? codec : null;
     final tmp = File('${target.path}.tmp');
-    if (bytes != null) {
-      await tmp.writeAsBytes(bytes);
+    String hash;
+    if (c == null) {
+      if (bytes != null) {
+        await tmp.writeAsBytes(bytes);
+      } else {
+        await remote.downloadTo(r.path, tmp);
+      }
+      await tmp.rename(target.path);
+      hash = bytes != null ? dropboxContentHash(bytes) : await dropboxContentHashOfFile(target);
     } else {
-      await remote.downloadTo(r.path, tmp);
+      bool encoded;
+      if (bytes != null) {
+        encoded = c.isEncoded(bytes);
+        await tmp.writeAsBytes(c.decodeBytes(bytes, rel));
+      } else {
+        final raw = File('${target.path}.c.tmp');
+        await remote.downloadTo(r.path, raw);
+        try {
+          final raf = await raw.open();
+          try {
+            encoded = c.isEncoded(await raf.read(16));
+          } finally {
+            await raf.close();
+          }
+          await c.decodeFile(raw, tmp, rel);
+        } finally {
+          if (await raw.exists()) await raw.delete();
+        }
+      }
+      await tmp.rename(target.path);
+      // Gleicher Inhalt ergibt dieselbe verschlüsselte Datei: ihr Hash ist der aus der Dropbox.
+      // War die Datei dort noch lesbar (vor dem Umstellen), wird sie beim nächsten Mal verschlüsselt hochgeladen.
+      hash = encoded ? r.hash : await c.encodedHash(target, rel);
     }
-    await tmp.rename(target.path);
     final stat = await target.stat();
-    final key = r.path.substring(1).toLowerCase();
-    final hash = bytes != null ? dropboxContentHash(bytes) : await dropboxContentHashOfFile(target);
     _hashCache[key] = [stat.size, stat.modified.millisecondsSinceEpoch, hash];
     _state[key] = hash;
   }
@@ -262,7 +377,9 @@ class SyncEngine {
       try {
         final lj = jsonDecode(await l.file.readAsString()) as Map<String, dynamic>;
         bytes = await remote.download(r.path);
-        final rj = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
+        final c = codec;
+        final plain = c != null && c.handles(l.rel) ? c.decodeBytes(bytes, l.rel) : bytes;
+        final rj = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
         final lu = DateTime.tryParse(lj['updatedAt'] as String? ?? '');
         final ru = DateTime.tryParse(rj['updatedAt'] as String? ?? '');
         if (lu != null && ru != null) return (!lu.isBefore(ru), bytes);

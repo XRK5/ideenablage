@@ -7,27 +7,28 @@ import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'i18n.dart';
 
 /// Macht aus einem Titel einen Datei-/Ordnernamen, der auf Linux, Android und Windows geht.
-String safeFileName(String name, {String fallback = 'Ohne Titel'}) {
+String safeFileName(String name, {String? fallback}) {
   var s = name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   s = s.replaceAll(RegExp(r'^\.+'), '').trim();
   if (s.length > 80) s = s.substring(0, 80).trim();
-  return s.isEmpty ? fallback : s;
+  return s.isEmpty ? (fallback ?? tr('Ohne Titel')) : s;
 }
 
 /// Eine Idee als lesbarer Markdown-Text (Anhänge liegen daneben im selben Ordner).
 String entryToMarkdown(Entry e, {String? categoryName, Map<String, String> linkTitles = const {}}) {
-  final d = DateFormat('d.M.yyyy', 'de');
-  final b = StringBuffer()..writeln('# ${e.title.trim().isEmpty ? 'Ohne Titel' : e.title.trim()}')..writeln();
+  final d = DateFormat(tr('d.M.yyyy'));
+  final b = StringBuffer()..writeln('# ${e.title.trim().isEmpty ? tr('Ohne Titel') : e.title.trim()}')..writeln();
   final meta = <String>[
-    if (categoryName != null) 'Kategorie: $categoryName',
-    'Angelegt: ${d.format(e.createdAt)}',
-    if (e.done) 'Erledigt: ${d.format(e.doneAt!)}',
-    if (e.pinned) 'Angeheftet',
+    if (categoryName != null) tr('Kategorie: {categoryName}', {'categoryName': categoryName}),
+    tr('Angelegt: {0}', {'0': d.format(e.createdAt)}),
+    if (e.done) tr('Erledigt: {0}', {'0': d.format(e.doneAt!)}),
+    if (e.pinned) tr('Angeheftet'),
   ];
   b.writeln(meta.join(' · '));
-  if (e.tags.isNotEmpty) b.writeln('\nTags: ${e.tags.map((t) => '#$t').join(' ')}');
+  if (e.tags.isNotEmpty) b.writeln(tr('\nTags: {0}', {'0': e.tags.map((t) => '#$t').join(' ')}));
   if (e.text.trim().isNotEmpty) {
     b
       ..writeln()
@@ -37,7 +38,7 @@ String entryToMarkdown(Entry e, {String? categoryName, Map<String, String> linkT
   if (links.isNotEmpty) {
     b
       ..writeln()
-      ..writeln('## Verknüpfte Ideen')
+      ..writeln(tr('## Verknüpfte Ideen'))
       ..writeln();
     for (final t in links) {
       b.writeln('- $t');
@@ -46,7 +47,7 @@ String entryToMarkdown(Entry e, {String? categoryName, Map<String, String> linkT
   if (e.files.isNotEmpty) {
     b
       ..writeln()
-      ..writeln('## Anhänge')
+      ..writeln(tr('## Anhänge'))
       ..writeln();
     for (final f in e.files) {
       b.writeln('- [$f](${Uri.encodeComponent(f)})');

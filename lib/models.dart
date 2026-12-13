@@ -1,4 +1,5 @@
 import 'recurrence.dart';
+import 'i18n.dart';
 export 'recurrence.dart';
 
 // Datenmodelle der App. Jedes Objekt wird als eigene JSON-Datei gespeichert,
@@ -51,7 +52,7 @@ class IdeaCategory {
 
   factory IdeaCategory.fromJson(Map<String, dynamic> j) => IdeaCategory(
         id: j['id'] as String,
-        name: j['name'] as String? ?? 'Ohne Namen',
+        name: j['name'] as String? ?? tr('Ohne Namen'),
         color: j['color'] as int? ?? 0xFF4F46E5,
         order: j['order'] as int? ?? 0,
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
@@ -310,7 +311,7 @@ class IcsFeed {
 
   Map<String, dynamic> toJson() => {'name': name, 'url': url, 'color': color};
   factory IcsFeed.fromJson(Map<String, dynamic> j) => IcsFeed(
-        name: j['name'] as String? ?? 'Kalender',
+        name: j['name'] as String? ?? tr('Kalender'),
         url: j['url'] as String? ?? '',
         color: j['color'] as int? ?? 0xFF0E7490,
       );

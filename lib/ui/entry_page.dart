@@ -16,6 +16,7 @@ import 'calendar.dart';
 import 'event_dialog.dart';
 import 'storyboard.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 /// Ansicht und Bearbeitung eines Eintrags. Änderungen werden automatisch gespeichert.
 class EntryPage extends StatefulWidget {
@@ -96,7 +97,7 @@ class _EntryPageState extends State<EntryPage> {
   }
 
   Future<void> _addFiles() async {
-    final picked = await FilePicker.pickFiles(dialogTitle: 'Dateien hinzufügen');
+    final picked = await FilePicker.pickFiles(dialogTitle: tr('Dateien hinzufügen'));
     if (picked.isEmpty || entry == null) return;
     await store.addFiles(entry!, picked);
   }
@@ -110,10 +111,10 @@ class _EntryPageState extends State<EntryPage> {
       initialDate: initial,
       firstDate: DateTime(now.year - 1),
       lastDate: DateTime(now.year + 10),
-      helpText: 'Erinnerung am',
+      helpText: tr('Erinnerung am'),
     );
     if (d == null || !mounted) return;
-    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial), helpText: 'Uhrzeit');
+    final t = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(initial), helpText: tr('Uhrzeit'));
     if (t == null) return;
     e.reminderAt = DateTime(d.year, d.month, d.day, t.hour, t.minute);
     await store.saveEntry(e);
@@ -123,11 +124,11 @@ class _EntryPageState extends State<EntryPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Eintrag löschen?'),
-        content: const Text('Der Eintrag und alle angehängten Dateien werden entfernt.'),
+        title: Text(tr('Eintrag löschen?')),
+        content: Text(tr('Der Eintrag und alle angehängten Dateien werden entfernt.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
         ],
       ),
     );
@@ -153,7 +154,7 @@ class _EntryPageState extends State<EntryPage> {
           children: [
             DropdownButton<String>(
               value: cat?.id,
-              hint: const Text('Kategorie wählen'),
+              hint: Text(tr('Kategorie wählen')),
               underline: const SizedBox(),
               borderRadius: BorderRadius.circular(10),
               items: [
@@ -171,8 +172,8 @@ class _EntryPageState extends State<EntryPage> {
               autofocus: widget.isNew,
               onChanged: (_) => _changed(),
               style: TextStyle(fontSize: wide ? 28 : 22, fontWeight: FontWeight.w700, color: p.ink),
-              decoration: const InputDecoration(
-                hintText: 'Titel',
+              decoration: InputDecoration(
+                hintText: tr('Titel'),
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
@@ -181,8 +182,7 @@ class _EntryPageState extends State<EntryPage> {
               ),
             ),
             Text(
-              'Angelegt am ${DateFormat('d. MMMM yyyy, HH:mm').format(e.createdAt)} Uhr'
-              '${store.showIdeasInCalendar ? ' · erscheint im Kalender an diesem Tag' : ''}',
+              tr('Angelegt am {0} Uhr{1}', {'0': DateFormat(tr('d. MMMM yyyy, HH:mm')).format(e.createdAt), '1': store.showIdeasInCalendar ? tr(' · erscheint im Kalender an diesem Tag') : ''}),
               style: TextStyle(fontSize: 13, color: p.muted),
             ),
             const SizedBox(height: 12),
@@ -195,8 +195,8 @@ class _EntryPageState extends State<EntryPage> {
               minLines: 10,
               keyboardType: TextInputType.multiline,
               style: TextStyle(fontSize: 15, height: 1.6, color: p.ink),
-              decoration: const InputDecoration(
-                hintText: 'Notizen, Gedanken, Links …',
+              decoration: InputDecoration(
+                hintText: tr('Notizen, Gedanken, Links …'),
                 border: InputBorder.none,
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
@@ -225,14 +225,14 @@ class _EntryPageState extends State<EntryPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Dateiablage', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+                Text(tr('Dateiablage'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
                 const SizedBox(height: 12),
                 _FilesView(entry: e),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: _addFiles,
                   icon: const Icon(Icons.upload_file, size: 18),
-                  label: const Text('Dateien hinzufügen'),
+                  label: Text(tr('Dateien hinzufügen')),
                 ),
               ],
             ),
@@ -245,16 +245,16 @@ class _EntryPageState extends State<EntryPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Erinnerung', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+                Text(tr('Erinnerung'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
                 const SizedBox(height: 6),
-                Text('Erscheint im Kalender und als Benachrichtigung.',
+                Text(tr('Erscheint im Kalender und als Benachrichtigung.'),
                     style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
                 const SizedBox(height: 12),
                 if (e.reminderAt == null)
                   OutlinedButton.icon(
                     onPressed: _pickReminder,
                     icon: const Icon(Icons.notifications_none, size: 18),
-                    label: const Text('Erinnerung setzen'),
+                    label: Text(tr('Erinnerung setzen')),
                   )
                 else
                   Row(
@@ -264,11 +264,11 @@ class _EntryPageState extends State<EntryPage> {
                           style: OutlinedButton.styleFrom(foregroundColor: p.reminder, side: BorderSide(color: p.reminder)),
                           onPressed: _pickReminder,
                           icon: const Icon(Icons.notifications_active_outlined, size: 18),
-                          label: Text(DateFormat('d. MMM yyyy, HH:mm').format(e.reminderAt!)),
+                          label: Text(DateFormat(tr('d. MMM yyyy, HH:mm')).format(e.reminderAt!)),
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Erinnerung entfernen',
+                        tooltip: tr('Erinnerung entfernen'),
                         onPressed: () {
                           e.reminderAt = null;
                           store.saveEntry(e);
@@ -286,25 +286,25 @@ class _EntryPageState extends State<EntryPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Zurück zur Pinnwand', style: TextStyle(fontSize: 15)),
+        title: Text(tr('Zurück zur Pinnwand'), style: TextStyle(fontSize: 15)),
         actions: [
           TextButton.icon(
             onPressed: () => store.setEntryDone(e, !e.done),
             icon: Icon(e.done ? Icons.check_circle : Icons.radio_button_unchecked,
                 color: e.done ? Palette.of(context).kind(DayItemKind.event) : null),
-            label: Text(e.done ? 'Erledigt ${DateFormat('d.M.').format(e.doneAt!)}' : 'Erledigt'),
+            label: Text(e.done ? tr('Erledigt {0}', {'0': DateFormat(tr('d.M.')).format(e.doneAt!)}) : tr('Erledigt')),
           ),
           IconButton(
-            tooltip: e.pinned ? 'Nicht mehr anheften' : 'Anheften (steht dann oben)',
+            tooltip: e.pinned ? tr('Nicht mehr anheften') : tr('Anheften (steht dann oben)'),
             onPressed: () => store.togglePinned(e),
             icon: Icon(e.pinned ? Icons.push_pin : Icons.push_pin_outlined),
           ),
           IconButton(
-            tooltip: 'Exportieren (Markdown mit Anhängen)',
-            onPressed: () => exportEntriesFlow(context, [e], e.title.trim().isEmpty ? 'Idee' : e.title),
+            tooltip: tr('Exportieren (Markdown mit Anhängen)'),
+            onPressed: () => exportEntriesFlow(context, [e], e.title.trim().isEmpty ? tr('Idee') : e.title),
             icon: const Icon(Icons.ios_share_outlined),
           ),
-          IconButton(tooltip: 'Eintrag löschen', onPressed: _delete, icon: const Icon(Icons.delete_outline)),
+          IconButton(tooltip: tr('Eintrag löschen'), onPressed: _delete, icon: const Icon(Icons.delete_outline)),
           const SizedBox(width: 8),
         ],
       ),
@@ -348,10 +348,10 @@ class _LinksCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Verknüpfte Ideen', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+            Text(tr('Verknüpfte Ideen'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
             const SizedBox(height: 8),
             if (linked.isEmpty)
-              Text('Noch keine. Verknüpfte Ideen siehst du in beiden Ideen.',
+              Text(tr('Noch keine.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
             for (final l in linked)
               Padding(
@@ -362,11 +362,11 @@ class _LinksCard extends StatelessWidget {
                   child: ListTile(
                     dense: true,
                     leading: Icon(Icons.link, color: _catColor(context, l)),
-                    title: Text(l.title.isEmpty ? 'Ohne Titel' : l.title, overflow: TextOverflow.ellipsis),
+                    title: Text(l.title.isEmpty ? tr('Ohne Titel') : l.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(store.category(l.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
                     onTap: () => openEntry(context, l),
                     trailing: IconButton(
-                      tooltip: 'Verknüpfung entfernen',
+                      tooltip: tr('Verknüpfung entfernen'),
                       icon: const Icon(Icons.close, size: 18),
                       onPressed: () => store.removeLink(entry, l),
                     ),
@@ -377,7 +377,7 @@ class _LinksCard extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () => _add(context),
               icon: const Icon(Icons.add_link, size: 18),
-              label: const Text('Idee verknüpfen'),
+              label: Text(tr('Idee verknüpfen')),
             ),
           ],
         ),
@@ -402,7 +402,7 @@ class _BoardsCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Liegt auf', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+            Text(tr('Liegt auf'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
             const SizedBox(height: 8),
             for (final b in boards)
               Padding(
@@ -433,7 +433,7 @@ class _BoardsCard extends StatelessWidget {
     final names = <String>{};
     for (final c in b.cards.where((c) => c.kind == CardKind.idea && c.entryId == entry.id)) {
       final g = b.groupAt(c);
-      names.add(g == null ? 'Ohne Abschnitt' : (g.title.isEmpty ? 'Abschnitt' : g.title));
+      names.add(g == null ? tr('Ohne Abschnitt') : (g.title.isEmpty ? tr('Abschnitt') : g.title));
     }
     return names.join(', ');
   }
@@ -454,12 +454,12 @@ class _EventsCard extends StatelessWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.add),
-              title: const Text('Neuen Termin anlegen'),
+              title: Text(tr('Neuen Termin anlegen')),
               onTap: () => Navigator.pop(c, 'new'),
             ),
             ListTile(
               leading: const Icon(Icons.event),
-              title: const Text('Vorhandenen Termin aussuchen'),
+              title: Text(tr('Vorhandenen Termin aussuchen')),
               onTap: () => Navigator.pop(c, 'pick'),
             ),
           ],
@@ -499,7 +499,7 @@ class _EventsCard extends StatelessWidget {
               subtitle: Text(subtitle, overflow: TextOverflow.ellipsis),
               onTap: onTap,
               trailing: IconButton(
-                tooltip: 'Verknüpfung entfernen',
+                tooltip: tr('Verknüpfung entfernen'),
                 icon: const Icon(Icons.close, size: 18),
                 onPressed: onRemove,
               ),
@@ -512,10 +512,10 @@ class _EventsCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Termine', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
+            Text(tr('Termine'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
             const SizedBox(height: 8),
             if (events.isEmpty && external.isEmpty)
-              Text('Noch keine. Verknüpfte Termine siehst du hier und im Kalender.',
+              Text(tr('Noch keine.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
             for (final ev in events)
               tile(
@@ -531,7 +531,7 @@ class _EventsCard extends StatelessWidget {
                 title: live?.title ?? link.title,
                 subtitle: [
                   dateLabel(live?.start ?? link.start, live?.allDay ?? link.allDay),
-                  live?.feed.name ?? 'nicht mehr im Abo',
+                  live?.feed.name ?? tr('nicht mehr im Abo'),
                 ].join(' · '),
                 onTap: live == null ? null : () => showExternalEventDialog(context, live),
                 onRemove: () => store.unlinkExternal(link.key, entry),
@@ -540,7 +540,7 @@ class _EventsCard extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: () => _add(context),
               icon: const Icon(Icons.event_available, size: 18),
-              label: const Text('Termin verknüpfen'),
+              label: Text(tr('Termin verknüpfen')),
             ),
           ],
         ),
@@ -571,7 +571,7 @@ class _EventPickerState extends State<_EventPicker> {
     // Eigene Termine und Termine aus Abos (Google) gemeinsam
     final all = <(Object, String, DateTime, bool, Color, String)>[
       for (final e in store.events)
-        if (!widget.exclude.contains(e.id)) (e, e.title, e.start, e.allDay, p.kind(DayItemKind.event), 'Eigener Termin'),
+        if (!widget.exclude.contains(e.id)) (e, e.title, e.start, e.allDay, p.kind(DayItemKind.event), tr('Eigener Termin')),
       for (final x in store.externalEvents)
         if (x.key.isNotEmpty && !widget.exclude.contains(x.key))
           (x, x.title, x.start, x.allDay, p.category(x.feed.color), x.feed.name),
@@ -582,7 +582,7 @@ class _EventPickerState extends State<_EventPicker> {
     final past = all.where((o) => o.$3.isBefore(startOfToday)).toList().reversed;
     final options = [...upcoming, ...past];
     return AlertDialog(
-      title: const Text('Termin verknüpfen'),
+      title: Text(tr('Termin verknüpfen')),
       content: SizedBox(
         width: 460,
         height: 420,
@@ -591,12 +591,12 @@ class _EventPickerState extends State<_EventPicker> {
             TextField(
               autofocus: true,
               onChanged: (v) => setState(() => query = v),
-              decoration: const InputDecoration(hintText: 'Termin suchen …', prefixIcon: Icon(Icons.search, size: 20)),
+              decoration: InputDecoration(hintText: tr('Termin suchen …'), prefixIcon: Icon(Icons.search, size: 20)),
             ),
             const SizedBox(height: 8),
             Expanded(
               child: options.isEmpty
-                  ? Center(child: Text('Kein passender Termin.', style: TextStyle(color: p.muted)))
+                  ? Center(child: Text(tr('Kein passender Termin.'), style: TextStyle(color: p.muted)))
                   : ListView(
                       children: [
                         for (final (obj, title, start, allDay, color, source) in options)
@@ -613,7 +613,7 @@ class _EventPickerState extends State<_EventPicker> {
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
     );
   }
 }
@@ -647,7 +647,7 @@ class _EntryPickerState extends State<EntryPicker> {
         .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q))
         .toList();
     return AlertDialog(
-      title: const Text('Idee verknüpfen'),
+      title: Text(tr('Idee verknüpfen')),
       content: SizedBox(
         width: 460,
         height: 420,
@@ -656,19 +656,19 @@ class _EntryPickerState extends State<EntryPicker> {
             TextField(
               autofocus: true,
               onChanged: (v) => setState(() => query = v),
-              decoration: const InputDecoration(hintText: 'Idee suchen …', prefixIcon: Icon(Icons.search, size: 20)),
+              decoration: InputDecoration(hintText: tr('Idee suchen …'), prefixIcon: Icon(Icons.search, size: 20)),
             ),
             const SizedBox(height: 8),
             Expanded(
               child: options.isEmpty
-                  ? Center(child: Text('Keine passende Idee.', style: TextStyle(color: p.muted)))
+                  ? Center(child: Text(tr('Keine passende Idee.'), style: TextStyle(color: p.muted)))
                   : ListView(
                       children: [
                         for (final e in options)
                           ListTile(
                             dense: true,
                             leading: CircleAvatar(radius: 5, backgroundColor: _catColor(context, e)),
-                            title: Text(e.title.isEmpty ? 'Ohne Titel' : e.title, overflow: TextOverflow.ellipsis),
+                            title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title, overflow: TextOverflow.ellipsis),
                             subtitle: Text(
                               e.text.replaceAll('\n', ' '),
                               maxLines: 1,
@@ -682,7 +682,7 @@ class _EntryPickerState extends State<EntryPicker> {
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Abbrechen'))],
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
     );
   }
 }
@@ -753,11 +753,11 @@ class TagEditorState extends State<TagEditor> {
               InputChip(
                 avatar: TagColorDot(tag: t, size: 12),
                 label: Text('#$t', style: TextStyle(color: tagColorOf(context, t))),
-                tooltip: 'Antippen: Farbe wählen',
+                tooltip: tr('Antippen: Farbe wählen'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => pickTagColor(context, t),
                 onDeleted: () => store.removeTag(e, t),
-                deleteButtonTooltipMessage: 'Tag entfernen',
+                deleteButtonTooltipMessage: tr('Tag entfernen'),
               ),
             SizedBox(
               width: 180,
@@ -773,8 +773,8 @@ class TagEditorState extends State<TagEditor> {
                 },
                 onSubmitted: _add,
                 style: TextStyle(fontSize: 14, color: p.ink),
-                decoration: const InputDecoration(
-                  hintText: 'Tag hinzufügen …',
+                decoration: InputDecoration(
+                  hintText: tr('Tag hinzufügen …'),
                   isDense: true,
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
@@ -804,7 +804,7 @@ class TagEditorState extends State<TagEditor> {
                 if (typed.isNotEmpty && !suggestions.contains(typed) && !e.tags.contains(typed))
                   ActionChip(
                     avatar: const Icon(Icons.add, size: 16),
-                    label: Text('Neu: #$typed'),
+                    label: Text(tr('Neu: #{typed}', {'typed': typed})),
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _add(typed),
                   ),
@@ -824,7 +824,7 @@ class _FilesView extends StatelessWidget {
   Future<void> _open(BuildContext context, String path) async {
     final res = await OpenFilex.open(path);
     if (res.type != ResultType.done && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Konnte Datei nicht öffnen: ${res.message}')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Konnte Datei nicht öffnen: {0}', {'0': res.message}))));
     }
   }
 
@@ -833,11 +833,11 @@ class _FilesView extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Datei entfernen?'),
+        title: Text(tr('Datei entfernen?')),
         content: Text(name),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Entfernen')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Entfernen'))),
         ],
       ),
     );
@@ -851,7 +851,7 @@ class _FilesView extends StatelessWidget {
     final images = entry.files.where(isImageFile).toList();
     final docs = entry.files.where((f) => !isImageFile(f)).toList();
     if (entry.files.isEmpty) {
-      return Text('Noch keine Dateien.', style: TextStyle(fontSize: 13, color: p.muted));
+      return Text(tr('Noch keine Dateien.'), style: TextStyle(fontSize: 13, color: p.muted));
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -897,7 +897,7 @@ class _FilesView extends StatelessWidget {
                 title: Text(d, overflow: TextOverflow.ellipsis),
                 onTap: () => _open(context, store.filePath(entry, d)),
                 trailing: IconButton(
-                  tooltip: 'Datei entfernen',
+                  tooltip: tr('Datei entfernen'),
                   icon: const Icon(Icons.close, size: 18),
                   onPressed: () => _remove(context, d),
                 ),
@@ -907,7 +907,7 @@ class _FilesView extends StatelessWidget {
         if (images.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text('Bild antippen zum Öffnen, lange drücken zum Entfernen.',
+            child: Text(tr('Antippen: öffnen · lange drücken: entfernen'),
                 style: TextStyle(fontSize: 11, color: p.muted)),
           ),
       ],

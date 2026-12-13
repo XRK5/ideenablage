@@ -3,6 +3,8 @@
 /// Abstand („alle 2 Wochen“) und Ende (nie, an einem Datum, nach X Mal).
 library;
 
+import 'i18n.dart';
+
 enum RepeatFreq { daily, weekly, monthly, yearly }
 
 /// Wie ein monatlicher Termin wiederholt wird.
@@ -182,30 +184,33 @@ List<DateTime> occurrences(DateTime start, Repeat? r, DateTime from, DateTime to
   return out;
 }
 
-const weekdayShort = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
-const weekdayLong = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
-const _ordinal = ['1.', '2.', '3.', '4.', 'letzten'];
+List<String> get weekdayShort => [tr('Mo'), tr('Di'), tr('Mi'), tr('Do'), tr('Fr'), tr('Sa'), tr('So')];
+List<String> get weekdayLong => [tr('Montag'), tr('Dienstag'), tr('Mittwoch'), tr('Donnerstag'), tr('Freitag'), tr('Samstag'), tr('Sonntag')];
+List<String> get _ordinal => [tr('1.'), tr('2.'), tr('3.'), tr('4.'), tr('letzten')];
 
 /// Kurzbeschreibung, z. B. „Alle 2 Wochen am Mo, Mi · bis 31.12.2026“.
 String describeRepeat(Repeat r, DateTime start) {
   final n = r.interval;
   final base = switch (r.freq) {
-    RepeatFreq.daily => n == 1 ? 'Täglich' : 'Alle $n Tage',
+    RepeatFreq.daily => n == 1 ? tr('Täglich') : tr('Alle {n} Tage', {'n': n}),
     RepeatFreq.weekly =>
-      '${n == 1 ? 'Wöchentlich' : 'Alle $n Wochen'} am '
-          '${(r.weekdays.isEmpty ? [start.weekday] : ([...r.weekdays]..sort())).map((d) => weekdayShort[d - 1]).join(', ')}',
-    RepeatFreq.monthly => '${n == 1 ? 'Monatlich' : 'Alle $n Monate'} ${monthModeLabel(r.monthMode, start)}',
-    RepeatFreq.yearly => n == 1 ? 'Jährlich' : 'Alle $n Jahre',
+      tr('{0} am {1}', {
+        '0': n == 1 ? tr('Wöchentlich') : tr('Alle {n} Wochen', {'n': n}),
+        '1': (r.weekdays.isEmpty ? [start.weekday] : ([...r.weekdays]..sort())).map((d) => weekdayShort[d - 1]).join(', '),
+      }),
+    RepeatFreq.monthly =>
+      '${n == 1 ? tr('Monatlich') : tr('Alle {n} Monate', {'n': n})} ${monthModeLabel(r.monthMode, start)}',
+    RepeatFreq.yearly => n == 1 ? tr('Jährlich') : tr('Alle {n} Jahre', {'n': n}),
   };
   final end = r.until != null
-      ? ' · bis ${r.until!.day}.${r.until!.month}.${r.until!.year}'
-      : (r.count != null ? ' · ${r.count} Mal' : '');
+      ? tr(' · bis {0}.{1}.{2}', {'0': r.until!.day, '1': r.until!.month, '2': r.until!.year})
+      : (r.count != null ? tr(' · {0} Mal', {'0': r.count}) : '');
   return '$base$end';
 }
 
 String monthModeLabel(MonthMode m, DateTime start) {
-  if (m == MonthMode.dayOfMonth) return 'am ${start.day}.';
+  if (m == MonthMode.dayOfMonth) return tr('am {0}.', {'0': start.day});
   final isLast = start.day + 7 > _daysInMonth(start.year, start.month);
   final nth = isLast ? 4 : (start.day - 1) ~/ 7;
-  return 'am ${_ordinal[nth]} ${weekdayLong[start.weekday - 1]}';
+  return tr('am {0} {1}', {'0': _ordinal[nth], '1': weekdayLong[start.weekday - 1]});
 }

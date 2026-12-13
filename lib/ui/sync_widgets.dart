@@ -4,20 +4,22 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import 'settings_page.dart' show formatPercent;
 import 'theme.dart';
+import '../i18n.dart';
 
 String syncStatusText(BuildContext context) {
   final sync = AppScope.of(context).sync;
-  if (!sync.connected) return 'Dropbox nicht verbunden';
-  if (sync.syncing) return 'Wird abgeglichen…';
-  if (sync.lastError != null) return 'Fehler beim Abgleich';
+  if (!sync.connected) return tr('Dropbox nicht verbunden');
+  if (sync.syncing) return tr('Wird abgeglichen…');
+  if (sync.needsPassword) return tr('Passwort nötig');
+  if (sync.lastError != null) return tr('Fehler beim Abgleich');
   final last = sync.lastSync;
-  if (last == null) return 'Noch nie abgeglichen';
+  if (last == null) return tr('Noch nie abgeglichen');
   final now = DateTime.now();
   final mins = now.difference(last).inMinutes;
-  if (mins < 1) return 'Gerade abgeglichen';
-  if (mins < 60) return 'Vor $mins Min. abgeglichen';
-  if (last.day == now.day && now.difference(last).inHours < 24) return 'Heute ${DateFormat('HH:mm').format(last)} abgeglichen';
-  return 'Zuletzt ${DateFormat('d. MMM, HH:mm').format(last)}';
+  if (mins < 1) return tr('Gerade abgeglichen');
+  if (mins < 60) return tr('Vor {mins} Min. abgeglichen', {'mins': mins});
+  if (last.day == now.day && now.difference(last).inHours < 24) return tr('Heute {0} abgeglichen', {'0': DateFormat('HH:mm').format(last)});
+  return tr('Zuletzt {0}', {'0': DateFormat(tr('d. MMM, HH:mm')).format(last)});
 }
 
 Future<void> runSync(BuildContext context, VoidCallback openSettings) async {
@@ -28,7 +30,8 @@ Future<void> runSync(BuildContext context, VoidCallback openSettings) async {
   }
   await sync.sync();
   if (!context.mounted) return;
-  final msg = sync.lastError ?? sync.lastResult ?? 'Fertig';
+  if (sync.needsPassword) openSettings();
+  final msg = sync.lastError ?? sync.lastResult ?? tr('Fertig');
   ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(msg)));
 }
 
@@ -59,7 +62,7 @@ class SyncCard extends StatelessWidget {
             const SizedBox(height: 4),
             Padding(
               padding: const EdgeInsets.only(left: 24),
-              child: Text('${formatPercent(sync.space!.freePercent!)} Speicher frei',
+              child: Text(tr('{0} Speicher frei', {'0': formatPercent(sync.space!.freePercent!)}),
                   style: TextStyle(fontSize: 12, color: p.muted)),
             ),
           ],
@@ -70,7 +73,7 @@ class SyncCard extends StatelessWidget {
             icon: sync.syncing
                 ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: p.muted))
                 : const Icon(Icons.sync, size: 18),
-            label: Text(sync.connected ? 'Synchronisieren' : 'Verbinden'),
+            label: Text(sync.connected ? tr('Synchronisieren') : tr('Verbinden')),
           ),
         ],
       ),

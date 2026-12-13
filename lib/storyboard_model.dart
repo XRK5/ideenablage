@@ -3,6 +3,7 @@
 
 import 'dart:math' as math;
 import 'dart:ui';
+import 'i18n.dart';
 
 Map<String, dynamic> _unknown(Map<String, dynamic> j, Set<String> known) =>
     {for (final e in j.entries) if (!known.contains(e.key)) e.key: e.value};
@@ -110,11 +111,12 @@ class BoardGroup {
     required this.y,
     required this.w,
     required this.h,
-    this.title = 'Neuer Abschnitt',
+    String? title,
     required this.color,
     this.collapsed = false,
     Map<String, dynamic>? extra,
-  }) : extra = extra ?? {};
+  })  : title = title ?? tr('Neuer Abschnitt'),
+        extra = extra ?? {};
 
   /// Größe eines eingeklappten Abschnitts.
   static const pillSize = Size(240, 56);
@@ -156,9 +158,9 @@ enum LineStyle { solid, dashed, dotted }
 
 extension LineStyleLabel on LineStyle {
   String get label => switch (this) {
-        LineStyle.solid => 'Linie',
-        LineStyle.dashed => 'Gestrichelt',
-        LineStyle.dotted => 'Gepunktet',
+        LineStyle.solid => tr('Linie'),
+        LineStyle.dashed => tr('Gestrichelt'),
+        LineStyle.dotted => tr('Gepunktet'),
       };
 }
 
@@ -258,7 +260,7 @@ class Board {
 
   factory Board.fromJson(Map<String, dynamic> j) => Board(
         id: j['id'] as String,
-        name: j['name'] as String? ?? 'Board',
+        name: j['name'] as String? ?? tr('Board'),
         order: j['order'] as int? ?? 0,
         updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
         deleted: j['deleted'] as bool? ?? false,
@@ -331,20 +333,20 @@ enum BoardTemplate { empty, threeActs, heroJourney }
 
 extension BoardTemplateInfo on BoardTemplate {
   String get label => switch (this) {
-        BoardTemplate.empty => 'Leer',
-        BoardTemplate.threeActs => 'Drei Akte',
-        BoardTemplate.heroJourney => 'Heldenreise',
+        BoardTemplate.empty => tr('Leer'),
+        BoardTemplate.threeActs => tr('Drei Akte'),
+        BoardTemplate.heroJourney => tr('Heldenreise'),
       };
   String get description => switch (this) {
-        BoardTemplate.empty => 'Freie Fläche ohne Abschnitte.',
-        BoardTemplate.threeActs => 'Anfang, Konfrontation, Auflösung.',
-        BoardTemplate.heroJourney => 'Die zwölf Stationen nach Vogler, in vier Farben.',
+        BoardTemplate.empty => tr('Freie Fläche ohne Abschnitte.'),
+        BoardTemplate.threeActs => tr('Anfang, Konfrontation, Auflösung.'),
+        BoardTemplate.heroJourney => tr('Die zwölf Stationen nach Vogler, in vier Farben.'),
       };
 }
 
-const heroStations = [
-  'Gewohnte Welt', 'Ruf des Abenteuers', 'Weigerung', 'Mentor', 'Über die Schwelle', 'Proben, Verbündete, Feinde',
-  'Vordringen zur Höhle', 'Entscheidende Prüfung', 'Belohnung', 'Rückweg', 'Auferstehung', 'Rückkehr mit dem Elixier',
+final heroStations = [
+  tr('Gewohnte Welt'), tr('Ruf des Abenteuers'), tr('Weigerung'), tr('Mentor'), tr('Über die Schwelle'), tr('Proben, Verbündete, Feinde'),
+  tr('Vordringen zur Höhle'), tr('Entscheidende Prüfung'), tr('Belohnung'), tr('Rückweg'), tr('Auferstehung'), tr('Rückkehr mit dem Elixier'),
 ];
 
 /// Abschnitte einer Vorlage. [colors] ist die Kategorie-Palette, [newId] erzeugt IDs.
@@ -353,7 +355,7 @@ List<BoardGroup> templateGroups(BoardTemplate t, List<int> colors, String Functi
     case BoardTemplate.empty:
       return [];
     case BoardTemplate.threeActs:
-      const acts = [('Akt 1: Anfang', 0), ('Akt 2: Konfrontation', 2), ('Akt 3: Auflösung', 7)];
+      final acts = [(tr('Akt 1: Anfang'), 0), (tr('Akt 2: Konfrontation'), 2), (tr('Akt 3: Auflösung'), 7)];
       return [
         for (final (i, (title, c)) in acts.indexed)
           BoardGroup(id: newId(), x: 40 + i * 480.0, y: 60, w: 440, h: 520, title: title, color: colors[c % colors.length]),

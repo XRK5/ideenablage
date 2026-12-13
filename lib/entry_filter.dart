@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'i18n.dart';
 
 enum EntrySort {
   newest('Neueste zuerst'),
@@ -8,8 +9,9 @@ enum EntrySort {
   edited('Zuletzt bearbeitet'),
   title('Titel A–Z');
 
-  const EntrySort(this.label);
-  final String label;
+  const EntrySort(this._label);
+  final String _label;
+  String get label => tr(_label);
 }
 
 const _imageExtensions = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'};

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../holiday_region.dart';
 import '../holidays.dart';
 import '../main.dart';
 import '../models.dart';
@@ -10,9 +11,11 @@ import '../store.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../linux_desktop.dart';
 import 'data_actions.dart';
+import 'encryption_settings.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key});
@@ -49,50 +52,34 @@ class SettingsPage extends StatelessWidget {
           child: ListView(
             padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 32),
             children: [
-              Text('Einstellungen', style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+              Text(tr('Einstellungen'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
               const SizedBox(height: 20),
-              section('Darstellung', [
+              section(tr('Sprache'), [const _LanguageSettings()]),
+              section(tr('Darstellung'), [
                 SegmentedButton<ThemeModeSetting>(
-                  segments: const [
-                    ButtonSegment(value: ThemeModeSetting.system, label: Text('System'), icon: Icon(Icons.brightness_auto_outlined)),
-                    ButtonSegment(value: ThemeModeSetting.light, label: Text('Hell'), icon: Icon(Icons.light_mode_outlined)),
-                    ButtonSegment(value: ThemeModeSetting.dark, label: Text('Dunkel'), icon: Icon(Icons.dark_mode_outlined)),
+                  segments: [
+                    ButtonSegment(value: ThemeModeSetting.system, label: Text(tr('System')), icon: Icon(Icons.brightness_auto_outlined)),
+                    ButtonSegment(value: ThemeModeSetting.light, label: Text(tr('Hell')), icon: Icon(Icons.light_mode_outlined)),
+                    ButtonSegment(value: ThemeModeSetting.dark, label: Text(tr('Dunkel')), icon: Icon(Icons.dark_mode_outlined)),
                   ],
                   selected: {store.themeMode},
                   onSelectionChanged: (s) => store.themeMode = s.first,
                 ),
               ]),
-              section('Tags', [const _TagSettings()]),
-              section('Kalender', [
+              section(tr('Tags'), [const _TagSettings()]),
+              section(tr('Kalender'), [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Neue Ideen im Kalender zeigen'),
-                  subtitle: const Text('Zeigt jede Idee an dem Tag, an dem sie angelegt wurde. '
-                      'Mit Terminen verknüpfte Ideen siehst du immer beim Termin.'),
+                  title: Text(tr('Neue Ideen im Kalender zeigen')),
+                  subtitle: Text(tr('Zeigt jede Idee am Tag, an dem sie angelegt wurde.')),
                   value: store.showIdeasInCalendar,
                   onChanged: (v) => store.showIdeasInCalendar = v,
                 ),
               ]),
-              section('Feiertage', [
-                DropdownButtonFormField<String>(
-                  initialValue: store.bundesland,
-                  decoration: const InputDecoration(labelText: 'Bundesland'),
-                  items: [
-                    for (final e in bundeslaender.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) store.bundesland = v;
-                  },
-                ),
-                const SizedBox(height: 8),
-                Text('Die Feiertage werden in der App berechnet, dafür ist kein Internet nötig.',
-                    style: TextStyle(fontSize: 13, color: p.muted)),
-              ]),
-              section('Abonnierte Kalender', [
+              section(tr('Feiertage'), [const _HolidaySettings()]),
+              section(tr('Abonnierte Kalender'), [
                 Text(
-                  'Hier kannst du z. B. deinen Google Kalender einbinden (nur lesen). In Google Kalender am PC: '
-                  'Einstellungen → deinen Kalender auswählen → „Kalender integrieren“ → „Geheime Adresse im iCal-Format“ kopieren '
-                  'und hier einfügen.',
+                  tr('Z. B. Google Kalender (nur lesen): am PC unter Einstellungen → dein Kalender → „Geheime Adresse im iCal-Format“ kopieren.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
                 ),
                 const SizedBox(height: 12),
@@ -103,7 +90,7 @@ class SettingsPage extends StatelessWidget {
                     title: Text(f.name),
                     subtitle: Text(f.url, maxLines: 1, overflow: TextOverflow.ellipsis),
                     trailing: IconButton(
-                      tooltip: 'Abo entfernen',
+                      tooltip: tr('Abo entfernen'),
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () {
                         store.feeds = store.feeds.where((x) => x.url != f.url).toList();
@@ -116,11 +103,11 @@ class SettingsPage extends StatelessWidget {
                     OutlinedButton.icon(
                       onPressed: () => _addFeed(context),
                       icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Kalender abonnieren'),
+                      label: Text(tr('Kalender abonnieren')),
                     ),
                     const SizedBox(width: 12),
                     if (store.feeds.isNotEmpty)
-                      TextButton(onPressed: store.refreshing ? null : store.refreshFeeds, child: const Text('Jetzt aktualisieren')),
+                      TextButton(onPressed: store.refreshing ? null : store.refreshFeeds, child: Text(tr('Jetzt aktualisieren'))),
                   ],
                 ),
                 if (store.feedError != null)
@@ -129,26 +116,25 @@ class SettingsPage extends StatelessWidget {
                     child: Text(store.feedError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
                   ),
               ]),
-              section('Benachrichtigungen', [
+              section(tr('Benachrichtigungen'), [
                 Text(
-                  'Am Handy kommen Erinnerungen auch bei geschlossener App. Am PC erscheinen sie, solange die App läuft.',
+                  tr('Am Handy auch bei geschlossener App, am PC nur bei laufender App.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
                 ),
                 const SizedBox(height: 12),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: OutlinedButton.icon(
-                    onPressed: () => AppScope.remindersOf(context).showNow('Test', 'So sehen deine Erinnerungen aus.'),
+                    onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
                     icon: const Icon(Icons.notifications_outlined, size: 18),
-                    label: const Text('Test-Benachrichtigung senden'),
+                    label: Text(tr('Test-Benachrichtigung senden')),
                   ),
                 ),
               ]),
               if (Platform.isAndroid)
-                section('Schnell-Notiz', [
+                section(tr('Schnell-Notiz'), [
                   Text(
-                    'Neue Ideen aus dem Startbildschirm-Widget „Neue Idee“ und aus „Teilen mit → Ideenablage“ landen in dieser Kategorie. '
-                    'Das Widget fügst du hinzu, indem du lange auf eine freie Stelle des Startbildschirms drückst und „Widgets“ wählst.',
+                    tr('Ideen aus dem Widget „Neue Idee“ und aus „Teilen mit“ landen hier. Widget hinzufügen: Startbildschirm lange drücken → „Widgets“.'),
                     style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
                   ),
                   const SizedBox(height: 8),
@@ -163,17 +149,18 @@ class SettingsPage extends StatelessWidget {
                     },
                   ),
                 ]),
-              if (Platform.isLinux) section('Mini-Kalender auf dem Desktop', [const _MiniCalendarSettings()]),
-              section('Dropbox-Abgleich', [const DropboxSection()]),
-              section('Backup und Export', [const BackupSection()]),
-              section('Daten', [
-                Text('Alle Ideen und Dateien liegen in diesem Ordner:', style: TextStyle(fontSize: 13, color: p.muted)),
+              if (Platform.isLinux) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
+              section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
+              if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
+              section(tr('Backup und Export'), [const BackupSection()]),
+              section(tr('Daten'), [
+                Text(tr('Alle Ideen und Dateien liegen in diesem Ordner:'), style: TextStyle(fontSize: 13, color: p.muted)),
                 const SizedBox(height: 6),
                 Row(
                   children: [
                     Expanded(child: SelectableText(store.root.path, style: TextStyle(fontSize: 13, color: p.ink))),
                     IconButton(
-                      tooltip: 'Pfad kopieren',
+                      tooltip: tr('Pfad kopieren'),
                       icon: const Icon(Icons.copy, size: 18),
                       onPressed: () => Clipboard.setData(ClipboardData(text: store.root.path)),
                     ),
@@ -189,7 +176,7 @@ class SettingsPage extends StatelessWidget {
 
   Future<void> _addFeed(BuildContext context) async {
     final store = AppScope.of(context);
-    final name = TextEditingController(text: store.feeds.isEmpty ? 'Google Kalender' : '');
+    final name = TextEditingController(text: store.feeds.isEmpty ? tr('Google Kalender') : '');
     final url = TextEditingController();
     var color = 0xFF0E7490;
     await showDialog(
@@ -198,19 +185,19 @@ class SettingsPage extends StatelessWidget {
         builder: (ctx, setState) {
           final p = Palette.of(ctx);
           return AlertDialog(
-            title: const Text('Kalender abonnieren'),
+            title: Text(tr('Kalender abonnieren')),
             content: SizedBox(
               width: 420,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextField(controller: name, decoration: const InputDecoration(labelText: 'Name')),
+                  TextField(controller: name, decoration: InputDecoration(labelText: tr('Name'))),
                   const SizedBox(height: 12),
                   TextField(
                     controller: url,
                     autofocus: true,
-                    decoration: const InputDecoration(labelText: 'iCal-Adresse (https://… .ics)'),
+                    decoration: InputDecoration(labelText: tr('iCal-Adresse (https://… .ics)')),
                   ),
                   const SizedBox(height: 16),
                   Wrap(
@@ -236,19 +223,19 @@ class SettingsPage extends StatelessWidget {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Abbrechen')),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen'))),
               FilledButton(
                 onPressed: () {
                   final u = url.text.trim();
                   if (u.isEmpty) return;
                   store.feeds = [
                     ...store.feeds,
-                    IcsFeed(name: name.text.trim().isEmpty ? 'Kalender' : name.text.trim(), url: u, color: color),
+                    IcsFeed(name: name.text.trim().isEmpty ? tr('Kalender') : name.text.trim(), url: u, color: color),
                   ];
                   store.refreshFeeds();
                   Navigator.pop(ctx);
                 },
-                child: const Text('Hinzufügen'),
+                child: Text(tr('Hinzufügen')),
               ),
             ],
           );
@@ -291,7 +278,7 @@ class _DropboxSectionState extends State<DropboxSection> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Code von Dropbox eintragen'),
+        title: Text(tr('Code von Dropbox eintragen')),
         content: SizedBox(
           width: 420,
           child: Column(
@@ -299,17 +286,17 @@ class _DropboxSectionState extends State<DropboxSection> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(opened
-                  ? 'Im Browser hat sich Dropbox geöffnet. Melde dich an, erlaube den Zugriff und kopiere den angezeigten Code hierher.'
-                  : 'Öffne diese Adresse im Browser, erlaube den Zugriff und kopiere den Code hierher:'),
+                  ? tr('Dropbox ist im Browser offen. Anmelden, Zugriff erlauben, Code hier einfügen.')
+                  : tr('Adresse im Browser öffnen, Zugriff erlauben, Code hier einfügen:')),
               if (!opened) SelectableText(url.toString(), style: const TextStyle(fontSize: 12)),
               const SizedBox(height: 12),
-              TextField(controller: code, autofocus: true, decoration: const InputDecoration(labelText: 'Code')),
+              TextField(controller: code, autofocus: true, decoration: InputDecoration(labelText: tr('Code'))),
             ],
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Verbinden')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Verbinden'))),
         ],
       ),
     );
@@ -319,7 +306,7 @@ class _DropboxSectionState extends State<DropboxSection> {
       await sync.finishConnect(code.text);
       await sync.sync();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sync.lastError ?? 'Dropbox verbunden. ${sync.lastResult ?? ''}')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sync.lastError ?? tr('Dropbox verbunden. {0}', {'0': sync.lastResult ?? ''}))));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
@@ -338,7 +325,7 @@ class _DropboxSectionState extends State<DropboxSection> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Verbunden. ${syncStatusText(context)}.', style: TextStyle(fontSize: 14, color: p.ink)),
+          Text(tr('Verbunden. {0}.', {'0': syncStatusText(context)}), style: TextStyle(fontSize: 14, color: p.ink)),
           const SizedBox(height: 10),
           const DropboxSpaceBar(),
           if (sync.lastError != null)
@@ -348,8 +335,8 @@ class _DropboxSectionState extends State<DropboxSection> {
             ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Automatisch abgleichen'),
-            subtitle: const Text('Beim Start und kurz nach dem Schließen einer Idee oder eines Termins'),
+            title: Text(tr('Automatisch abgleichen')),
+            subtitle: Text(tr('Beim Start und kurz nach dem Schließen einer Idee oder eines Termins')),
             value: sync.autoSync,
             onChanged: (v) => sync.autoSync = v,
           ),
@@ -360,24 +347,24 @@ class _DropboxSectionState extends State<DropboxSection> {
               FilledButton.icon(
                 onPressed: sync.syncing ? null : () => runSync(context, () {}),
                 icon: const Icon(Icons.sync, size: 18),
-                label: const Text('Jetzt synchronisieren'),
+                label: Text(tr('Jetzt synchronisieren')),
               ),
               TextButton(
                 onPressed: () async {
                   final ok = await showDialog<bool>(
                     context: context,
                     builder: (c) => AlertDialog(
-                      title: const Text('Verbindung trennen?'),
-                      content: const Text('Deine Daten bleiben auf diesem Gerät und in Dropbox erhalten.'),
+                      title: Text(tr('Verbindung trennen?')),
+                      content: Text(tr('Deine Daten bleiben auf diesem Gerät und in Dropbox erhalten.')),
                       actions: [
-                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-                        FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Trennen')),
+                        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+                        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Trennen'))),
                       ],
                     ),
                   );
                   if (ok == true) await sync.disconnect();
                 },
-                child: const Text('Verbindung trennen'),
+                child: Text(tr('Verbindung trennen')),
               ),
             ],
           ),
@@ -389,14 +376,11 @@ class _DropboxSectionState extends State<DropboxSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Einmalig nötig: Lege auf dropbox.com/developers/apps eine eigene kleine Dropbox-App an '
-          '(„Scoped access“, „App folder“, beliebiger Name). Hake unter „Permissions“ files.content.read und '
-          'files.content.write an und speichere. Kopiere dann den „App key“ hierher. '
-          'Die Daten landen in Dropbox im Ordner Apps/<App-Name>.',
+          tr('Einmalig: Auf dropbox.com/developers/apps eine App anlegen („Scoped access“, „App folder“). Unter „Permissions“ files.content.read und files.content.write anhaken, dann den „App key“ hier einfügen.'),
           style: muted,
         ),
         const SizedBox(height: 12),
-        TextField(controller: key, decoration: const InputDecoration(labelText: 'App key')),
+        TextField(controller: key, decoration: InputDecoration(labelText: tr('App key'))),
         const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerLeft,
@@ -405,7 +389,7 @@ class _DropboxSectionState extends State<DropboxSection> {
             icon: busy
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.link, size: 18),
-            label: const Text('Mit Dropbox verbinden'),
+            label: Text(tr('Mit Dropbox verbinden')),
           ),
         ),
       ],
@@ -431,14 +415,12 @@ class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Ein kleines Fenster mit Monatsübersicht und deinen nächsten Terminen, das auf dem Desktop offen bleibt. '
-          'Über das Menü (⋮) im Mini-Kalender machst du ihn auf dem Desktop fest: ohne Rahmen, hinter allen Fenstern '
-          'und auf allen Arbeitsflächen. Verschieben: an der Monatszeile ziehen.',
+          tr('Monat und nächste Termine als kleines Fenster auf dem Desktop. Über ⋮ festmachen, an der Monatszeile verschieben.'),
           style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Beim Anmelden starten'),
+          title: Text(tr('Beim Anmelden starten')),
           value: autostart,
           onChanged: (v) async {
             await LinuxDesktop.setAutostart(v);
@@ -450,7 +432,7 @@ class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
           child: OutlinedButton.icon(
             onPressed: LinuxDesktop.openMiniCalendar,
             icon: const Icon(Icons.calendar_view_month_outlined, size: 18),
-            label: const Text('Mini-Kalender öffnen'),
+            label: Text(tr('Mini-Kalender öffnen')),
           ),
         ),
         if (LinuxDesktop.softwareRendering) ...[
@@ -463,9 +445,7 @@ class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
               border: Border.all(color: Colors.orange.withValues(alpha: .5)),
             ),
             child: Text(
-              'Die App zeichnet gerade ohne Grafikkarte (Software-Zeichnen über „llvmpipe“). Das kostet viel '
-              'Rechenleistung, vor allem beim Verschieben im Storyboard. Meist fehlt der passende Grafiktreiber '
-              '(z. B. mesa bzw. nvidia-utils) oder er wird unter Wayland nicht gefunden.',
+              tr('Die App zeichnet ohne Grafikkarte („llvmpipe“) und braucht viel Rechenleistung. Meist fehlt ein Grafiktreiber (z. B. mesa oder nvidia-utils).'),
               style: TextStyle(fontSize: 13, color: p.ink, height: 1.45),
             ),
           ),
@@ -504,14 +484,13 @@ class _DropboxSpaceBarState extends State<DropboxSpaceBar> {
     final s = sync.space;
     if (sync.spaceError != null) {
       return Text(
-        '${sync.spaceError} Hake ihn auf dropbox.com/developers/apps bei deiner App unter „Permissions“ an, '
-        'trenne dann hier die Verbindung und verbinde neu.',
+        tr('{0} Auf dropbox.com/developers/apps unter „Permissions“ anhaken, dann hier trennen und neu verbinden.', {'0': sync.spaceError}),
         style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.error, height: 1.45),
       );
     }
     final percent = s?.freePercent;
     if (s == null || percent == null) {
-      return Text('Dropbox-Speicher wird abgefragt…', style: TextStyle(fontSize: 13, color: p.muted));
+      return Text(tr('Dropbox-Speicher wird abgefragt…'), style: TextStyle(fontSize: 13, color: p.muted));
     }
     final usedShare = (s.used / s.allocated).clamp(0.0, 1.0);
     final color = percent < 5
@@ -528,7 +507,7 @@ class _DropboxSpaceBarState extends State<DropboxSpaceBar> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Dropbox: ${formatPercent(percent)} frei',
+                tr('Dropbox: {0} frei', {'0': formatPercent(percent)}),
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
               ),
             ),
@@ -554,7 +533,7 @@ String formatPercent(double v) {
 
 /// Dateigröße lesbar in KB/MB/GB/TB (Basis 1024, wie Dropbox sie anzeigt).
 String formatBytes(int bytes) {
-  const units = ['Byte', 'KB', 'MB', 'GB', 'TB'];
+  final units = [tr('Byte'), 'KB', 'MB', 'GB', 'TB'];
   var v = bytes.toDouble();
   var i = 0;
   while (v >= 1024 && i < units.length - 1) {
@@ -575,16 +554,16 @@ class _TagSettings extends StatelessWidget {
     final name = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Tag umbenennen'),
+        title: Text(tr('Tag umbenennen')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(labelText: 'Neuer Name'),
+          decoration: InputDecoration(labelText: tr('Neuer Name')),
           onSubmitted: (v) => Navigator.pop(c, v),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Umbenennen')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Abbrechen'))),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(tr('Umbenennen'))),
         ],
       ),
     );
@@ -596,11 +575,11 @@ class _TagSettings extends StatelessWidget {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Tag #$tag löschen?'),
-        content: Text('Der Tag wird aus ${count == 1 ? 'einer Idee' : '$count Ideen'} entfernt. Die Ideen selbst bleiben erhalten.'),
+        title: Text(tr('Tag #{tag} löschen?', {'tag': tag})),
+        content: Text(tr('Der Tag wird aus {0} entfernt. Die Ideen selbst bleiben erhalten.', {'0': count == 1 ? tr('einer Idee') : tr('{n} Ideen', {'n': count})})),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Löschen')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
         ],
       ),
     );
@@ -613,13 +592,13 @@ class _TagSettings extends StatelessWidget {
     final p = Palette.of(context);
     final tags = store.tagCounts;
     if (tags.isEmpty) {
-      return Text('Noch keine Tags. Du vergibst sie in einer Idee unter dem Titel.',
+      return Text(tr('Noch keine Tags. Vergeben kannst du sie in einer Idee.'),
           style: TextStyle(fontSize: 13, color: p.muted));
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Umbenennen oder Löschen wirkt auf alle Ideen mit diesem Tag. Ein Tipp auf den Farbpunkt wählt die Farbe.',
+        Text(tr('Wirkt auf alle Ideen mit diesem Tag. Farbpunkt antippen wählt die Farbe.'),
             style: TextStyle(fontSize: 13, color: p.muted)),
         const SizedBox(height: 8),
         for (final t in tags.entries)
@@ -627,22 +606,203 @@ class _TagSettings extends StatelessWidget {
             dense: true,
             contentPadding: EdgeInsets.zero,
             leading: IconButton(
-              tooltip: 'Farbe wählen',
+              tooltip: tr('Farbe wählen'),
               onPressed: () => pickTagColor(context, t.key),
               icon: TagColorDot(tag: t.key, size: 18),
             ),
             title: Text('#${t.key}', style: TextStyle(color: tagColorOf(context, t.key))),
-            subtitle: Text(t.value == 1 ? '1 Idee' : '${t.value} Ideen'),
+            subtitle: Text(t.value == 1 ? tr('1 Idee') : tr('{0} Ideen', {'0': t.value})),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(tooltip: 'Umbenennen', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _rename(context, t.key)),
+                IconButton(tooltip: tr('Umbenennen'), icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _rename(context, t.key)),
                 IconButton(
-                    tooltip: 'Löschen', icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => _delete(context, t.key, t.value)),
+                    tooltip: tr('Löschen'), icon: const Icon(Icons.delete_outline, size: 18), onPressed: () => _delete(context, t.key, t.value)),
               ],
             ),
           ),
       ],
     );
   }
+}
+
+
+class _LanguageSettings extends StatefulWidget {
+  const _LanguageSettings();
+
+  @override
+  State<_LanguageSettings> createState() => _LanguageSettingsState();
+}
+
+class _LanguageSettingsState extends State<_LanguageSettings> {
+  bool _changed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final current = store.prefs.getString('language') ?? 'system';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: current,
+          items: [
+            DropdownMenuItem(value: 'system', child: Text(tr('Wie das System'))),
+            for (final e in I18n.languages.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: (v) async {
+            if (v == null) return;
+            if (v == 'system') {
+              await store.prefs.remove('language');
+            } else {
+              await store.prefs.setString('language', v);
+            }
+            setState(() => _changed = true);
+          },
+        ),
+        if (_changed)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(tr('Gilt nach dem nächsten Start der App.'), style: TextStyle(fontSize: 13, color: p.muted)),
+          ),
+      ],
+    );
+  }
+}
+
+class _HolidaySettings extends StatelessWidget {
+  const _HolidaySettings();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final r = store.holidayRegion;
+    final muted = TextStyle(fontSize: 13, color: p.muted);
+    final countryValue = switch (r.kind) { 'DE' => 'DE', 'US' => 'US', 'OH' => 'OH', _ => 'none' };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: countryValue,
+          decoration: InputDecoration(labelText: tr('Land')),
+          items: [
+            DropdownMenuItem(value: 'DE', child: Text(tr('Deutschland'))),
+            DropdownMenuItem(value: 'US', child: Text(tr('USA'))),
+            DropdownMenuItem(
+                value: 'OH', child: Text(r.kind == 'OH' ? tr('Weitere: {0}', {'0': r.country}) : tr('Weitere Länder …'))),
+            DropdownMenuItem(value: 'none', child: Text(tr('Keine Feiertage'))),
+          ],
+          onChanged: (v) async {
+            switch (v) {
+              case 'DE':
+                store.holidayRegion = HolidayRegion.parse('DE-NW');
+              case 'US':
+                store.holidayRegion = HolidayRegion.parse('US');
+              case 'none':
+                store.holidayRegion = HolidayRegion.parse('none');
+              case 'OH':
+                final picked = await _pickPlace(context, tr('Land wählen'), () => store.openHolidays.countries(I18n.lang));
+                if (picked != null) store.holidayRegion = HolidayRegion.parse('OH:${picked.code}');
+            }
+          },
+        ),
+        if (r.kind == 'DE') ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: r.subdivision,
+            decoration: InputDecoration(labelText: tr('Bundesland')),
+            items: [
+              for (final e in bundeslaender.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) {
+              if (v != null) store.holidayRegion = HolidayRegion.parse('DE-$v');
+            },
+          ),
+        ],
+        if (r.kind == 'OH') ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.place_outlined, size: 18),
+              label: Text(r.subdivision.isEmpty ? tr('Region wählen (optional)') : tr('Region: {0}', {'0': r.subdivision})),
+              onPressed: () async {
+                final picked = await _pickPlace(
+                    context, tr('Region wählen'), () => store.openHolidays.subdivisions(r.country, I18n.lang),
+                    allowNone: true);
+                if (picked != null) {
+                  store.holidayRegion = HolidayRegion.parse(
+                      picked.code.isEmpty ? 'OH:${r.country}' : 'OH:${r.country}:${picked.code}');
+                }
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Text(
+          r.isOnline ? tr('Von OpenHolidays, einmal im Jahr geladen.') : tr('Werden offline berechnet.'),
+          style: muted,
+        ),
+        if (store.holidayError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(store.holidayError!, style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.error)),
+          ),
+      ],
+    );
+  }
+}
+
+/// Auswahlliste für Länder oder Regionen aus OpenHolidays, mit Suche.
+Future<OhPlace?> _pickPlace(BuildContext context, String title, Future<List<OhPlace>> Function() load,
+    {bool allowNone = false}) {
+  return showDialog<OhPlace>(
+    context: context,
+    builder: (ctx) {
+      final future = load();
+      var query = '';
+      return StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 380,
+            height: 420,
+            child: FutureBuilder<List<OhPlace>>(
+              future: future,
+              builder: (ctx, snap) {
+                if (snap.hasError) return Text(tr('Konnte die Liste nicht laden. Bist du online?'));
+                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                final q = query.toLowerCase();
+                final list = snap.data!
+                    .where((x) => q.isEmpty || x.name.toLowerCase().contains(q) || x.code.toLowerCase().contains(q))
+                    .toList();
+                return Column(
+                  children: [
+                    TextField(
+                      autofocus: true,
+                      decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: tr('Suchen …')),
+                      onChanged: (v) => setState(() => query = v),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        children: [
+                          if (allowNone)
+                            ListTile(title: Text(tr('Ganzes Land')), onTap: () => Navigator.pop(ctx, OhPlace('', ''))),
+                          for (final x in list)
+                            ListTile(title: Text(x.name), subtitle: Text(x.code), onTap: () => Navigator.pop(ctx, x)),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen')))],
+        ),
+      );
+    },
+  );
 }

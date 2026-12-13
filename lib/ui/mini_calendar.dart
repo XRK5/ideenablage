@@ -9,6 +9,7 @@ import '../main.dart';
 import '../notifications.dart';
 import '../store.dart';
 import 'theme.dart';
+import '../i18n.dart';
 
 /// Kleiner Kalender für den Linux-Desktop: Monatsübersicht und die nächsten Termine.
 /// Läuft als eigenes Fenster (`ideenablage --widget`) und liest nur; Änderungen macht die große App.
@@ -24,7 +25,7 @@ class MiniCalendarApp extends StatelessWidget {
       child: ValueListenableBuilder(
         valueListenable: store.themeModeNotifier,
         builder: (context, _, _) => MaterialApp(
-          title: 'Ideenablage Mini-Kalender',
+          title: tr('Ideenablage Mini-Kalender'),
           debugShowCheckedModeBanner: false,
           theme: buildTheme(Palette.light),
           darkTheme: buildTheme(Palette.darkPalette),
@@ -33,8 +34,8 @@ class MiniCalendarApp extends StatelessWidget {
             ThemeModeSetting.light => ThemeMode.light,
             ThemeModeSetting.dark => ThemeMode.dark,
           },
-          locale: const Locale('de', 'DE'),
-          supportedLocales: const [Locale('de', 'DE')],
+          locale: appLocale,
+          supportedLocales: supportedAppLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           home: const MiniCalendar(),
         ),
@@ -155,13 +156,13 @@ class _MiniCalendarState extends State<MiniCalendar> {
           children: [
             Expanded(
               child: Text(
-                DateFormat('MMMM yyyy').format(month),
+                DateFormat(tr('MMMM yyyy')).format(month),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: p.ink),
               ),
             ),
-            _iconButton(Icons.chevron_left, 'Vorheriger Monat', () => _shift(-1)),
-            _iconButton(Icons.today_outlined, 'Heute', () => setState(() => _setToday(jump: true))),
-            _iconButton(Icons.chevron_right, 'Nächster Monat', () => _shift(1)),
+            _iconButton(Icons.chevron_left, tr('Vorheriger Monat'), () => _shift(-1)),
+            _iconButton(Icons.today_outlined, tr('Heute'), () => setState(() => _setToday(jump: true))),
+            _iconButton(Icons.chevron_right, tr('Nächster Monat'), () => _shift(1)),
             _menu(p),
           ],
         ),
@@ -174,13 +175,13 @@ class _MiniCalendarState extends State<MiniCalendar> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (!isToday) ...[
-          _heading(p, DateFormat('EEEE, d. MMMM').format(selected)),
-          if (selectedItems.isEmpty) _empty(p, 'Nichts an diesem Tag.'),
+          _heading(p, DateFormat(tr('EEEE, d. MMMM')).format(selected)),
+          if (selectedItems.isEmpty) _empty(p, tr('Nichts an diesem Tag.')),
           for (final it in selectedItems) _ItemRow(item: it),
           const SizedBox(height: 10),
         ],
-        _heading(p, 'Demnächst'),
-        if (upcoming.isEmpty) _empty(p, 'Keine Termine in den zwei Wochen danach.'),
+        _heading(p, tr('Demnächst')),
+        if (upcoming.isEmpty) _empty(p, tr('Keine Termine in den zwei Wochen danach.')),
         for (final u in upcoming) _ItemRow(item: u.item, day: u.day, from: selected),
       ],
     );
@@ -232,7 +233,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
                   behavior: HitTestBehavior.opaque,
                   onPanStart: (_) => LinuxDesktop.startResize(),
                   child: Tooltip(
-                    message: 'Ziehen, um die Größe zu ändern',
+                    message: tr('Ziehen, um die Größe zu ändern'),
                     waitDuration: const Duration(milliseconds: 600),
                     child: SizedBox(
                       width: 22,
@@ -260,7 +261,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
       IconButton(tooltip: tip, visualDensity: VisualDensity.compact, iconSize: 20, onPressed: onTap, icon: Icon(icon));
 
   Widget _menu(Palette p) => PopupMenuButton<String>(
-    tooltip: 'Menü',
+    tooltip: tr('Menü'),
     icon: const Icon(Icons.more_vert, size: 20),
     onSelected: (v) {
       switch (v) {
@@ -275,24 +276,24 @@ class _MiniCalendarState extends State<MiniCalendar> {
       }
     },
     itemBuilder: (context) => [
-      const PopupMenuItem(value: 'open', child: Text('Große App öffnen')),
+      PopupMenuItem(value: 'open', child: Text(tr('Große App öffnen'))),
       const PopupMenuDivider(),
       if (LinuxDesktop.isKde)
         PopupMenuItem(
           value: 'pin',
-          child: Text(pinned ? 'Vom Desktop lösen (mit Rahmen)' : 'Auf dem Desktop festmachen'),
+          child: Text(pinned ? tr('Vom Desktop lösen (mit Rahmen)') : tr('Auf dem Desktop festmachen')),
         ),
       PopupMenuItem(
         value: 'autostart',
         child: Row(
           children: [
-            Expanded(child: const Text('Beim Anmelden starten')),
+            Expanded(child: Text(tr('Beim Anmelden starten'))),
             Icon(autostart ? Icons.check_box : Icons.check_box_outline_blank, size: 20, color: p.accent),
           ],
         ),
       ),
       const PopupMenuDivider(),
-      const PopupMenuItem(value: 'close', child: Text('Mini-Kalender schließen')),
+      PopupMenuItem(value: 'close', child: Text(tr('Mini-Kalender schließen'))),
     ],
   );
 
@@ -327,11 +328,11 @@ String dayLabelFrom(DateTime from, DateTime day) {
   final now = DateTime.now();
   final isRealToday = from.year == now.year && from.month == now.month && from.day == now.day;
   return switch (diff) {
-    0 when isRealToday => 'Heute',
-    1 when isRealToday => 'Morgen',
-    0 => DateFormat('EE d. MMM').format(day),
-    1 => 'Morgen · ${DateFormat('EE d. MMM').format(day)}',
-    _ => DateFormat('EE d. MMM').format(day),
+    0 when isRealToday => tr('Heute'),
+    1 when isRealToday => tr('Morgen'),
+    0 => DateFormat(tr('EE d. MMM')).format(day),
+    1 => tr('Morgen · {0}', {'0': DateFormat(tr('EE d. MMM')).format(day)}),
+    _ => DateFormat(tr('EE d. MMM')).format(day),
   };
 }
 
@@ -375,9 +376,9 @@ class _ItemRow extends StatelessWidget {
     if (day != null && from != null) {
       parts.add(dayLabelFrom(from!, day!));
     }
-    if (item.time != null) parts.add('${DateFormat('HH:mm').format(item.time!)} Uhr');
-    if (item.kind == DayItemKind.holiday) parts.add(item.official ? 'Feiertag' : 'Gedenktag');
-    if (item.kind == DayItemKind.reminder) parts.add('Erinnerung');
+    if (item.time != null) parts.add(tr('{0} Uhr', {'0': DateFormat('HH:mm').format(item.time!)}));
+    if (item.kind == DayItemKind.holiday) parts.add(item.official ? tr('Feiertag') : tr('Gedenktag'));
+    if (item.kind == DayItemKind.reminder) parts.add(tr('Erinnerung'));
     if (item.kind == DayItemKind.external) parts.add(item.external!.feed.name);
     return parts.join(' · ');
   }
@@ -445,7 +446,7 @@ class _MiniMonthGrid extends StatelessWidget {
     final start = DateTime(first.year, first.month, 1 - (first.weekday - 1));
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final weeks = ((first.weekday - 1 + daysInMonth) / 7).ceil();
-    const wd = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+    final wd = [tr('Mo'), tr('Di'), tr('Mi'), tr('Do'), tr('Fr'), tr('Sa'), tr('So')];
 
     return Column(
       children: [

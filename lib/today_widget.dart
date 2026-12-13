@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import 'i18n.dart';
 import 'models.dart';
 import 'store.dart';
 
@@ -57,7 +58,7 @@ Map<String, dynamic> todayWidgetData(AppStore store, DateTime now, {int days = 1
       'items': [
         for (final it in items)
           {
-            'title': it.label.isEmpty ? 'Ohne Titel' : it.label,
+            'title': it.label.isEmpty ? tr('Ohne Titel') : it.label,
             'time': it.time == null
                 ? ''
                 : (it.event?.end != null && it.dayCount == 1
@@ -66,10 +67,10 @@ Map<String, dynamic> todayWidgetData(AppStore store, DateTime now, {int days = 1
                     : '${two(it.time!.hour)}:${two(it.time!.minute)}'),
             'where': it.event?.location.trim() ?? '',
             'kind': switch (it.kind) {
-              DayItemKind.holiday => 'Feiertag',
+              DayItemKind.holiday => tr('Feiertag'),
               DayItemKind.external => it.external!.feed.name,
-              DayItemKind.reminder => 'Erinnerung',
-              _ => it.dayNo > 0 ? 'Tag ${it.dayNo}/${it.dayCount}' : '',
+              DayItemKind.reminder => tr('Erinnerung'),
+              _ => it.dayNo > 0 ? tr('Tag {0}/{1}', {'0': it.dayNo, '1': it.dayCount}) : '',
             },
             'color': _color(it),
             'done': it.done,
