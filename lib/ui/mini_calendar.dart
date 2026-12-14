@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../linux_desktop.dart';
+import '../desktop.dart';
 import '../main.dart';
 import '../notifications.dart';
 import '../store.dart';
@@ -64,12 +64,9 @@ class _MiniCalendarState extends State<MiniCalendar> {
   void initState() {
     super.initState();
     _setToday(jump: true);
-    if (LinuxDesktop.isLinux) {
-      pinned = LinuxDesktop.pinned;
-      autostart = LinuxDesktop.autostart;
-      // Regel aus älteren Versionen auffrischen (dort hielt KWin die Größe fest).
-      LinuxDesktop.updatePinRule();
-    }
+    _loadWindowState();
+    // Regel aus älteren Linux-Versionen auffrischen (dort hielt KWin die Größe fest).
+    Desktop.refreshPinRule();
     // Die große App ändert die Daten nebenher. Alle 30 s wird nur geprüft, ob sie etwas geändert hat
     // (eine Datei, die sie dann anfasst); nur dann wird neu eingelesen. Dabei fällt auch der Tageswechsel auf.
     _reloadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _check());
@@ -169,16 +166,26 @@ class _MiniCalendarState extends State<MiniCalendar> {
     selected = month == DateTime(today.year, today.month) ? today : month;
   });
 
+  Future<void> _loadWindowState() async {
+    final p = await Desktop.isPinned();
+    final a = await Desktop.getAutostart();
+    if (mounted) {
+      setState(() {
+        pinned = p;
+        autostart = a;
+      });
+    }
+  }
+
   Future<void> _togglePinned() async {
-    await LinuxDesktop.setPinned(!pinned);
-    // Neu starten, damit KDE die Regel sicher auf das Fenster anwendet.
-    await LinuxDesktop.restartMiniCalendar();
-    exit(0);
+    // Linux: startet dafür neu. Windows: gilt sofort.
+    await Desktop.setPinned(!pinned);
+    await _loadWindowState();
   }
 
   Future<void> _toggleAutostart() async {
-    await LinuxDesktop.setAutostart(!autostart);
-    setState(() => autostart = LinuxDesktop.autostart);
+    await Desktop.setAutostart(!autostart);
+    await _loadWindowState();
   }
 
   @override
@@ -192,7 +199,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
 
     final header = GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onPanStart: (_) => LinuxDesktop.startMove(),
+      onPanStart: (_) => Desktop.startMove(),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 8, 4, 4),
         child: Row(
@@ -266,7 +273,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
             ],
           ),
           // Festgemacht hat das Fenster keinen Rahmen: Griff unten rechts zum Ändern der Größe.
-          if (pinned && LinuxDesktop.isLinux)
+          if (pinned)
             Positioned(
               right: 0,
               bottom: 0,
@@ -274,7 +281,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
                 cursor: SystemMouseCursors.resizeDownRight,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onPanStart: (_) => LinuxDesktop.startResize(),
+                  onPanStart: (_) => Desktop.startResize(),
                   child: Tooltip(
                     message: tr('Ziehen, um die Größe zu ändern'),
                     waitDuration: const Duration(milliseconds: 600),
@@ -309,7 +316,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
     onSelected: (v) {
       switch (v) {
         case 'open':
-          LinuxDesktop.openMainApp();
+          Desktop.openMainApp();
         case 'pin':
           _togglePinned();
         case 'autostart':
@@ -321,7 +328,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
     itemBuilder: (context) => [
       PopupMenuItem(value: 'open', child: Text(tr('Große App öffnen'))),
       const PopupMenuDivider(),
-      if (LinuxDesktop.isKde)
+      if (Desktop.canPin)
         PopupMenuItem(
           value: 'pin',
           child: Text(pinned ? tr('Vom Desktop lösen (mit Rahmen)') : tr('Auf dem Desktop festmachen')),
@@ -433,7 +440,7 @@ class _ItemRow extends StatelessWidget {
     final color = item.done ? p.muted.withValues(alpha: .5) : base;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
-      onTap: LinuxDesktop.openMainApp,
+      onTap: Desktop.openMainApp,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
         child: Row(

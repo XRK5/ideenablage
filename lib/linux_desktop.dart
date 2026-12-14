@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -68,9 +69,64 @@ class LinuxDesktop {
 
   // ---- Starten ----
   /// Öffnet die große App. Ist sie schon offen, kommt ihr Fenster nach vorne.
-  static Future<void> openMainApp() => _start([]);
+  static Future<void> openMainApp() async {
+    await _start([]);
+    _raiseLater(mainAppClass);
+  }
 
-  static Future<void> openMiniCalendar() => _start(['--widget']);
+  static Future<void> openMiniCalendar() async {
+    await _start(['--widget']);
+    // Festgemacht bleibt er absichtlich hinter allen Fenstern.
+    if (!pinned) _raiseLater(widgetClass);
+  }
+
+  /// Fensterklasse der großen App (APPLICATION_ID in linux/CMakeLists.txt).
+  static const mainAppClass = 'de.ideenablage.ideenablage';
+
+  /// KDE lässt ein neu gestartetes Fenster nicht vor das aktive Fenster (Fokusschutz), auch nicht mit
+  /// Start-Token. Deshalb holt ein kurzes KWin-Skript das Fenster kurz danach nach vorne.
+  static void _raiseLater(String windowClass) {
+    if (!isKde) return;
+    Future.delayed(const Duration(milliseconds: 1200), () => raiseWithKwin(windowClass));
+  }
+
+  static Future<void> raiseWithKwin(String windowClass) async {
+    final name = 'ideenablage-nach-vorne';
+    File? file;
+    try {
+      file = File(p.join(Directory.systemTemp.path, 'ideenablage-nach-vorne-$pid.js'));
+      await file.writeAsString(kwinRaiseScript(windowClass));
+      // Falls ein altes Skript mit dem Namen noch geladen ist.
+      await _dbus(['/Scripting', 'org.kde.kwin.Scripting.unloadScript', 'string:$name']);
+      final loaded = await _dbus(['/Scripting', 'org.kde.kwin.Scripting.loadScript', 'string:${file.path}', 'string:$name']);
+      final id = RegExp(r'int32\s+(-?\d+)').firstMatch(loaded ?? '')?.group(1);
+      if (id == null || id.startsWith('-')) return;
+      // Plasma 6: /Scripting/Script<id>, Plasma 5: /<id>.
+      if (await _dbus(['/Scripting/Script$id', 'org.kde.kwin.Script.run']) == null) {
+        await _dbus(['/$id', 'org.kde.kwin.Script.run']);
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
+      await _dbus(['/Scripting', 'org.kde.kwin.Scripting.unloadScript', 'string:$name']);
+    } catch (e) {
+      debugPrint('Nach vorne holen nicht möglich: $e');
+    } finally {
+      try {
+        await file?.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Ruft eine KWin-Methode über D-Bus auf; Ausgabe oder null bei Fehler.
+  static Future<String?> _dbus(List<String> args) async {
+    try {
+      final r = await Process.run('dbus-send', [
+        '--session', '--print-reply', '--dest=org.kde.KWin', args.first, ...args.sublist(1),
+      ]);
+      return r.exitCode == 0 ? r.stdout.toString() : null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Startet den Mini-Kalender neu: Es darf immer nur einer laufen, deshalb startet der neue erst,
   /// wenn dieser beendet ist.
@@ -183,6 +239,22 @@ class LinuxDesktop {
     }
   }
 }
+
+/// KWin-Skript, das das Fenster mit dieser Klasse aktiviert (Plasma 6 und Plasma 5).
+String kwinRaiseScript(String windowClass) => '''
+(function () {
+  var cls = ${jsonEncode(windowClass)};
+  var list = workspace.windowList ? workspace.windowList() : workspace.clientList();
+  for (var i = 0; i < list.length; i++) {
+    var w = list[i];
+    if (String(w.resourceClass) === cls || String(w.resourceName) === cls) {
+      if (w.minimized) w.minimized = false;
+      if (workspace.activeWindow !== undefined) workspace.activeWindow = w;
+      else workspace.activeClient = w;
+    }
+  }
+})();
+''';
 
 /// Einträge unseres Abschnitts in kwinrulesrc (leer, wenn es ihn nicht gibt).
 Map<String, String> kwinRuleSection(String content, {String id = LinuxDesktop.ruleId}) {

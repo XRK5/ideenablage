@@ -266,8 +266,14 @@ class AppStore extends ChangeNotifier {
     await _writeJson(f.path, {'format': format, 'app': appVersion});
   }
 
-  /// Dokumente-Ordner; unter Linux ohne xdg-user-dirs fällt er auf ~/Documents zurück.
+  /// Dokumente-Ordner; unter Linux ohne xdg-user-dirs fällt er auf ~/Documents zurück, unter Windows der Benutzerordner.
   Future<String> _documentsPath() async {
+    // Windows: „Dokumente“ liegt oft in OneDrive. Dann glichen OneDrive und Dropbox dieselben Dateien ab,
+    // deshalb liegt der Ordner dort direkt im Benutzerordner (C:\Users\<Name>\Ideenablage).
+    if (Platform.isWindows) {
+      final home = Platform.environment['USERPROFILE'];
+      if (home != null && home.isNotEmpty) return home;
+    }
     try {
       return (await getApplicationDocumentsDirectory()).path;
     } catch (_) {

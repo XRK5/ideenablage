@@ -14,6 +14,7 @@ import 'i18n.dart';
 /// Erinnerungen als Push-Benachrichtigung.
 ///
 /// Android: Das System plant die Benachrichtigungen, sie kommen auch bei geschlossener App.
+/// Windows: ebenso vom System geplant (klappt das nicht, wie unter Linux).
 /// Linux: Solange die App läuft, prüft sie alle 30 Sekunden, ob etwas fällig ist.
 class Reminders {
   Reminders(this.store);
@@ -31,7 +32,16 @@ class Reminders {
       priority: Priority.high,
     ),
     linux: LinuxNotificationDetails(),
+    windows: WindowsNotificationDetails(),
   );
+
+  /// Kennung für Windows-Benachrichtigungen (fest, nie ändern: sonst erscheint die App doppelt in den
+  /// Windows-Einstellungen unter „Benachrichtigungen“).
+  static const windowsAppId = 'Ideenablage.Ideenablage';
+  static const _windowsGuid = '6b2f3c1e-8d4a-4e7b-9f21-5a3c7d9e0b14';
+
+  /// Plant das System die Erinnerungen (auch bei geschlossener App)?
+  bool _systemPlans = false;
 
   Future<void> init() async {
     try {
@@ -43,6 +53,11 @@ class Reminders {
             settings: InitializationSettings(
               android: AndroidInitializationSettings('@mipmap/ic_launcher'),
               linux: LinuxInitializationSettings(defaultActionName: tr('Öffnen')),
+              windows: const WindowsInitializationSettings(
+                appName: 'Ideenablage',
+                appUserModelId: windowsAppId,
+                guid: _windowsGuid,
+              ),
             ),
           ) ??
           false;
@@ -55,9 +70,10 @@ class Reminders {
       debugPrint('Benachrichtigungen nicht verfügbar: $e');
       _ready = false;
     }
+    _systemPlans = _ready && (Platform.isAndroid || Platform.isWindows);
     store.addListener(_scheduleSoon);
     await reschedule();
-    if (!Platform.isAndroid) {
+    if (!_systemPlans) {
       _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDue());
       _checkDue();
     }
@@ -102,7 +118,7 @@ class Reminders {
   bool? _exact;
 
   Future<void> reschedule() async {
-    if (!_ready || !Platform.isAndroid) return;
+    if (!_ready || !_systemPlans) return;
     try {
       final now = DateTime.now();
       final list = _upcoming().where((r) => r.$1.isAfter(now)).take(60).toList();
@@ -126,6 +142,11 @@ class Reminders {
       _planned = signature;
     } catch (e) {
       debugPrint('Planen fehlgeschlagen: $e');
+      // Windows: Kann das System nicht planen, prüft die App selbst (wie unter Linux).
+      if (Platform.isWindows && _timer == null) {
+        _systemPlans = false;
+        _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDue());
+      }
     }
   }
 
