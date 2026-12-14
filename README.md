@@ -1,76 +1,77 @@
 # Ideenablage
 
-Private App zum Sammeln von Ideen mit Bildern und Dokumenten, dazu ein Kalender mit Feiertagen,
-abonnierten Kalendern (z. B. Google) und Erinnerungen. Läuft unter Linux (Arch) und Android.
+Collect ideas with pictures and files, plan them on storyboards and keep a calendar next to them.
+For **Linux** (Arch) and **Android**. Syncs through your own Dropbox, optionally encrypted. No account, no server.
 
-## Installieren
+> The app will be renamed to **KASP** with version 2.0.
+> 🇩🇪 Deutsch: [siehe unten](#deutsch)
 
-Die fertigen Dateien gibt es unter **Releases** (rechts auf der Repository-Startseite).
+## Features
 
-### Android
-1. `Ideenablage.apk` aus dem neuesten Release auf dem Handy herunterladen und öffnen.
-2. Beim ersten Mal „Installation aus unbekannten Quellen“ für den Browser bzw. Dateimanager erlauben.
-3. **Update:** neue APK genauso öffnen, sie installiert sich über die alte. Die Daten bleiben erhalten.
+- Idea board with categories, tags, search, filters and pinning
+- Ideas with text and attached files (images, PDFs, anything); ideas can link to each other
+- Storyboards: drag cards, connect them with lines, group them in sections, timeline view
+- Calendar: your events, reminders, holidays (Germany by state, USA) and iCal subscriptions (e.g. Google Calendar, read-only)
+- Link events and ideas, mark both as done
+- Dropbox sync (automatic or by button), optional password encryption of the Dropbox copy
+- Backup, restore and export (Markdown, .ics)
+- Linux mini calendar window, Android widgets ("New idea", "Today") and "Share with"
+- English and German, light and dark mode
 
-### Linux (Arch)
-Variante A, einfach (ohne root):
-```sh
-tar xzf Ideenablage-linux-x64.tar.gz
-./ideenablage/install.sh      # zum Aktualisieren mit der neuen Version einfach erneut ausführen
-./ideenablage/uninstall.sh    # entfernt die App, deine Daten bleiben
-```
+## Install
 
-Variante B, empfohlen: eigene pacman-Paketquelle. Einmal in `/etc/pacman.conf` ans Ende schreiben:
+Downloads are on the [Releases](https://github.com/XRK5/ideenablage/releases/latest) page.
+
+**Android:** download `Ideenablage.apk` on your phone and open it (allow "install unknown apps" once).
+Updates install the same way, your data stays.
+
+**Arch Linux (recommended):** add this to the end of `/etc/pacman.conf`:
+
 ```ini
 [ideenablage]
 SigLevel = Optional TrustAll
 Server = https://github.com/XRK5/ideenablage-arch/releases/download/repo
 ```
-Dann `sudo pacman -Sy ideenablage`. Updates kommen danach ganz normal mit `sudo pacman -Syu`.
-Wer vorher Variante A benutzt hat, führt vorher einmal `uninstall.sh` aus.
-GitHub baut das Paket bei jedem Release selbst (Job `arch`, braucht das Secret `ARCH_REPO_TOKEN`).
 
-Variante C, von Hand: `packaging/arch/PKGBUILD` und `Ideenablage-linux-x64.tar.gz` in einen Ordner legen,
-dann `makepkg -si`.
+then run `sudo pacman -Sy ideenablage`. Updates come with `sudo pacman -Syu`.
 
-Benötigt `gtk3` und `libnotify` (meist schon installiert).
+**Other Linux (without root):**
 
-### Neue Version veröffentlichen
-Version in `pubspec.yaml` erhöhen (z. B. `1.2.0+3`, die Zahl hinter dem `+` muss immer steigen)
-und auf `main` pushen. GitHub baut alles und legt das Release `v1.2.0` an.
-
-## Funktionen
-
-- Pinnwand mit Kategorien, Suche und Karten mit Bildvorschau
-- Einträge mit Text und Dateiablage (Bilder, PDFs, beliebige Dateien)
-- Kalender: Anlagedatum der Ideen, eigene Termine, Feiertage je Bundesland (offline berechnet),
-  Kalender-Abos per iCal-Link (z. B. Google Kalender, nur lesen)
-- Termine (eigene und aus Kalender-Abos) mit Ideen verknüpfen
-- Automatischer Dropbox-Abgleich beim Start, etwa 5 Sekunden nach dem Schließen einer Idee oder eines Termins,
-  beim Verlassen der App und beim Speichern bzw. Verlassen des Storyboards (kein Zeittakt)
-- Erinnerungen als Benachrichtigung (Android auch bei geschlossener App, Linux während die App läuft)
-- Hell, dunkel oder wie das System
-
-## Daten
-
-Alles liegt als einzelne Dateien im Ordner `Dokumente/Ideenablage`:
-
-```
-categories/<id>.json
-entries/<id>/entry.json
-entries/<id>/files/…
-events/<id>.json
+```sh
+tar xzf Ideenablage-linux-x64.tar.gz
+./ideenablage/install.sh      # run again to update
+./ideenablage/uninstall.sh    # removes the app, keeps your data
 ```
 
-Der Dropbox-Abgleich (Sync-Button oder automatisch) gleicht jede Datei einzeln ab: Die neuere Version gewinnt, Löschungen werden übertragen.
+Needs `gtk3` and `libnotify`.
 
-Seit Version 1.2.0 enthält `entry.json` zusätzlich `tags` (Liste von Schlagwörtern), `links` (IDs verknüpfter Ideen)
-und `pinned` (angeheftet). Felder, die eine Version nicht kennt, bleiben beim Speichern erhalten.
-Seit Version 1.5.0 enthält `events/<id>.json` das Feld `entryIds` (verknüpfte Ideen) und `entry.json` das Feld
-`calendarLinks` (verknüpfte Abo-Termine mit Schlüssel aus der iCal-UID, bei Serien UID + Tag, sowie Titel und Datum).
-Versionen vor 1.2.0 verwerfen diese Felder, wenn sie eine Idee speichern: alle Geräte deshalb gemeinsam aktualisieren.
+## Dropbox setup
 
-## Entwicklung
+Every user connects their own Dropbox app (one time):
+
+1. On <https://www.dropbox.com/developers/apps> choose **Create app**: "Scoped access", "App folder", any name.
+2. Tab **Permissions**: tick `files.content.write` and `files.content.read`, then **Submit**.
+3. Tab **Settings**: copy the **App key**.
+4. In the app: Settings → Dropbox → paste the key, **Connect**, allow in the browser and enter the code.
+5. Use the same key on every other device.
+
+## Your data
+
+Everything is stored as plain files in `Documents/Ideenablage`
+(`categories/`, `entries/<id>/entry.json` + `files/`, `events/`, `boards/`).
+Sync compares file by file: the newer one wins, deletions are carried over.
+With encryption on, only the Dropbox copy is encrypted; local files stay readable.
+Update all your devices together when a new version changes the data format.
+
+## Feedback and help
+
+- Bugs and ideas: [open an issue](https://github.com/XRK5/ideenablage/issues/new/choose)
+- Security problems: see [SECURITY.md](SECURITY.md)
+- Want to help: see [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## Development
+
+Built with [Flutter](https://flutter.dev).
 
 ```sh
 flutter pub get
@@ -78,10 +79,21 @@ flutter test
 flutter run -d linux
 ```
 
-## Dropbox einrichten (einmalig)
+**Release:** raise `version` in `pubspec.yaml` (e.g. `1.13.0+17`, the number after `+` must always grow)
+and push to `main`. GitHub Actions builds the APK and Linux package, creates the release `v1.13.0`
+and updates the Arch repository (needs the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ARCH_REPO_TOKEN`).
+Without a new version nothing is published, and changes to documentation only do not start a build.
 
-1. Auf <https://www.dropbox.com/developers/apps> **Create app** wählen: „Scoped access“, „App folder“, Name z. B. `Ideenablage-Rick`.
-2. Im Reiter **Permissions** `files.content.write` und `files.content.read` anhaken, unten **Submit**.
-3. Im Reiter **Settings** den **App key** kopieren.
-4. In der App unter Einstellungen → Dropbox-Abgleich den App key einfügen, **Mit Dropbox verbinden**, im Browser erlauben und den angezeigten Code eintragen.
-5. Auf jedem weiteren Gerät denselben App key verwenden und genauso verbinden.
+## License
+
+[GPL-3.0](LICENSE)
+
+## Deutsch
+
+Ideenablage sammelt Ideen mit Bildern und Dateien, dazu Storyboards und ein Kalender mit Feiertagen
+und Erinnerungen. Für Linux (Arch) und Android, Abgleich über die eigene Dropbox, auf Wunsch verschlüsselt.
+
+- **Installieren:** neueste Datei unter [Releases](https://github.com/XRK5/ideenablage/releases/latest),
+  Arch-Paketquelle und Befehle wie oben unter [Install](#install).
+- **Dropbox:** Schritte wie oben unter [Dropbox setup](#dropbox-setup), die App zeigt sie auch in den Einstellungen.
+- **Fehler melden:** [Issue anlegen](https://github.com/XRK5/ideenablage/issues/new/choose), gern auf Deutsch.
