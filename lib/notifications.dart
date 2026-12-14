@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -133,7 +134,7 @@ class Reminders {
 
   Future<void> _checkDue() async {
     final now = DateTime.now();
-    final lastMs = store.prefs.getInt('lastReminderCheck');
+    final lastMs = await _readLastCheck();
     // Nach längerer Pause höchstens 12 Stunden nachholen.
     var last = _lastCheck ?? (lastMs == null ? now : DateTime.fromMillisecondsSinceEpoch(lastMs));
     final floor = now.subtract(const Duration(hours: 12));
@@ -150,8 +151,31 @@ class Reminders {
     // Nicht alle 30 Sekunden die Einstellungsdatei schreiben: nur nach einer Erinnerung oder alle 10 Minuten.
     if (shown || now.difference(_lastSaved) > const Duration(minutes: 10)) {
       _lastSaved = now;
-      await store.prefs.setInt('lastReminderCheck', now.millisecondsSinceEpoch);
+      await _writeLastCheck(now.millisecondsSinceEpoch);
     }
+  }
+
+  /// Der Mini-Kalender teilt die Einstellungsdatei mit der großen App und schreibt sie deshalb nie
+  /// (sonst könnte er deren Änderungen überschreiben). Seinen letzten Prüfzeitpunkt merkt er sich eigens.
+  File get _miniCheckFile => File(p.join(store.cacheDir.path, '..', 'minikalender_erinnerungen.txt'));
+
+  Future<int?> _readLastCheck() async {
+    if (!store.widgetMode) return store.prefs.getInt('lastReminderCheck');
+    try {
+      return int.tryParse((await _miniCheckFile.readAsString()).trim());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeLastCheck(int ms) async {
+    if (!store.widgetMode) {
+      await store.prefs.setInt('lastReminderCheck', ms);
+      return;
+    }
+    try {
+      await _miniCheckFile.writeAsString('$ms');
+    } catch (_) {}
   }
 
   Future<void> showNow(String title, String body, {int id = 999}) async {

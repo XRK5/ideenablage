@@ -817,16 +817,58 @@ class TagEditorState extends State<TagEditor> {
   }
 }
 
+/// Öffnet eine angehängte Datei mit dem passenden Programm des Systems.
+Future<void> openFileExternally(BuildContext context, String path) async {
+  final res = await OpenFilex.open(path);
+  if (res.type != ResultType.done && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Konnte Datei nicht öffnen: {0}', {'0': res.message}))));
+  }
+}
+
+/// Kleine Bildvorschau (z. B. im Storyboard-Seitenfeld): alle Bilder als Raster. Antippen öffnet das Bild.
+class ImagePreviewGrid extends StatelessWidget {
+  const ImagePreviewGrid({super.key, required this.entry, this.columns = 3});
+  final Entry entry;
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final images = entry.files.where(isImageFile).toList();
+    if (images.isEmpty) return const SizedBox.shrink();
+    return GridView.count(
+      crossAxisCount: columns,
+      mainAxisSpacing: 6,
+      crossAxisSpacing: 6,
+      childAspectRatio: 4 / 3,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      children: [
+        for (final img in images)
+          Tooltip(
+            message: img,
+            child: Material(
+              clipBehavior: Clip.antiAlias,
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                onTap: () => openFileExternally(context, store.filePath(entry, img)),
+                child: Ink.image(
+                  image: ResizeImage(FileImage(File(store.filePath(entry, img))), width: 300),
+                  fit: BoxFit.cover,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _FilesView extends StatelessWidget {
   const _FilesView({required this.entry});
   final Entry entry;
 
-  Future<void> _open(BuildContext context, String path) async {
-    final res = await OpenFilex.open(path);
-    if (res.type != ResultType.done && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Konnte Datei nicht öffnen: {0}', {'0': res.message}))));
-    }
-  }
+  Future<void> _open(BuildContext context, String path) => openFileExternally(context, path);
 
   Future<void> _remove(BuildContext context, String name) async {
     final store = AppScope.of(context);

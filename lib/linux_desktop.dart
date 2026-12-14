@@ -84,6 +84,13 @@ class LinuxDesktop {
   }
 
   static Future<void> _start(List<String> args) async {
+    // Über das Fenster starten: so darf das neue Fenster nach vorne (sonst öffnet KDE es dahinter).
+    try {
+      final ok = await _channel.invokeMethod<bool>('launch', [Platform.resolvedExecutable, ...args]);
+      if (ok == true) return;
+    } catch (_) {
+      // Ältere Fensterhülle ohne „launch“: wie bisher starten.
+    }
     try {
       await Process.start(Platform.resolvedExecutable, args, mode: ProcessStartMode.detached);
     } catch (e) {

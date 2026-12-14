@@ -82,7 +82,10 @@ static void pointer_position(GtkWindow* window, gint* x, gint* y) {
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
-  gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+  GtkWidget* toplevel = gtk_widget_get_toplevel(GTK_WIDGET(view));
+  gtk_widget_show(toplevel);
+  // Come to the front (uses the activation token we were started with, if any).
+  if (GTK_IS_WINDOW(toplevel)) gtk_window_present(GTK_WINDOW(toplevel));
 }
 
 // Handles calls from Dart on the "ideenablage/window" channel.
@@ -103,6 +106,42 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
     gtk_window_begin_resize_drag(self->window, GDK_WINDOW_EDGE_SOUTH_EAST, 1,
                                  x, y, GDK_CURRENT_TIME);
     fl_method_call_respond_success(call, nullptr, nullptr);
+  } else if (strcmp(name, "launch") == 0 && self->window != nullptr) {
+    // Starts the other window (mini calendar or main app) through the desktop's
+    // launch context. That hands over an activation token (XDG activation on
+    // Wayland, startup notification on X11), so KWin lets the new window come to
+    // the front instead of opening it behind the current one.
+    FlValue* args = fl_method_call_get_args(call);
+    gboolean ok = FALSE;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_LIST &&
+        fl_value_get_length(args) > 0) {
+      GString* cmd = g_string_new(nullptr);
+      for (size_t i = 0; i < fl_value_get_length(args); i++) {
+        FlValue* v = fl_value_get_list_value(args, i);
+        if (fl_value_get_type(v) != FL_VALUE_TYPE_STRING) continue;
+        g_autofree gchar* quoted = g_shell_quote(fl_value_get_string(v));
+        if (cmd->len > 0) g_string_append_c(cmd, ' ');
+        g_string_append(cmd, quoted);
+      }
+      g_autofree gchar* line = g_string_free(cmd, FALSE);
+      g_autoptr(GError) error = nullptr;
+      g_autoptr(GAppInfo) info = g_app_info_create_from_commandline(
+          line, "Ideenablage",
+          G_APP_INFO_CREATE_SUPPORTS_STARTUP_NOTIFICATION, &error);
+      if (info != nullptr) {
+        GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(self->window));
+        g_autoptr(GdkAppLaunchContext) context =
+            gdk_display_get_app_launch_context(display);
+        gdk_app_launch_context_set_timestamp(context, GDK_CURRENT_TIME);
+        ok = g_app_info_launch(info, nullptr, G_APP_LAUNCH_CONTEXT(context),
+                               &error);
+      }
+      if (!ok && error != nullptr) {
+        g_warning("Start failed: %s", error->message);
+      }
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(ok);
+    fl_method_call_respond_success(call, result, nullptr);
   } else {
     fl_method_call_respond_not_implemented(call, nullptr);
   }

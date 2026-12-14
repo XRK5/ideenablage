@@ -63,4 +63,59 @@ void main() {
     expect(sharedToEntry(text: 'Überschrift\nZeile 2\nZeile 3'), (title: 'Überschrift', text: 'Zeile 2\nZeile 3'));
     expect(sharedToEntry(text: 'Ein Satz'), (title: '', text: 'Ein Satz'));
   });
+
+  group('Pinnwand: Reihenfolge und Gruppen', () {
+    test('Eigene Reihenfolge: neue Ideen vorne, dann gemerkte Reihenfolge, Angeheftete oben', () {
+      final f = EntryFilter(sort: EntrySort.manual)..manualOrder = ['b', 'a', 'c'];
+      final list = f.apply([_e('a'), _e('b'), _e('c'), _e('neu', day: 9), _e('p', pinned: true)]);
+      expect(list.map((e) => e.id), ['p', 'neu', 'b', 'a', 'c']);
+    });
+
+    test('Verschieben: nach unten hinter das Ziel, nach oben davor', () {
+      expect(reorderIds(['a', 'b', 'c', 'd'], 'a', 'c'), ['b', 'c', 'a', 'd']);
+      expect(reorderIds(['a', 'b', 'c', 'd'], 'd', 'b'), ['a', 'd', 'b', 'c']);
+      expect(reorderIds(['a', 'b'], 'a', 'a'), ['a', 'b']);
+      expect(reorderIds(['a', 'b'], 'x', 'a'), ['a', 'b']);
+    });
+
+    test('Nach Tag: erster Tag alphabetisch, ohne Tag am Ende', () {
+      final sorted = EntryFilter(sort: EntrySort.tag).apply([
+        _e('a', tags: ['zeit', 'magie']),
+        _e('b', tags: ['ort']),
+        _e('c'),
+        _e('d', tags: ['magie'], pinned: true),
+      ]);
+      final g = groupEntries(sorted, EntrySort.tag, const []);
+      expect(g.map((x) => x.title), ['Angeheftet', '#magie', '#ort', 'Ohne Tag']);
+      expect(g[1].entries.map((e) => e.id), ['a']);
+    });
+
+    test('Nach Kategorie in der Reihenfolge der Kategorien', () {
+      final cats = [IdeaCategory(id: 'k2', name: 'Zwei', color: 0), IdeaCategory(id: 'k1', name: 'Eins', color: 0)];
+      final a = _e('a')..categoryId = 'k1';
+      final b = _e('b')..categoryId = 'k2';
+      final c = _e('c')..categoryId = 'weg';
+      final g = groupEntries(EntryFilter(sort: EntrySort.category).apply([a, b, c]), EntrySort.category, cats);
+      expect(g.map((x) => x.title), ['Zwei', 'Eins', 'Ohne Kategorie']);
+    });
+
+    test('Nach Inhalt: Bilder, Dokumente, nur Text', () {
+      final g = groupEntries(
+        EntryFilter(sort: EntrySort.kind).apply([
+          _e('t'),
+          _e('d', files: ['brief.pdf']),
+          _e('i', files: ['brief.pdf', 'karte.PNG']),
+        ]),
+        EntrySort.kind,
+        const [],
+      );
+      expect(g.map((x) => x.title), ['Mit Bildern', 'Mit Dokumenten', 'Nur Text']);
+      expect(g.map((x) => x.entries.single.id), ['i', 'd', 't']);
+    });
+
+    test('Ohne Gruppierung eine Gruppe ohne Überschrift', () {
+      final g = groupEntries([_e('a')], EntrySort.newest, const []);
+      expect(g.single.title, '');
+    });
+  });
 }
