@@ -3,11 +3,11 @@
 # Von Hand: Ideenablage-linux-x64.tar.gz aus dem Release neben diese Datei legen, dann
 #   makepkg -si
 pkgname=ideenablage
-pkgver=1.12.1
+pkgver=1.13.0
 pkgrel=1
 pkgdesc="Ideen sammeln mit Bildern und Dokumenten, dazu Kalender mit Erinnerungen"
 arch=('x86_64')
-license=('custom')
+license=('GPL-3.0-only')
 depends=('gtk3' 'libnotify')
 source=("Ideenablage-linux-x64.tar.gz")
 sha256sums=('SKIP')

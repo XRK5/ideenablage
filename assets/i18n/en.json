@@ -621,5 +621,17 @@
   "„{0}“ konnte nicht geladen werden ({e}).": "Couldn't load “{0}” ({e}).",
   "„{0}“ löschen?": "Delete “{0}”?",
   "↩ Rückkehr aus {0}": "↩ Return from {0}",
-  "↩ zurück zu „{0}“": "↩ back to “{0}”"
+  "↩ zurück zu „{0}“": "↩ back to “{0}”",
+  "Eigene Reihenfolge": "Custom order",
+  "Nach Kategorie": "By category",
+  "Nach Tag": "By tag",
+  "Nach Inhalt": "By content",
+  "Mit Dokumenten": "With documents",
+  "Ohne Kategorie": "No category",
+  "Ohne Tag": "No tag",
+  "Neueste zuerst": "Newest first",
+  "Älteste zuerst": "Oldest first",
+  "Zuletzt bearbeitet": "Recently edited",
+  "Titel A–Z": "Title A–Z",
+  "Angeheftete stehen oben. Karten lassen sich verschieben.": "Pinned stay on top. Drag cards to reorder."
 }

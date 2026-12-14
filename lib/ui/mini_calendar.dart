@@ -73,14 +73,37 @@ class _MiniCalendarState extends State<MiniCalendar> {
     // Die große App ändert die Daten nebenher. Alle 30 s wird nur geprüft, ob sie etwas geändert hat
     // (eine Datei, die sie dann anfasst); nur dann wird neu eingelesen. Dabei fällt auch der Tageswechsel auf.
     _reloadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _check());
+    // Zusätzlich sofort reagieren, sobald die große App die Datei anfasst (nicht erst nach bis zu 30 s).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _watchStamp();
+    });
     // Abonnierte Kalender (z. B. Google) selbst auffrischen, aber nur wenn die große App das nicht
     // in der letzten halben Stunde getan hat.
     _feedTimer = Timer.periodic(const Duration(minutes: 10),
         (_) => AppScope.of(context).refreshFeeds(ifOlderThan: AppStore.feedMaxAge));
   }
 
+  StreamSubscription<FileSystemEvent>? _watch;
+  Timer? _watchDebounce;
+
+  void _watchStamp() {
+    final stamp = AppScope.of(context).changeStamp;
+    final name = stamp.uri.pathSegments.last;
+    try {
+      _watch = stamp.parent.watch().listen((ev) {
+        if (!ev.path.endsWith(name)) return;
+        _watchDebounce?.cancel();
+        _watchDebounce = Timer(const Duration(milliseconds: 300), _check);
+      }, onError: (_) {});
+    } catch (_) {
+      // Beobachten geht nicht: dann bleibt es bei der Prüfung alle 30 s.
+    }
+  }
+
   @override
   void dispose() {
+    _watch?.cancel();
+    _watchDebounce?.cancel();
     _reloadTimer?.cancel();
     _feedTimer?.cancel();
     super.dispose();
@@ -102,7 +125,27 @@ class _MiniCalendarState extends State<MiniCalendar> {
 
   DateTime? _stamp;
 
+  bool _checking = false;
+  bool _again = false;
+
   Future<void> _check() async {
+    if (!mounted) return;
+    if (_checking) {
+      _again = true;
+      return;
+    }
+    _checking = true;
+    try {
+      do {
+        _again = false;
+        await _checkNow();
+      } while (_again && mounted);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Future<void> _checkNow() async {
     final store = AppScope.of(context);
     DateTime? stamp;
     try {

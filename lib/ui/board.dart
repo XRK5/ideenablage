@@ -44,6 +44,7 @@ class _BoardPageState extends State<BoardPage> {
     final q = query.trim().toLowerCase();
     final filter = store.filter;
     final list = filter.apply(store.entries, categoryId: cat?.id, query: q);
+    final groups = groupEntries(list, filter.sort, store.categories);
     final narrow = MediaQuery.sizeOf(context).width < 600;
 
     return Scaffold(
@@ -185,23 +186,50 @@ class _BoardPageState extends State<BoardPage> {
               ),
             )
           else
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, 8, narrow ? 16 : 32, 96),
-              sliver: SliverGrid(
-                gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: narrow ? 220 : 280,
-                  mainAxisSpacing: 16,
-                  crossAxisSpacing: 16,
-                  mainAxisExtent: 286,
+            for (final (i, g) in groups.indexed) ...[
+              if (g.title.isNotEmpty)
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, i == 0 ? 8 : 20, narrow ? 16 : 32, 0),
+                  sliver: SliverToBoxAdapter(child: _groupHeading(context, g)),
                 ),
-                delegate: SliverChildBuilderDelegate(
-                  (ctx, i) => EntryCard(entry: list[i]),
-                  childCount: list.length,
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, 8, narrow ? 16 : 32,
+                    i == groups.length - 1 ? 96 : 0),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: narrow ? 220 : 280,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    mainAxisExtent: 286,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (ctx, k) => filter.sort.draggable
+                        ? _MovableCard(key: ValueKey(g.entries[k].id), entry: g.entries[k])
+                        : EntryCard(entry: g.entries[k]),
+                    childCount: g.entries.length,
+                  ),
                 ),
               ),
-            ),
+            ],
         ],
       ),
+    );
+  }
+
+  Widget _groupHeading(BuildContext context, EntryGroup g) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final cat = g.categoryId == null ? null : store.category(g.categoryId!);
+    return Row(
+      children: [
+        if (cat != null) ...[CircleAvatar(backgroundColor: p.category(cat.color), radius: 5), const SizedBox(width: 8)],
+        if (g.tag != null) ...[TagColorDot(tag: g.tag!, size: 10), const SizedBox(width: 8)],
+        Text(g.title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: p.ink)),
+        const SizedBox(width: 8),
+        Text('${g.entries.length}', style: TextStyle(fontSize: 13, color: p.muted)),
+        const SizedBox(width: 12),
+        Expanded(child: Divider(color: p.line, height: 1)),
+      ],
     );
   }
 
@@ -237,6 +265,72 @@ String relativeDate(DateTime d) {
   if (diff == 1) return tr('Gestern');
   if (d.year == now.year) return DateFormat(tr('d. MMM')).format(d);
   return DateFormat(tr('d. MMM yyyy')).format(d);
+}
+
+/// Karte, die sich auf der Pinnwand an eine andere Stelle ziehen lässt
+/// (am PC einfach ziehen, am Handy lange drücken und ziehen).
+class _MovableCard extends StatefulWidget {
+  const _MovableCard({super.key, required this.entry});
+  final Entry entry;
+
+  @override
+  State<_MovableCard> createState() => _MovableCardState();
+}
+
+class _MovableCardState extends State<_MovableCard> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final touch = Platform.isAndroid || Platform.isIOS;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final card = EntryCard(entry: widget.entry);
+        final feedback = Material(
+          color: Colors.transparent,
+          elevation: 8,
+          borderRadius: BorderRadius.circular(16),
+          child: SizedBox(width: box.maxWidth, height: box.maxHeight, child: Opacity(opacity: 0.9, child: card)),
+        );
+        final placeholder = Opacity(opacity: 0.3, child: card);
+        final drag = touch
+            ? LongPressDraggable<String>(
+                data: widget.entry.id,
+                feedback: feedback,
+                childWhenDragging: placeholder,
+                child: card,
+              )
+            : Draggable<String>(
+                data: widget.entry.id,
+                feedback: feedback,
+                childWhenDragging: placeholder,
+                child: card,
+              );
+        return DragTarget<String>(
+          onWillAcceptWithDetails: (d) {
+            final ok = d.data != widget.entry.id;
+            if (ok != _hover) setState(() => _hover = ok);
+            return ok;
+          },
+          onLeave: (_) => setState(() => _hover = false),
+          onAcceptWithDetails: (d) {
+            setState(() => _hover = false);
+            store.moveEntry(d.data, widget.entry.id);
+          },
+          builder: (context, _, _) => DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: _hover ? Border.all(color: p.accent, width: 3) : null,
+            ),
+            child: drag,
+          ),
+        );
+      },
+    );
+  }
 }
 
 class EntryCard extends StatelessWidget {
@@ -575,7 +669,8 @@ Future<void> showFilterSheet(BuildContext context) {
                       ),
                   ],
                 ),
-                Text(tr('Angeheftete Ideen stehen immer oben.'), style: TextStyle(fontSize: 12, color: p.muted)),
+                Text(tr('Angeheftete stehen oben. Karten lassen sich verschieben.'),
+                    style: TextStyle(fontSize: 12, color: p.muted)),
                 heading(tr('Nur Ideen …')),
                 Wrap(
                   spacing: 8,

@@ -178,6 +178,35 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Eigene Reihenfolge der Pinnwand (wird mit abgeglichen, damit sie auf allen Geräten gleich ist).
+  File get _orderFile => File(p.join(root.path, 'pinwand.json'));
+
+  Future<void> _loadManualOrder() async {
+    final f = _orderFile;
+    var order = <String>[];
+    if (await f.exists()) {
+      try {
+        final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        order = [for (final x in (j['order'] as List? ?? const [])) if (x is String) x];
+      } catch (_) {}
+    }
+    filter.manualOrder = order;
+  }
+
+  /// Karte [moved] auf der Pinnwand an die Stelle von [target] ziehen. Schaltet auf „Eigene Reihenfolge“;
+  /// Ausgangspunkt ist die Reihenfolge, die gerade zu sehen war.
+  Future<void> moveEntry(String moved, String target) async {
+    final base = EntryFilter(sort: filter.sort)..manualOrder = filter.manualOrder;
+    final current = base.apply(entries).map((e) => e.id).toList();
+    final next = reorderIds(current, moved, target);
+    filter.sort = EntrySort.manual;
+    filter.manualOrder = next;
+    await prefs.setString('entrySort', filter.sort.name);
+    await _writeJson(_orderFile.path, {'updatedAt': DateTime.now().toUtc().toIso8601String(), 'order': next});
+    _changed();
+    notifyListeners();
+  }
+
   /// Läuft als Mini-Kalender auf dem Desktop: nur lesen, kein Dropbox-Abgleich (das macht die große App).
   bool widgetMode = false;
 
@@ -321,6 +350,7 @@ class AppStore extends ChangeNotifier {
     _externalDone
       ..clear()
       ..addAll(externalDone);
+    await _loadManualOrder();
     formatTooNew = await readDataFormat(root.path) > dataFormat;
     await _mergeDuplicateCategories();
     notifyListeners();

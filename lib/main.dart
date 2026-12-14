@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'intake.dart';
+import 'mini_paths.dart';
 import 'notifications.dart';
 import 'store.dart';
 import 'today_widget.dart';
@@ -16,6 +17,7 @@ import 'i18n.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (args.contains('--widget')) useMainAppPaths();
   await I18n.load((await SharedPreferences.getInstance()).getString('language'));
   Intl.defaultLocale = I18n.locale;
   await initializeDateFormatting(I18n.locale);

@@ -2616,6 +2616,7 @@ class _CardPanelState extends State<_CardPanel> {
           },
         ),
         TagEditor(entry: e),
+        if (e.files.any(isImageFile)) ImagePreviewGrid(entry: e),
         if (boards.length > 1)
           Container(
             padding: const EdgeInsets.all(12),
