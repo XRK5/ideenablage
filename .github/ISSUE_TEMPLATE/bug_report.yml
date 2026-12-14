@@ -1,0 +1,40 @@
+name: Bug report / Fehler melden
+description: Something does not work / Etwas funktioniert nicht
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Was ist passiert?
+      description: And what did you expect? / Und was hast du erwartet?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Schritte
+      placeholder: |
+        1. Open …
+        2. Tap …
+  - type: input
+    id: version
+    attributes:
+      label: App version / App-Version
+      placeholder: e.g. 1.12.1
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Device / Gerät
+      options:
+        - Android
+        - Linux
+        - Both / Beide
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or more / Bilder oder mehr
+      description: No passwords, recovery codes or private notes. / Keine Passwörter, Codes oder privaten Notizen.
