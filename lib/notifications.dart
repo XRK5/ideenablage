@@ -140,6 +140,10 @@ class Reminders {
         );
       }
       _planned = signature;
+      // Windows meldet nicht, wenn es eine Erinnerung ablehnt: nachzählen. Fehlen sie, prüft die App selbst.
+      if (Platform.isWindows && list.isNotEmpty && (await plannedCount() ?? 0) == 0) {
+        throw StateError('Windows hat keine Erinnerung angenommen');
+      }
     } catch (e) {
       debugPrint('Planen fehlgeschlagen: $e');
       // Windows: Kann das System nicht planen, prüft die App selbst (wie unter Linux).
@@ -198,6 +202,40 @@ class Reminders {
       await _miniCheckFile.writeAsString('$ms');
     } catch (_) {}
   }
+
+  /// Vom System geplante Erinnerungen (null: hier plant das System nicht).
+  Future<int?> plannedCount() async {
+    if (!_ready || !_systemPlans) return null;
+    try {
+      return (await _plugin.pendingNotificationRequests()).length;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Testet das Planen: Benachrichtigung in einer Minute, auch wenn die App dann geschlossen ist.
+  /// true, wenn das System sie angenommen hat.
+  Future<bool> scheduleTest(String title, String body) async {
+    if (!_ready || !_systemPlans) return false;
+    const id = 900;
+    try {
+      await _plugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: tz.TZDateTime.now(tz.local).add(const Duration(minutes: 1)),
+        notificationDetails: _details,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
+      return (await _plugin.pendingNotificationRequests()).any((r) => r.id == id);
+    } catch (e) {
+      debugPrint('Test planen fehlgeschlagen: $e');
+      return false;
+    }
+  }
+
+  /// Plant das System die Erinnerungen (auch bei geschlossener App)?
+  bool get systemPlans => _systemPlans;
 
   Future<void> showNow(String title, String body, {int id = 999}) async {
     if (!_ready) return;

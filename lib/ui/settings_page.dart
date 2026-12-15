@@ -118,17 +118,26 @@ class SettingsPage extends StatelessWidget {
               ]),
               section(tr('Benachrichtigungen'), [
                 Text(
-                  tr('Am Handy auch bei geschlossener App, am PC nur bei laufender App.'),
+                  tr('Handy und Windows: auch bei geschlossener App. Linux: nur bei laufender App.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
                 ),
                 const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
-                    icon: const Icon(Icons.notifications_outlined, size: 18),
-                    label: Text(tr('Test-Benachrichtigung senden')),
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
+                      icon: const Icon(Icons.notifications_outlined, size: 18),
+                      label: Text(tr('Test-Benachrichtigung senden')),
+                    ),
+                    if (AppScope.remindersOf(context).systemPlans)
+                      OutlinedButton.icon(
+                        onPressed: () => _scheduleTest(context),
+                        icon: const Icon(Icons.schedule, size: 18),
+                        label: Text(tr('Test in 1 Minute')),
+                      ),
+                  ],
                 ),
               ]),
               if (Platform.isAndroid)
@@ -172,6 +181,15 @@ class SettingsPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _scheduleTest(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await AppScope.remindersOf(context).scheduleTest(tr('Test'), tr('So sehen deine Erinnerungen aus.'));
+    messenger.showSnackBar(SnackBar(
+      content: Text(ok ? tr('Kommt in 1 Minute. Zum Testen die App jetzt schließen.') : tr('Das System hat die Erinnerung nicht angenommen.')),
+      duration: const Duration(seconds: 6),
+    ));
   }
 
   Future<void> _addFeed(BuildContext context) async {

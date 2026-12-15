@@ -37,6 +37,8 @@ Future<void> main(List<String> args) async {
     // App verschwindet (Handy: in den Hintergrund): offenes Storyboard speichern, Vorgemerktes noch abgleichen.
     onHide: () async {
       await store.commitBoards();
+      // Gerade geänderte Erinnerungen sofort planen (nicht erst nach 2 s, dann ist die App evtl. schon zu).
+      await reminders.reschedule();
       store.sync.appPaused();
     },
     // Zurück in der App: abonnierte Kalender auffrischen, wenn sie älter als 30 Minuten sind.
@@ -44,6 +46,7 @@ Future<void> main(List<String> args) async {
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
       await store.commitBoards();
+      await reminders.reschedule();
       return AppExitResponse.exit;
     },
   );
