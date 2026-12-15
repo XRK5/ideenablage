@@ -296,10 +296,8 @@ class _DropboxSectionState extends State<DropboxSection> {
           title: Text(tr('Dropbox hat schon Daten')),
           content: SizedBox(
             width: 440,
-            child: Text(tr('Dieses Gerät hat auch eigene Ideen oder Termine. Was soll gelten?\n\n'
-                '„Zusammenführen“ behält beides. Gleiche Ideen von zwei Geräten gibt es dann doppelt.\n\n'
-                '„Nur Dropbox“ übernimmt den Stand aus Dropbox. Die Daten dieses Geräts kommen vorher in ein Backup '
-                '(Einstellungen → Backup und Export).')),
+            child: Text(tr(
+                'Dieses Gerät hat auch eigene Ideen oder Termine. Was soll gelten?\n\n„Zusammenführen“ behält beides. Gleiche Ideen von zwei Geräten gibt es dann doppelt.\n\n„Nur Dropbox“ übernimmt den Stand aus Dropbox. Die Daten dieses Geräts kommen vorher in ein Backup (Einstellungen → Backup und Export).')),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Zusammenführen'))),
