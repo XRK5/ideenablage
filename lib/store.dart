@@ -443,6 +443,33 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Erstes Verbinden mit Dropbox, „nur Dropbox übernehmen“: Die Daten dieses Geräts kommen in ein
+  /// automatisches Backup und werden dann entfernt; der folgende Abgleich lädt alles aus Dropbox.
+  Future<void> replaceWithDropbox() async {
+    await commitBoards();
+    while (sync.syncing) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    await autoBackups.create(root.path, tr('Vor dem ersten Dropbox-Abgleich'));
+    swappingData = true;
+    try {
+      await for (final f in root.list(followLinks: false)) {
+        await f.delete(recursive: true);
+      }
+      for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
+        await Directory(p.join(root.path, d)).create(recursive: true);
+      }
+      _dirtyBoards.clear();
+      await reload();
+    } finally {
+      swappingData = false;
+    }
+    await sync.sync();
+  }
+
+  /// Hat dieses Gerät eigene Inhalte (Ideen, Termine oder Boards)?
+  bool get hasOwnContent => entries.isNotEmpty || events.isNotEmpty || boards.isNotEmpty;
+
   /// Ideen für den Markdown-Export. Mit [byCategory] kommt jede Idee in den Ordner ihrer Kategorie.
   List<ExportItem> exportItems(List<Entry> list, {bool byCategory = false}) {
     final sorted = [...list]..sort((a, b) => a.createdAt.compareTo(b.createdAt));

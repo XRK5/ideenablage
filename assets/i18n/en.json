@@ -671,5 +671,10 @@
   "Sync-Protokoll": "Sync log",
   "d. MMM, HH:mm:ss": "MMM d, HH:mm:ss",
   "{0} Konflikte": "{0} conflicts",
-  "{0} s": "{0} s"
+  "{0} s": "{0} s",
+  "Vor dem ersten Dropbox-Abgleich": "Before the first Dropbox sync",
+  "Dropbox hat schon Daten": "Dropbox already has data",
+  "Dieses Gerät hat auch eigene Ideen oder Termine. Was soll gelten?\n\n„Zusammenführen“ behält beides. Gleiche Ideen von zwei Geräten gibt es dann doppelt.\n\n„Nur Dropbox“ übernimmt den Stand aus Dropbox. Die Daten dieses Geräts kommen vorher in ein Backup (Einstellungen → Backup und Export).": "This device has its own ideas or events too. Which should count?\n\n“Merge” keeps both. The same idea from two devices then appears twice.\n\n“Dropbox only” takes what's in Dropbox. This device's data is saved to a backup first (Settings → Backup and export).",
+  "Zusammenführen": "Merge",
+  "Nur Dropbox": "Dropbox only"
 }

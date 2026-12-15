@@ -102,6 +102,15 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Liegen in Dropbox schon Inhalte (Ideen, Termine oder Boards)? Für die Frage beim ersten Verbinden.
+  Future<bool> dropboxHasContent() async {
+    final list = await _remoteFor().listAll();
+    return list.any((f) {
+      final path = f.path.toLowerCase();
+      return path.startsWith('/entries/') || path.startsWith('/events/') || path.startsWith('/boards/');
+    });
+  }
+
   Future<void> disconnect() async {
     _remote?.close();
     _remote = null;

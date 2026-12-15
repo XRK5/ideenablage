@@ -288,6 +288,26 @@ class _DropboxSectionState extends State<DropboxSection> {
     super.dispose();
   }
 
+  /// true = nur Dropbox übernehmen, false = zusammenführen.
+  Future<bool?> _askFirstSync() => showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (c) => AlertDialog(
+          title: Text(tr('Dropbox hat schon Daten')),
+          content: SizedBox(
+            width: 440,
+            child: Text(tr('Dieses Gerät hat auch eigene Ideen oder Termine. Was soll gelten?\n\n'
+                '„Zusammenführen“ behält beides. Gleiche Ideen von zwei Geräten gibt es dann doppelt.\n\n'
+                '„Nur Dropbox“ übernimmt den Stand aus Dropbox. Die Daten dieses Geräts kommen vorher in ein Backup '
+                '(Einstellungen → Backup und Export).')),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Zusammenführen'))),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Nur Dropbox'))),
+          ],
+        ),
+      );
+
   Future<void> _connect() async {
     final sync = AppScope.of(context).sync;
     if (key.text.trim().isEmpty) return;
@@ -324,7 +344,16 @@ class _DropboxSectionState extends State<DropboxSection> {
     setState(() => busy = true);
     try {
       await sync.finishConnect(code.text);
-      await sync.sync();
+      if (!mounted) return;
+      final store = AppScope.of(context);
+      // Haben Gerät und Dropbox beide schon Inhalte, einmal fragen, was gelten soll.
+      final ask = store.hasOwnContent && await sync.dropboxHasContent();
+      final onlyDropbox = ask && mounted && await _askFirstSync() == true;
+      if (onlyDropbox) {
+        await store.replaceWithDropbox();
+      } else {
+        await sync.sync();
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sync.lastError ?? tr('Dropbox verbunden. {0}', {'0': sync.lastResult ?? ''}))));
       }
