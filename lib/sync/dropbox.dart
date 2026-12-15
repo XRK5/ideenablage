@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -79,13 +80,20 @@ class DropboxRemote implements Remote {
   String? _access;
   DateTime _expires = DateTime(2000);
 
+  /// So lange darf Dropbox für eine Antwort brauchen. Ohne Zeitlimit hing ein Abgleich bei
+  /// schlechtem Netz endlos, und jeder weitere Druck auf „Abgleichen“ tat nichts.
+  static const answerTimeout = Duration(seconds: 30);
+
+  /// Großzügiges Zeitlimit für das Übertragen von [bytes] (mindestens 1 Minute, dazu etwa 50 KB/s).
+  static Duration _transferTimeout(int bytes) => Duration(seconds: 60 + bytes ~/ 50000);
+
   Future<String> _token() async {
     if (_access != null && DateTime.now().isBefore(_expires)) return _access!;
     final res = await _http.post(Uri.parse('https://api.dropboxapi.com/oauth2/token'), body: {
       'grant_type': 'refresh_token',
       'refresh_token': refreshToken,
       'client_id': appKey,
-    });
+    }).timeout(answerTimeout);
     if (res.statusCode != 200) {
       throw FatalSyncException('Dropbox-Zugang ungültig, bitte in den Einstellungen neu verbinden.');
     }
@@ -114,7 +122,7 @@ class DropboxRemote implements Remote {
       Uri.parse('https://api.dropboxapi.com/2/$endpoint'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
       body: jsonEncode(args),
-    );
+    ).timeout(answerTimeout);
     if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}');
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
@@ -148,14 +156,15 @@ class DropboxRemote implements Remote {
   Future<void> downloadTo(String path, File target) async {
     final req = http.Request('POST', Uri.parse('https://content.dropboxapi.com/2/files/download'))
       ..headers.addAll({'Authorization': 'Bearer ${await _token()}', 'Dropbox-API-Arg': _headerJson({'path': path})});
-    final res = await _http.send(req);
+    final res = await _http.send(req).timeout(answerTimeout);
     if (res.statusCode != 200) {
       await res.stream.drain<void>();
       throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}');
     }
     final sink = target.openWrite();
     try {
-      await res.stream.pipe(sink);
+      // Kommt eine Minute lang nichts mehr an, gilt die Verbindung als abgerissen.
+      await res.stream.timeout(const Duration(minutes: 1)).pipe(sink);
     } catch (_) {
       await sink.close();
       rethrow;
@@ -167,7 +176,7 @@ class DropboxRemote implements Remote {
     final res = await _http.post(
       Uri.parse('https://content.dropboxapi.com/2/files/download'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Dropbox-API-Arg': _headerJson({'path': path})},
-    );
+    ).timeout(const Duration(minutes: 2));
     if (res.statusCode != 200) throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}');
     return res.bodyBytes;
   }
@@ -187,10 +196,11 @@ class DropboxRemote implements Remote {
           'Content-Type': 'application/octet-stream',
           'Dropbox-API-Arg': _headerJson({'path': path, 'mode': 'overwrite', 'mute': true}),
         });
+      final limit = _transferTimeout(size);
       final sending = _http.send(req);
-      await req.sink.addStream(file.openRead());
+      await req.sink.addStream(file.openRead()).timeout(limit);
       await req.sink.close();
-      final res = await http.Response.fromStream(await sending);
+      final res = await http.Response.fromStream(await sending.timeout(limit)).timeout(answerTimeout);
       if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen ($path): ${res.statusCode} ${res.body}');
       return (jsonDecode(res.body) as Map<String, dynamic>)['content_hash'] as String;
     }
@@ -241,7 +251,7 @@ class DropboxRemote implements Remote {
         'Dropbox-API-Arg': _headerJson(arg),
       },
       body: body,
-    );
+    ).timeout(_transferTimeout(body.length));
     if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen: ${res.statusCode} ${res.body}');
     return res.body.isEmpty || res.body == 'null' ? const {} : jsonDecode(res.body) as Map<String, dynamic>;
   }
@@ -252,7 +262,7 @@ class DropboxRemote implements Remote {
       Uri.parse('https://api.dropboxapi.com/2/files/delete_v2'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
       body: jsonEncode({'path': path}),
-    );
+    ).timeout(answerTimeout);
     // 409 = schon weg, das ist in Ordnung
     if (res.statusCode != 200 && res.statusCode != 409) {
       throw DropboxException('Löschen fehlgeschlagen ($path): ${res.statusCode}');

@@ -5,6 +5,7 @@ import '../main.dart';
 import '../store.dart';
 import 'board.dart';
 import 'calendar.dart';
+import 'done_stats_view.dart';
 import 'event_dialog.dart';
 import 'theme.dart';
 import '../i18n.dart';
@@ -22,17 +23,22 @@ class DonePage extends StatefulWidget {
 class _DonePageState extends State<DonePage> {
   _DoneFilter filter = _DoneFilter.all;
 
+  /// Zweite Seite: Statistik statt Liste.
+  bool stats = false;
+
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final all = store.doneItems;
-    final items = all.where((d) => switch (filter) {
-          _DoneFilter.all => true,
-          _DoneFilter.ideas => d.entry != null,
-          _DoneFilter.events => d.entry == null,
-        });
+    final items = all.where(
+      (d) => switch (filter) {
+        _DoneFilter.all => true,
+        _DoneFilter.ideas => d.entry != null,
+        _DoneFilter.events => d.entry == null,
+      },
+    );
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -50,7 +56,10 @@ class _DonePageState extends State<DonePage> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 48),
         children: [
-          Text(tr('Erledigt'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+          Text(
+            tr('Erledigt'),
+            style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+          ),
           const SizedBox(height: 4),
           Text(
             all.isEmpty
@@ -59,6 +68,19 @@ class _DonePageState extends State<DonePage> {
             style: TextStyle(fontSize: 14, color: p.muted),
           ),
           const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<bool>(
+              segments: [
+                ButtonSegment(value: false, icon: const Icon(Icons.list, size: 18), label: Text(tr('Liste'))),
+                ButtonSegment(value: true, icon: const Icon(Icons.bar_chart, size: 18), label: Text(tr('Statistik'))),
+              ],
+              selected: {stats},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => setState(() => stats = v.first),
+            ),
+          ),
+          const SizedBox(height: 12),
           Wrap(
             spacing: 8,
             children: [
@@ -71,7 +93,9 @@ class _DonePageState extends State<DonePage> {
             ],
           ),
           const SizedBox(height: 16),
-          if (items.isEmpty)
+          if (stats)
+            DoneStatsView(items: items.toList(), showIdeaTime: filter != _DoneFilter.events)
+          else if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 24),
               child: Text(
@@ -79,23 +103,26 @@ class _DonePageState extends State<DonePage> {
                 style: TextStyle(fontSize: 14, color: p.muted),
               ),
             ),
-          for (final g in groups.entries) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
-              child: Text(_dayLabel(g.key, today),
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.muted)),
-            ),
-            Card(
-              child: Column(
-                children: [
-                  for (final (i, d) in g.value.indexed) ...[
-                    if (i > 0) Divider(height: 1, color: p.line),
-                    _DoneRow(item: d),
-                  ],
-                ],
+          if (!stats)
+            for (final g in groups.entries) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
+                child: Text(
+                  _dayLabel(g.key, today),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: p.muted),
+                ),
               ),
-            ),
-          ],
+              Card(
+                child: Column(
+                  children: [
+                    for (final (i, d) in g.value.indexed) ...[
+                      if (i > 0) Divider(height: 1, color: p.line),
+                      _DoneRow(item: d),
+                    ],
+                  ],
+                ),
+              ),
+            ],
         ],
       ),
     );
@@ -130,7 +157,10 @@ class _DoneRow extends StatelessWidget {
       color = p.kind(DayItemKind.event);
     } else {
       final x = d.external!;
-      kind = tr('{0} · Termin am {1}', {'0': x.feedName.isEmpty ? tr('Abonniert') : x.feedName, '1': _date(x.start, x.allDay)});
+      kind = tr('{0} · Termin am {1}', {
+        '0': x.feedName.isEmpty ? tr('Abonniert') : x.feedName,
+        '1': _date(x.start, x.allDay),
+      });
       color = p.external;
     }
 
@@ -156,18 +186,24 @@ class _DoneRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(d.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: p.muted,
-                        decoration: TextDecoration.lineThrough,
-                        decorationColor: p.muted,
-                      )),
-                  Text(tr('{kind} · abgehakt um {0} Uhr', {'kind': kind, '0': DateFormat('HH:mm').format(d.doneAt)}),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.muted)),
+                  Text(
+                    d.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: p.muted,
+                      decoration: TextDecoration.lineThrough,
+                      decorationColor: p.muted,
+                    ),
+                  ),
+                  Text(
+                    tr('{kind} · abgehakt um {0} Uhr', {'kind': kind, '0': DateFormat('HH:mm').format(d.doneAt)}),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: p.muted),
+                  ),
                 ],
               ),
             ),

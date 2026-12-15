@@ -443,6 +443,33 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Erstes Verbinden mit Dropbox, „nur Dropbox übernehmen“: Die Daten dieses Geräts kommen in ein
+  /// automatisches Backup und werden dann entfernt; der folgende Abgleich lädt alles aus Dropbox.
+  Future<void> replaceWithDropbox() async {
+    await commitBoards();
+    while (sync.syncing) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    await autoBackups.create(root.path, tr('Vor dem ersten Dropbox-Abgleich'));
+    swappingData = true;
+    try {
+      await for (final f in root.list(followLinks: false)) {
+        await f.delete(recursive: true);
+      }
+      for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
+        await Directory(p.join(root.path, d)).create(recursive: true);
+      }
+      _dirtyBoards.clear();
+      await reload();
+    } finally {
+      swappingData = false;
+    }
+    await sync.sync();
+  }
+
+  /// Hat dieses Gerät eigene Inhalte (Ideen, Termine oder Boards)?
+  bool get hasOwnContent => entries.isNotEmpty || events.isNotEmpty || boards.isNotEmpty;
+
   /// Ideen für den Markdown-Export. Mit [byCategory] kommt jede Idee in den Ordner ihrer Kategorie.
   List<ExportItem> exportItems(List<Entry> list, {bool byCategory = false}) {
     final sorted = [...list]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
@@ -771,6 +798,7 @@ class AppStore extends ChangeNotifier {
     if (series.exDates.contains(key)) return;
     series.exDates = [...series.exDates, key];
     series.doneDates = series.doneDates.where((x) => x != key).toList();
+    series.doneTimes = {...series.doneTimes}..remove(key);
     await saveEvent(series);
   }
 
@@ -927,12 +955,25 @@ class AppStore extends ChangeNotifier {
     await saveEntry(e);
   }
 
-  /// Hakt einen Termin ab. Bei Serien nur das Vorkommen am Tag [on].
+  /// Hakt einen Termin ab. Bei Serien und mehrtägigen Terminen nur den Tag [on].
   Future<void> setEventDone(CalEvent ev, bool done, {DateTime? on}) async {
-    if (ev.isSeries) {
+    if (ev.perDay) {
+      // In einer älteren Version als Ganzes abgehakt: erst auf die einzelnen Tage verteilen.
+      if (ev.legacyAllDone) {
+        ev.doneDates = ev.dayKeys;
+        ev.doneTimes = {for (final k in ev.doneDates) k: ev.doneAt!};
+      }
       final key = dayKey(on ?? ev.start);
       if (ev.doneDates.contains(key) == done) return;
-      ev.doneDates = done ? [...ev.doneDates, key] : ev.doneDates.where((x) => x != key).toList();
+      if (done) {
+        ev.doneDates = [...ev.doneDates, key];
+        ev.doneTimes = {...ev.doneTimes, key: DateTime.now()};
+      } else {
+        ev.doneDates = ev.doneDates.where((x) => x != key).toList();
+        ev.doneTimes = {...ev.doneTimes}..remove(key);
+      }
+      // Einmaliger Termin: gilt als erledigt, wenn alle Tage abgehakt sind.
+      if (!ev.isSeries) ev.doneAt = ev.dayKeys.every(ev.doneDates.contains) ? DateTime.now() : null;
       await saveEvent(ev);
       return;
     }
@@ -943,7 +984,7 @@ class AppStore extends ChangeNotifier {
 
   /// Hakt einen Kalender-Eintrag ab (Termin, Erinnerung/Idee oder Abo-Termin).
   Future<void> setItemDone(DayItem it, bool done) async {
-    if (it.event != null) return setEventDone(it.event!, done, on: it.occurrence);
+    if (it.event != null) return setEventDone(it.event!, done, on: it.day);
     if (it.external != null) return setExternalDone(it.external!, done);
     if (it.entry != null) return setEntryDone(it.entry!, done);
   }
@@ -978,14 +1019,16 @@ class AppStore extends ChangeNotifier {
       for (final e in entries)
         if (e.doneAt != null) DoneItem(e.doneAt!, e.title.isEmpty ? tr('Ohne Titel') : e.title, entry: e),
       for (final ev in events)
-        if (!ev.isSeries && ev.doneAt != null) DoneItem(ev.doneAt!, ev.title.isEmpty ? tr('Termin') : ev.title, event: ev),
+        if (!ev.perDay && ev.doneAt != null || ev.legacyAllDone)
+          DoneItem(ev.doneAt!, ev.title.isEmpty ? tr('Termin') : ev.title, event: ev),
+      // Serien und mehrtägige Termine: jeder abgehakte Tag einzeln.
       for (final ev in events)
-        if (ev.isSeries)
+        if (ev.perDay)
           for (final k in ev.doneDates)
             if (parseDayKey(k) case final d?)
-              DoneItem(DateTime(d.year, d.month, d.day, ev.start.hour, ev.start.minute),
+              DoneItem(ev.doneTimes[k] ?? DateTime(d.year, d.month, d.day, ev.start.hour, ev.start.minute),
                   ev.title.isEmpty ? tr('Termin') : ev.title,
-                  event: ev, occurrence: d),
+                  event: ev, occurrence: d, timeKnown: ev.doneTimes.containsKey(k)),
       for (final d in _externalDone.values)
         if (d.doneAt != null) DoneItem(d.doneAt!, d.title.isEmpty ? tr('Termin') : d.title, external: d),
     ];
@@ -1164,9 +1207,10 @@ class AppStore extends ChangeNotifier {
   void _addEventDays(CalEvent ev, DateTime occ, void Function(DateTime d, DayItem it) add) {
     final n = ev.dayCount;
     final occDay = DateTime(occ.year, occ.month, occ.day);
-    final done = ev.isDoneOn(occDay);
     for (var i = 0; i < n && i < 366; i++) {
       final d = DateTime(occDay.year, occDay.month, occDay.day + i);
+      // Mehrtägige Termine werden pro Tag abgehakt.
+      final done = ev.isDoneOn(d);
       add(d, DayItem(DayItemKind.event, ev.title,
           event: ev,
           occurrence: occ,
@@ -1244,6 +1288,13 @@ class DayItem {
 
   /// Mehrtägige Termine: der wievielte Tag (ab 1) von [dayCount]; 0 = eintägig.
   final int dayNo;
+
+  /// Der Kalendertag, an dem dieser Eintrag steht (bei mehrtägigen Terminen der jeweilige Tag).
+  DateTime? get day {
+    final o = occurrence;
+    if (o == null) return null;
+    return DateTime(o.year, o.month, o.day + (dayNo > 0 ? dayNo - 1 : 0));
+  }
   final int dayCount;
   final String label;
   final Entry? entry;
@@ -1265,8 +1316,11 @@ class DayItem {
 
 /// Eintrag der Übersicht „Erledigt“.
 class DoneItem {
-  DoneItem(this.doneAt, this.label, {this.entry, this.event, this.external, this.occurrence});
+  DoneItem(this.doneAt, this.label, {this.entry, this.event, this.external, this.occurrence, this.timeKnown = true});
   final DateTime doneAt;
+
+  /// false: Haken aus einer älteren Version, die Uhrzeit ist geschätzt (Beginn des Termins).
+  final bool timeKnown;
 
   /// Serientermin: der abgehakte Tag.
   final DateTime? occurrence;

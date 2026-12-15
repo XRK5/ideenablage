@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ideenablage/linux_desktop.dart';
 import 'package:ideenablage/sync/dropbox.dart';
+import 'package:ideenablage/i18n.dart';
 import 'package:ideenablage/ui/settings_page.dart' show formatBytes, formatPercent;
 
 void main() {
@@ -72,6 +73,18 @@ void main() {
       expect(formatBytes(2147483648), '2 GB');
       expect(formatBytes(1288490189), '1,2 GB');
       expect(formatBytes(500), '500 Byte');
+      // Fast alles frei: nicht als „100 %“ zeigen.
+      expect(formatPercent(99.97), '99,9 %');
+      expect(formatPercent(100), '100 %');
+    });
+
+    test('Anzeige auf Englisch: Punkt statt Komma', () {
+      I18n.useTable('en', {'Byte': 'bytes'});
+      addTearDown(() => I18n.useTable('de', const {}));
+      expect(formatPercent(3.44), '3.4%');
+      expect(formatPercent(99.97), '99.9%');
+      expect(formatBytes(1288490189), '1.2 GB');
+      expect(formatBytes(500), '500 bytes');
     });
   });
 

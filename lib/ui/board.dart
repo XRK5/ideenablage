@@ -734,7 +734,14 @@ Future<void> showFilterSheet(BuildContext context) {
       );
 
   if (MediaQuery.sizeOf(context).width < 600) {
-    return showModalBottomSheet(context: context, isScrollControlled: true, showDragHandle: true, builder: content);
+    // SafeArea: am Handy liegen die Knöpfe sonst unter der Android-Leiste (Zurück, Start, Übersicht).
+    return showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(top: false, child: content(ctx)),
+    );
   }
   return showDialog(
     context: context,
