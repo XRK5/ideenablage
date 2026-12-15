@@ -1,4 +1,4 @@
-# Baut die App für Android (APK) und Linux bei jedem Push.
+# Baut die App für Android (APK), Linux und Windows (Installer) bei jedem Push.
 # Die fertigen Dateien liegen danach unter "Actions" → Lauf → "Artifacts".
 # Bei einem Push auf main entsteht zusätzlich ein Release (Version aus pubspec.yaml) mit Download-Links.
 name: App bauen
@@ -99,9 +99,43 @@ jobs:
           name: Ideenablage-Linux
           path: Ideenablage-linux-x64.tar.gz
 
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build windows --release
+      - name: Installer bauen (Inno Setup)
+        shell: pwsh
+        run: |
+          $version = ((Select-String -Path pubspec.yaml -Pattern '^version:').Line -replace 'version:\s*', '' -replace '\+.*', '').Trim()
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $path = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $path)) {
+              choco install innosetup --no-progress -y | Out-Null
+            }
+            $iscc = $path
+          } else {
+            $iscc = $iscc.Source
+          }
+          $source = (Resolve-Path build\windows\x64\runner\Release).Path
+          & $iscc "/DAppVersion=$version" "/DSourceDir=$source" packaging\windows\ideenablage.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item dist\Ideenablage-Setup.exe Ideenablage-Windows-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ideenablage-Windows
+          path: Ideenablage-Windows-Setup.exe
+
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [android, linux]
+    needs: [android, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -138,6 +172,7 @@ jobs:
           files: |
             Ideenablage.apk
             Ideenablage-linux-x64.tar.gz
+            Ideenablage-Windows-Setup.exe
 
   # Eigene Arch-Paketquelle: Nach jedem Release wird ein pacman-Paket gebaut und im öffentlichen Repo
   # XRK5/ideenablage-arch (Release „repo“) abgelegt. Dann reicht auf dem PC ein „sudo pacman -Syu“.

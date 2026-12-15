@@ -351,7 +351,8 @@ class EntryCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => openEntry(context, entry),
-        onLongPress: () => _togglePin(context),
+        // Langes Drücken gehört am Handy dem Verschieben (LongPressDraggable), Anheften geht in der Idee.
+        // Am PC heftet ein Rechtsklick an.
         onSecondaryTap: () => _togglePin(context),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

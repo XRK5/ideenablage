@@ -9,7 +9,7 @@ import '../main.dart';
 import '../models.dart';
 import '../store.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../linux_desktop.dart';
+import '../desktop.dart';
 import 'data_actions.dart';
 import 'encryption_settings.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
@@ -118,17 +118,26 @@ class SettingsPage extends StatelessWidget {
               ]),
               section(tr('Benachrichtigungen'), [
                 Text(
-                  tr('Am Handy auch bei geschlossener App, am PC nur bei laufender App.'),
+                  tr('Handy und Windows: auch bei geschlossener App. Linux: nur bei laufender App.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
                 ),
                 const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
-                    icon: const Icon(Icons.notifications_outlined, size: 18),
-                    label: Text(tr('Test-Benachrichtigung senden')),
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
+                      icon: const Icon(Icons.notifications_outlined, size: 18),
+                      label: Text(tr('Test-Benachrichtigung senden')),
+                    ),
+                    if (AppScope.remindersOf(context).systemPlans)
+                      OutlinedButton.icon(
+                        onPressed: () => _scheduleTest(context),
+                        icon: const Icon(Icons.schedule, size: 18),
+                        label: Text(tr('Test in 1 Minute')),
+                      ),
+                  ],
                 ),
               ]),
               if (Platform.isAndroid)
@@ -149,7 +158,7 @@ class SettingsPage extends StatelessWidget {
                     },
                   ),
                 ]),
-              if (Platform.isLinux) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
+              if (Desktop.hasMiniCalendar) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
               section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
               if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
               section(tr('Backup und Export'), [const BackupSection()]),
@@ -172,6 +181,15 @@ class SettingsPage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _scheduleTest(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await AppScope.remindersOf(context).scheduleTest(tr('Test'), tr('So sehen deine Erinnerungen aus.'));
+    messenger.showSnackBar(SnackBar(
+      content: Text(ok ? tr('Kommt in 1 Minute. Zum Testen die App jetzt schließen.') : tr('Das System hat die Erinnerung nicht angenommen.')),
+      duration: const Duration(seconds: 6),
+    ));
   }
 
   Future<void> _addFeed(BuildContext context) async {
@@ -406,7 +424,18 @@ class _MiniCalendarSettings extends StatefulWidget {
 }
 
 class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
-  bool autostart = LinuxDesktop.autostart;
+  bool autostart = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final a = await Desktop.getAutostart();
+    if (mounted) setState(() => autostart = a);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -423,19 +452,19 @@ class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
           title: Text(tr('Beim Anmelden starten')),
           value: autostart,
           onChanged: (v) async {
-            await LinuxDesktop.setAutostart(v);
-            setState(() => autostart = LinuxDesktop.autostart);
+            await Desktop.setAutostart(v);
+            await _load();
           },
         ),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton.icon(
-            onPressed: LinuxDesktop.openMiniCalendar,
+            onPressed: Desktop.openMiniCalendar,
             icon: const Icon(Icons.calendar_view_month_outlined, size: 18),
             label: Text(tr('Mini-Kalender öffnen')),
           ),
         ),
-        if (LinuxDesktop.softwareRendering) ...[
+        if (Desktop.softwareRendering) ...[
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),

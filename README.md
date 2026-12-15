@@ -1,7 +1,7 @@
 # Ideenablage
 
 Collect ideas with pictures and files, plan them on storyboards and keep a calendar next to them.
-For **Linux** (Arch) and **Android**. Syncs through your own Dropbox, optionally encrypted. No account, no server.
+For **Linux** (Arch), **Windows** and **Android**. Syncs through your own Dropbox, optionally encrypted. No account, no server.
 
 > The app will be renamed to **KASP** with version 2.0.
 > 🇩🇪 Deutsch: [siehe unten](#deutsch)
@@ -15,7 +15,7 @@ For **Linux** (Arch) and **Android**. Syncs through your own Dropbox, optionally
 - Link events and ideas, mark both as done
 - Dropbox sync (automatic or by button), optional password encryption of the Dropbox copy
 - Backup, restore and export (Markdown, .ics)
-- Linux mini calendar window, Android widgets ("New idea", "Today") and "Share with"
+- Mini calendar window on the desktop (Linux and Windows), Android widgets ("New idea", "Today") and "Share with"
 - English and German, light and dark mode
 
 ## Install
@@ -24,6 +24,11 @@ Downloads are on the [Releases](https://github.com/XRK5/ideenablage/releases/lat
 
 **Android:** download `Ideenablage.apk` on your phone and open it (allow "install unknown apps" once).
 Updates install the same way, your data stays.
+
+**Windows 10/11:** download `Ideenablage-Windows-Setup.exe` and run it (no admin rights needed).
+The installer is not signed yet, so Windows shows "Windows protected your PC" the first time:
+click "More info" → "Run anyway". Updates install the same way. Your data is in `C:\Users\<you>\Ideenablage`
+(not in OneDrive, so OneDrive and Dropbox don't sync the same files).
 
 **Arch Linux (recommended):** add this to the end of `/etc/pacman.conf`:
 
@@ -79,8 +84,8 @@ flutter test
 flutter run -d linux
 ```
 
-**Release:** raise `version` in `pubspec.yaml` (e.g. `1.13.0+17`, the number after `+` must always grow)
-and push to `main`. GitHub Actions builds the APK and Linux package, creates the release `v1.13.0`
+**Release:** raise `version` in `pubspec.yaml` (e.g. `1.14.0+18`, the number after `+` must always grow)
+and push to `main`. GitHub Actions builds the APK, the Linux package and the Windows installer, creates the release `v1.14.0`
 and updates the Arch repository (needs the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ARCH_REPO_TOKEN`).
 Without a new version nothing is published, and changes to documentation only do not start a build.
 
@@ -91,7 +96,7 @@ Without a new version nothing is published, and changes to documentation only do
 ## Deutsch
 
 Ideenablage sammelt Ideen mit Bildern und Dateien, dazu Storyboards und ein Kalender mit Feiertagen
-und Erinnerungen. Für Linux (Arch) und Android, Abgleich über die eigene Dropbox, auf Wunsch verschlüsselt.
+und Erinnerungen. Für Linux (Arch), Windows und Android, Abgleich über die eigene Dropbox, auf Wunsch verschlüsselt.
 
 - **Installieren:** neueste Datei unter [Releases](https://github.com/XRK5/ideenablage/releases/latest),
   Arch-Paketquelle und Befehle wie oben unter [Install](#install).

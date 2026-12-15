@@ -74,4 +74,11 @@ void main() {
       expect(formatBytes(500), '500 Byte');
     });
   });
+
+  test('KWin-Skript holt genau das Fenster mit dieser Klasse nach vorne', () {
+    final js = kwinRaiseScript('de.ideenablage.widget');
+    expect(js, contains('var cls = "de.ideenablage.widget";'));
+    expect(js, contains('workspace.activeWindow = w'));
+    expect(js, contains('workspace.clientList()'));
+  });
 }
