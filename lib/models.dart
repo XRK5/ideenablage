@@ -8,6 +8,17 @@ export 'recurrence.dart';
 // Felder, die diese Version nicht kennt (z. B. von einer neueren App-Version), werden in
 // `extra` aufbewahrt und beim Speichern wieder mitgeschrieben, damit nichts verloren geht.
 
+/// Liest `{"2026-12-24": "2026-12-24T10:00:00Z", …}`; Ungültiges wird übersprungen.
+Map<String, DateTime> _timeMap(Object? raw) {
+  final out = <String, DateTime>{};
+  if (raw is! Map) return out;
+  for (final e in raw.entries) {
+    final t = DateTime.tryParse('${e.value}');
+    if (e.key is String && t != null) out[e.key as String] = t.toLocal();
+  }
+  return out;
+}
+
 Map<String, dynamic> _unknown(Map<String, dynamic> j, Set<String> known) =>
     {for (final e in j.entries) if (!known.contains(e.key)) e.key: e.value};
 
@@ -175,6 +186,7 @@ class CalEvent {
     this.repeat,
     List<String>? exDates,
     List<String>? doneDates,
+    Map<String, DateTime>? doneTimes,
     this.seriesId,
     this.seriesDate,
     Map<String, dynamic>? extra,
@@ -182,11 +194,12 @@ class CalEvent {
         entryIds = entryIds ?? [],
         exDates = exDates ?? [],
         doneDates = doneDates ?? [],
+        doneTimes = doneTimes ?? {},
         extra = extra ?? {};
 
   static const _known = {
     'id', 'title', 'start', 'allDay', 'note', 'reminderMinutes', 'updatedAt', 'deleted', 'entryIds', 'doneAt',
-    'end', 'location', 'repeat', 'exDates', 'doneDates', 'seriesId', 'seriesDate',
+    'end', 'location', 'repeat', 'exDates', 'doneDates', 'doneTimes', 'seriesId', 'seriesDate',
   };
   final Map<String, dynamic> extra;
 
@@ -221,8 +234,11 @@ class CalEvent {
   /// Serie: ausgelassene Tage (z. B. „2026-12-24“), weil gelöscht oder einzeln geändert.
   List<String> exDates;
 
-  /// Serie: abgehakte Tage.
+  /// Serie oder mehrtägiger Termin: abgehakte Tage (jeder Tag einzeln).
   List<String> doneDates;
+
+  /// Wann die Tage aus [doneDates] abgehakt wurden (fehlt bei Haken aus älteren Versionen).
+  Map<String, DateTime> doneTimes;
 
   /// Einzeln geänderter Termin einer Serie: ID der Serie und ursprünglicher Tag.
   String? seriesId;
@@ -251,7 +267,21 @@ class CalEvent {
     return days < 1 ? 1 : days;
   }
 
-  bool isDoneOn(DateTime day) => repeat == null ? done : doneDates.contains(dayKey(day));
+  /// Wird pro Tag abgehakt: Serien und Termine über mehrere Tage.
+  bool get perDay => isSeries || dayCount > 1;
+
+  /// Mehrtägiger Termin, der in einer älteren Version als Ganzes abgehakt wurde.
+  bool get legacyAllDone => !isSeries && doneAt != null && doneDates.isEmpty;
+
+  /// Alle Tage, die ein einmaliger Termin belegt (als Schlüssel „2026-12-24“).
+  List<String> get dayKeys => [
+        for (var i = 0; i < dayCount && i < 366; i++) dayKey(DateTime(start.year, start.month, start.day + i)),
+      ];
+
+  bool isDoneOn(DateTime day) {
+    if (!perDay) return done;
+    return doneDates.contains(dayKey(day)) || legacyAllDone;
+  }
 
   DateTime? get reminderAt {
     if (reminderMinutes == null) return null;
@@ -276,6 +306,7 @@ class CalEvent {
         if (repeat != null) 'repeat': repeat!.toJson(),
         if (exDates.isNotEmpty) 'exDates': exDates,
         if (doneDates.isNotEmpty) 'doneDates': doneDates,
+        if (doneTimes.isNotEmpty) 'doneTimes': {for (final e in doneTimes.entries) e.key: e.value.toUtc().toIso8601String()},
         if (seriesId != null) 'seriesId': seriesId,
         if (seriesDate != null) 'seriesDate': seriesDate,
       };
@@ -296,6 +327,7 @@ class CalEvent {
         repeat: Repeat.fromJson(j['repeat']),
         exDates: _stringList(j['exDates']).toSet().toList(),
         doneDates: _stringList(j['doneDates']).toSet().toList(),
+        doneTimes: _timeMap(j['doneTimes']),
         seriesId: j['seriesId'] as String?,
         seriesDate: j['seriesDate'] as String?,
         extra: _unknown(j, _known),

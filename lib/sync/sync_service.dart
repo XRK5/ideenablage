@@ -170,7 +170,42 @@ class SyncService extends ChangeNotifier {
   /// Gibt false zurück, wenn der Abgleich nicht (vollständig) geklappt hat.
   Future<bool> sync() async {
     if (!connected || store.swappingData || _cryptBusy) return false;
-    return _sync();
+    // Läuft schon ein Abgleich, erst abwarten und danach neu abgleichen: Was das andere Gerät
+    // inzwischen hochgeladen hat, soll auch ankommen (früher kam sofort die alte Meldung zurück).
+    final running = _running;
+    if (running != null) {
+      await running;
+      final again = _running;
+      if (again != null) return again; // ein anderer Aufruf hat schon neu angefangen
+    }
+    final run = _sync();
+    _running = run;
+    try {
+      return await run;
+    } finally {
+      if (identical(_running, run)) _running = null;
+    }
+  }
+
+  Future<bool>? _running;
+
+  // ---- Protokoll ----
+  /// Die letzten Abgleiche dieses Geräts (neueste zuerst), für die Fehlersuche.
+  List<SyncLogEntry> get log {
+    final raw = store.prefs.getString('syncLog');
+    if (raw == null) return const [];
+    try {
+      return [for (final j in (jsonDecode(raw) as List).cast<Map<String, dynamic>>()) SyncLogEntry.fromJson(j)];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static const _logMax = 40;
+
+  Future<void> _addLog(SyncLogEntry e) async {
+    final list = [e, ...log].take(_logMax).map((x) => x.toJson()).toList();
+    await store.prefs.setString('syncLog', jsonEncode(list));
   }
 
   Future<bool> _sync() async {
@@ -188,6 +223,8 @@ class SyncService extends ChangeNotifier {
     lastError = null;
     var hardError = false;
     notifyListeners();
+    final started = DateTime.now();
+    SyncResult? done;
     try {
       final remote = _remoteFor();
       final list = await remote.listAll();
@@ -204,6 +241,7 @@ class SyncService extends ChangeNotifier {
         codec: key == null ? null : CryptoCodec(key.master, key.keyId, tempDir: Directory(p.join(store.cacheDir.path, 'sync'))),
       );
       final result = await engine.run(remoteList: list);
+      done = result;
       lastResult = result.toString();
       await store.prefs.setInt('dropboxLastSync', DateTime.now().millisecondsSinceEpoch);
       // Nur neu einlesen, wenn sich hier etwas geändert hat (reines Hochladen ändert nichts auf dem Gerät).
@@ -221,6 +259,10 @@ class SyncService extends ChangeNotifier {
       lastError = tr('Keine Internetverbindung.');
       hardError = true;
       _pending = true;
+    } on TimeoutException {
+      lastError = tr('Dropbox antwortet nicht. Bitte später nochmal abgleichen.');
+      hardError = true;
+      _pending = true;
     } catch (e) {
       lastError = e.toString();
       hardError = true;
@@ -228,6 +270,17 @@ class SyncService extends ChangeNotifier {
       _pending = true; // beim nächsten Anlass erneut versuchen
     } finally {
       syncing = false;
+      final r = done;
+      await _addLog(SyncLogEntry(
+        at: started,
+        seconds: DateTime.now().difference(started).inMilliseconds / 1000,
+        uploaded: r?.uploaded ?? 0,
+        downloaded: r?.downloaded ?? 0,
+        deleted: (r?.deletedLocal ?? 0) + (r?.deletedRemote ?? 0),
+        conflicts: r?.conflicts ?? 0,
+        failed: r?.failed.length ?? 0,
+        error: r == null || r.failed.isNotEmpty ? lastError : null,
+      ));
       notifyListeners();
       // Während des Abgleichs Geändertes gleich hinterher abgleichen.
       if (_pending && !hardError) _schedule();
@@ -429,4 +482,46 @@ class _Key {
   factory _Key.fromJson(Map<String, dynamic> j) =>
       _Key(base64Decode(j['master'] as String), j['keyFile'] as String);
   Map<String, dynamic> toJson() => {'master': base64Encode(master), 'keyFile': keyFileJson};
+}
+
+/// Ein Eintrag im Sync-Protokoll (nur auf diesem Gerät gespeichert).
+class SyncLogEntry {
+  SyncLogEntry({
+    required this.at,
+    required this.seconds,
+    this.uploaded = 0,
+    this.downloaded = 0,
+    this.deleted = 0,
+    this.conflicts = 0,
+    this.failed = 0,
+    this.error,
+  });
+  final DateTime at;
+  final double seconds;
+  final int uploaded, downloaded, deleted, conflicts, failed;
+  final String? error;
+
+  bool get ok => error == null;
+
+  Map<String, dynamic> toJson() => {
+        'at': at.toUtc().toIso8601String(),
+        's': seconds,
+        'up': uploaded,
+        'down': downloaded,
+        'del': deleted,
+        'conf': conflicts,
+        'fail': failed,
+        if (error != null) 'err': error,
+      };
+
+  factory SyncLogEntry.fromJson(Map<String, dynamic> j) => SyncLogEntry(
+        at: DateTime.tryParse(j['at'] as String? ?? '')?.toLocal() ?? DateTime(2000),
+        seconds: (j['s'] as num? ?? 0).toDouble(),
+        uploaded: j['up'] as int? ?? 0,
+        downloaded: j['down'] as int? ?? 0,
+        deleted: j['del'] as int? ?? 0,
+        conflicts: j['conf'] as int? ?? 0,
+        failed: j['fail'] as int? ?? 0,
+        error: j['err'] as String?,
+      );
 }

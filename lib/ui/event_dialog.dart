@@ -136,6 +136,7 @@ Future<void> showEventDialog(BuildContext context,
               // Geänderte Regel: ausgelassene/abgehakte Tage passen nicht mehr sicher dazu.
               if (shift != 0 || jsonOf(oldRepeat) != jsonOf(existing.repeat)) {
                 existing.doneDates = [];
+                existing.doneTimes = {};
               }
               await store.saveEvent(existing);
             }

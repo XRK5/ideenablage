@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -241,6 +242,9 @@ class SyncEngine {
         try {
           await _syncOne(key, local[key], remoteMap[key], result);
         } on SocketException {
+          rethrow;
+        } on TimeoutException {
+          // Dropbox antwortet nicht: abbrechen statt bei jeder weiteren Datei erneut zu warten.
           rethrow;
         } on FatalSyncException {
           rethrow;

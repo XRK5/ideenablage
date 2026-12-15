@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../holiday_region.dart';
@@ -8,6 +9,7 @@ import '../holidays.dart';
 import '../main.dart';
 import '../models.dart';
 import '../store.dart';
+import '../sync/sync_service.dart' show SyncLogEntry;
 import 'package:url_launcher/url_launcher.dart';
 import '../desktop.dart';
 import 'data_actions.dart';
@@ -367,6 +369,7 @@ class _DropboxSectionState extends State<DropboxSection> {
                 icon: const Icon(Icons.sync, size: 18),
                 label: Text(tr('Jetzt synchronisieren')),
               ),
+              TextButton(onPressed: () => showSyncLog(context), child: Text(tr('Protokoll'))),
               TextButton(
                 onPressed: () async {
                   final ok = await showDialog<bool>(
@@ -484,6 +487,50 @@ class _MiniCalendarSettingsState extends State<_MiniCalendarSettings> {
   }
 }
 
+/// Die letzten Abgleiche dieses Geräts: wann, wie lange, was hoch- und heruntergeladen wurde.
+Future<void> showSyncLog(BuildContext context) {
+  final log = AppScope.of(context).sync.log;
+  final p = Palette.of(context);
+  final fmt = DateFormat(tr('d. MMM, HH:mm:ss'), I18n.locale);
+  String line(SyncLogEntry e) {
+    if (e.error != null) return e.error!;
+    final parts = <String>[
+      if (e.uploaded > 0) tr('{0} hochgeladen', {'0': e.uploaded}),
+      if (e.downloaded > 0) tr('{0} heruntergeladen', {'0': e.downloaded}),
+      if (e.deleted > 0) tr('{0} gelöscht', {'0': e.deleted}),
+      if (e.conflicts > 0) tr('{0} Konflikte', {'0': e.conflicts}),
+    ];
+    return parts.isEmpty ? tr('Alles aktuell') : parts.join(', ');
+  }
+
+  return showDialog(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(tr('Sync-Protokoll')),
+      content: SizedBox(
+        width: 460,
+        child: log.isEmpty
+            ? Text(tr('Noch keine Abgleiche.'), style: TextStyle(color: p.muted))
+            : ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final e in log)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(e.ok ? Icons.check_circle_outline : Icons.error_outline,
+                          size: 20, color: e.ok ? p.muted : Theme.of(c).colorScheme.error),
+                      title: Text(line(e), maxLines: 3, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${fmt.format(e.at)} · ${tr('{0} s', {'0': _decimal(e.seconds.toStringAsFixed(1))})}'),
+                    ),
+                ],
+              ),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.pop(c), child: Text(tr('Schließen')))],
+    ),
+  );
+}
+
 /// Zeigt, wie viel Dropbox-Speicher noch frei ist.
 class DropboxSpaceBar extends StatefulWidget {
   const DropboxSpaceBar({super.key});
@@ -540,7 +587,7 @@ class _DropboxSpaceBarState extends State<DropboxSpaceBar> {
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
               ),
             ),
-            Text('${formatBytes(s.used)} von ${formatBytes(s.allocated)} belegt',
+            Text(tr('{0} von {1} belegt', {'0': formatBytes(s.used), '1': formatBytes(s.allocated)}),
                 style: TextStyle(fontSize: 13, color: p.muted)),
           ],
         ),
@@ -556,9 +603,15 @@ class _DropboxSpaceBarState extends State<DropboxSpaceBar> {
 
 /// „62 %“, bei weniger als 10 % mit einer Nachkommastelle („3,4 %“).
 String formatPercent(double v) {
-  final digits = v < 10 ? 1 : 0;
-  return '${v.toStringAsFixed(digits).replaceAll('.', ',')} %';
+  // Über 99 % abrunden, damit „fast alles frei“ nicht als „100 %“ erscheint.
+  final digits = v < 10 || (v > 99 && v < 100) ? 1 : 0;
+  final shown = digits == 1 && v > 99 ? (v * 10).floorToDouble() / 10 : v;
+  final text = _decimal(shown.toStringAsFixed(digits));
+  return I18n.lang == 'de' ? '$text %' : '$text%';
 }
+
+/// Dezimalzeichen der eingestellten Sprache (Deutsch: Komma, Englisch: Punkt).
+String _decimal(String s) => I18n.lang == 'de' ? s.replaceAll('.', ',') : s;
 
 /// Dateigröße lesbar in KB/MB/GB/TB (Basis 1024, wie Dropbox sie anzeigt).
 String formatBytes(int bytes) {
@@ -570,7 +623,7 @@ String formatBytes(int bytes) {
     i++;
   }
   final text = i == 0 || v >= 100 ? v.toStringAsFixed(0) : v.toStringAsFixed(1);
-  return '${text.replaceAll('.', ',').replaceAll(RegExp(r',0$'), '')} ${units[i]}';
+  return '${_decimal(text.replaceAll(RegExp(r'\.0$'), ''))} ${units[i]}';
 }
 
 /// Liste aller Tags mit Umbenennen und Löschen (wirkt auf alle Ideen).

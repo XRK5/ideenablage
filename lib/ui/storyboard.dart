@@ -1388,6 +1388,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
     // nicht jede Karte bei jedem Bild neu aufgebaut wird).
     final overview = zoom < _overviewZoom ? (zoom * 20).round() / 20 : 0.0;
     final zoomStep = (zoom * 20).round();
+    // Weit hineingezoomt: Ideen-Karten zeigen statt Kategorie und Tags den Text der Idee.
+    final detail = zoom >= _detailZoom;
     for (final g in b.groups) {
       (_movingGroups.contains(g.id) ? lower : out).add(
         _GroupView(group: g, selected: selGroup == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0, overview: overview),
@@ -1457,7 +1459,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
       // wird so nur die bewegte Karte neu aufgebaut.
       final returns = _returnsTo(store, b)[c.id] ?? const <String>[];
       final signature = (store.version, c.kind, c.text, c.entryId, c.size, groupColor, selected, connectFrom, p.dark,
-          overview, returns.join('|'), selected && sel.length == 1 ? zoomStep : 0);
+          overview, detail, returns.join('|'), selected && sel.length == 1 ? zoomStep : 0);
       final cached = _cardCache[c.id];
       final Widget child;
       if (cached != null && cached.$1 == signature) {
@@ -1471,6 +1473,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
             selected: selected,
             connectFrom: connectFrom,
             overview: overview,
+            detail: detail,
             returns: returns,
             handle: selected && sel.length == 1 ? 1 / zoom : null,
           ),
@@ -1484,6 +1487,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   static const _overviewZoom = .6;
+  static const _detailZoom = 1.2;
 
   /// Rückkehr-Punkte aus anderen Boards, die auf Karten dieses Boards zeigen (Karte → Boardnamen).
   Map<String, List<String>> _returnsTo(AppStore store, Board b) {
@@ -1944,6 +1948,7 @@ class _CardView extends StatelessWidget {
     required this.selected,
     required this.connectFrom,
     this.overview = 0,
+    this.detail = false,
     this.returns = const [],
     this.handle,
   });
@@ -1953,6 +1958,9 @@ class _CardView extends StatelessWidget {
 
   /// > 0: Übersicht bei diesem Zoom (nur großer Titel).
   final double overview;
+
+  /// Hineingezoomt: Ideen-Karten zeigen den Text der Idee (klein, wird durch den Zoom lesbar).
+  final bool detail;
 
   /// Namen der Boards, deren Rückkehr-Punkt hier endet.
   final List<String> returns;
@@ -2048,6 +2056,34 @@ class _CardView extends StatelessWidget {
     } else if (missing) {
       body = Center(
         child: Text(tr('Idee wurde gelöscht'), style: TextStyle(fontSize: 13, color: p.muted)),
+      );
+    } else if (detail) {
+      // Hineingezoomt: Titel + möglichst viel Text, Kategorie und Tags weglassen.
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              height: 1.2,
+              color: p.ink,
+              decoration: entry!.done ? TextDecoration.lineThrough : null,
+              decorationColor: p.muted,
+            ),
+          ),
+          if (entry.text.trim().isNotEmpty)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Text(entry.text.trim(),
+                    overflow: TextOverflow.fade, style: TextStyle(fontSize: 10, height: 1.3, color: p.muted)),
+              ),
+            ),
+        ],
       );
     } else {
       final cat = store.category(entry!.categoryId);
