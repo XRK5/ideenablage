@@ -197,7 +197,9 @@ class SyncService extends ChangeNotifier {
 
   /// Gleicht mit Dropbox ab (Knopf, App-Start oder automatisch nach Änderungen).
   /// Gibt false zurück, wenn der Abgleich nicht (vollständig) geklappt hat.
-  Future<bool> sync() async {
+  /// [reloadAlways]: danach auf jeden Fall neu von der Platte lesen (Knopf „Synchronisieren“), auch
+  /// wenn nichts heruntergeladen wurde. So erscheinen auch Dateien, die schon da, aber nicht geladen sind.
+  Future<bool> sync({bool reloadAlways = false}) async {
     if (!connected || store.swappingData || _cryptBusy) return false;
     // Läuft schon ein Abgleich, erst abwarten und danach neu abgleichen: Was das andere Gerät
     // inzwischen hochgeladen hat, soll auch ankommen (früher kam sofort die alte Meldung zurück).
@@ -207,7 +209,7 @@ class SyncService extends ChangeNotifier {
       final again = _running;
       if (again != null) return again; // ein anderer Aufruf hat schon neu angefangen
     }
-    final run = _sync();
+    final run = _sync(reloadAlways: reloadAlways);
     _running = run;
     try {
       return await run;
@@ -217,6 +219,9 @@ class SyncService extends ChangeNotifier {
   }
 
   Future<bool>? _running;
+
+  /// Ein Abgleich hat Dateien geholt, das Neu-Einlesen ist aber fehlgeschlagen: beim nächsten nachholen.
+  bool _reloadOwed = false;
 
   // ---- Protokoll ----
   /// Die letzten Abgleiche dieses Geräts (neueste zuerst), für die Fehlersuche.
@@ -237,7 +242,7 @@ class SyncService extends ChangeNotifier {
     await store.prefs.setString('syncLog', jsonEncode(list));
   }
 
-  Future<bool> _sync() async {
+  Future<bool> _sync({bool reloadAlways = false}) async {
     await _keyReady;
     if (store.formatTooNew) {
       lastError = tr('Daten von einer neueren App-Version. Bitte App aktualisieren, dann wird wieder abgeglichen.');
@@ -254,6 +259,7 @@ class SyncService extends ChangeNotifier {
     notifyListeners();
     final started = DateTime.now();
     SyncResult? done;
+    SyncEngine? engine;
     try {
       final remote = _remoteFor();
       final list = await remote.listAll();
@@ -263,7 +269,7 @@ class SyncService extends ChangeNotifier {
         return false;
       }
       final key = _key;
-      final engine = SyncEngine(
+      engine = SyncEngine(
         root: store.root,
         stateFile: await _stateFile(),
         remote: remote,
@@ -274,7 +280,11 @@ class SyncService extends ChangeNotifier {
       lastResult = result.toString();
       await store.prefs.setInt('dropboxLastSync', DateTime.now().millisecondsSinceEpoch);
       // Nur neu einlesen, wenn sich hier etwas geändert hat (reines Hochladen ändert nichts auf dem Gerät).
-      if (result.downloaded + result.deletedLocal > 0) await store.reload();
+      // Steht von einem abgebrochenen Abgleich noch Heruntergeladenes aus, jetzt nachholen.
+      if (result.downloaded + result.deletedLocal > 0 || _reloadOwed || reloadAlways) {
+        await store.reload();
+        _reloadOwed = false;
+      }
       if (result.failed.isNotEmpty) {
         lastError = '${countLabel(result.failed.length, tr('1 Datei nicht abgeglichen, der Rest ist aktuell:'), tr('{n} Dateien nicht abgeglichen, der Rest ist aktuell:'))}'
             '\n${result.failed.take(3).join('\n')}';
@@ -299,8 +309,19 @@ class SyncService extends ChangeNotifier {
       debugPrint('Sync-Fehler: $e');
       _pending = true; // beim nächsten Anlass erneut versuchen
     } finally {
+      // Abgebrochen, nachdem schon Dateien heruntergeladen wurden: trotzdem neu einlesen, sonst zeigt
+      // die App sie nicht an und der nächste Abgleich meldet „Alles aktuell“ (Dateien sind ja da).
+      final partial = engine?.result;
+      if (done == null && partial != null && partial.downloaded + partial.deletedLocal > 0) {
+        try {
+          await store.reload();
+        } catch (e) {
+          _reloadOwed = true;
+          debugPrint('Neu einlesen fehlgeschlagen: $e');
+        }
+      }
       syncing = false;
-      final r = done;
+      final r = done ?? partial;
       await _addLog(SyncLogEntry(
         at: started,
         seconds: DateTime.now().difference(started).inMilliseconds / 1000,
@@ -309,7 +330,7 @@ class SyncService extends ChangeNotifier {
         deleted: (r?.deletedLocal ?? 0) + (r?.deletedRemote ?? 0),
         conflicts: r?.conflicts ?? 0,
         failed: r?.failed.length ?? 0,
-        error: r == null || r.failed.isNotEmpty ? lastError : null,
+        error: done == null || r!.failed.isNotEmpty ? lastError : null,
       ));
       notifyListeners();
       // Während des Abgleichs Geändertes gleich hinterher abgleichen.
