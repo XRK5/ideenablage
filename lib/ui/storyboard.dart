@@ -126,6 +126,27 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   AppStore? _store;
 
+  /// Schalter „Speichern“: null = noch unentschieden (schaltet sich bei der ersten Änderung ein),
+  /// false = Änderungen beim Verlassen verwerfen. Gilt für das gerade gezeigte Board, pro Öffnen.
+  bool? _saveMode;
+
+  void _setSaveMode(Board b, bool on) {
+    _saveMode = on;
+    _store?.holdBoard(b.id, !on);
+    setState(() {});
+  }
+
+  /// Board verlassen: speichern oder (Schalter aus) verwerfen.
+  Future<void> _leaveBoard(AppStore store, String id) async {
+    final discard = _saveMode == false;
+    _saveMode = null;
+    if (discard) {
+      await store.discardBoard(id);
+    } else {
+      await store.commitBoards();
+    }
+  }
+
   // ---- Schnelles Zeichnen beim Verschieben ----
   // Ohne Grafikkarte (Software-Zeichnen) ist jedes neu gezeichnete Board teuer. Während des
   // Verschiebens/Zoomens wird das Board deshalb einmal als Bild festgehalten und nur dieses Bild
@@ -176,11 +197,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
         _scheduleCapture();
         return;
       }
-      // Sichtbarer Bereich plus einen halben Bildschirm Rand in jede Richtung.
       final view = Offset.zero & ro.size;
-      final region = view.inflate(math.max(view.width, view.height) * .5);
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final ratio = math.min(dpr, math.sqrt(12e6 / (region.width * region.height)));
+      final (region, ratio) = snapRegion(view, dpr, _store?.boardQuality ?? BoardQuality.sharp);
       final img = ro.capture(region, ratio);
       if (img == null) return;
       _dropSnap();
@@ -201,7 +220,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (!_fast || _snap == null) return;
     final view = Rect.fromLTWH(-pan.dx / zoom, -pan.dy / zoom, canvasSize.width / zoom, canvasSize.height / zoom);
     final ratio = zoom / _snapZoom;
-    if (!_snapRect.contains(view.topLeft) || !_snapRect.contains(view.bottomRight) || ratio > 1.6 || ratio < .6) {
+    // Scharf: schon bei kleinerem Zoom neu festhalten, damit das Bild nicht hochgerechnet wirkt.
+    final sharp = _store?.boardQuality == BoardQuality.sharp;
+    final hi = sharp ? 1.2 : 1.6, lo = sharp ? .8 : .6;
+    if (!_snapRect.contains(view.topLeft) || !_snapRect.contains(view.bottomRight) || ratio > hi || ratio < lo) {
       _dropSnap();
       _scheduleCapture();
     }
@@ -228,9 +250,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
   @override
   void dispose() {
     if (storyboardBackHandler == _onBack) storyboardBackHandler = null;
-    // Storyboard verlassen: Änderungen speichern, danach wird abgeglichen.
+    // Storyboard verlassen: Änderungen speichern (oder mit Schalter aus verwerfen), danach wird abgeglichen.
     final store = _store;
-    if (store != null) store.commitBoards().whenComplete(store.sync.editorClosed);
+    final shown = _shownBoard;
+    if (store != null) {
+      (shown != null ? _leaveBoard(store, shown) : store.commitBoards()).whenComplete(store.sync.editorClosed);
+    }
     focus.dispose();
     _wheelEnd?.cancel();
     _tickTimer?.cancel();
@@ -262,7 +287,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final wasDirty = store.isBoardDirty(b.id);
     store.touchBoard(b);
     _record(b);
-    if (!wasDirty && mounted) setState(() {});
+    // Erste Änderung: Schalter „Speichern“ geht an (außer er wurde vorher ausgeschaltet).
+    final arm = _saveMode == null;
+    _saveMode ??= true;
+    if ((!wasDirty || arm) && mounted) setState(() {});
   }
 
   // ---- Rückgängig / Wiederholen ----
@@ -354,14 +382,22 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   Future<void> _save() async {
     final store = AppScope.of(context);
+    final b = _board(store);
+    if (b != null && _saveMode != true) {
+      _saveMode = true;
+      store.holdBoard(b.id, false);
+    }
     await store.commitBoards();
     store.sync.flush();
     if (mounted) setState(() {});
   }
 
-  /// Anderes Board zeigen: vorher das aktuelle speichern.
+  /// Anderes Board zeigen: vorher das aktuelle speichern (oder mit Schalter aus verwerfen).
   Future<void> _switchBoard(String? id) async {
-    await AppScope.of(context).commitBoards();
+    final store = AppScope.of(context);
+    final shown = _shownBoard;
+    if (shown != null) await _leaveBoard(store, shown);
+    if (!mounted) return;
     widget.onBoard(id);
   }
 
@@ -1131,6 +1167,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (b == null) return _EmptyBoards(onCreated: (id) => widget.onBoard(id));
     _histFor(b);
     if (_shownBoard != b.id) {
+      // Board von außen gewechselt: das vorige nach Schalterstellung behandeln.
+      final prev = _shownBoard;
+      if (prev != null && _saveMode == false) unawaited(store.discardBoard(prev));
+      if (prev != null) _saveMode = null;
       _shownBoard = b.id;
       promptOpen = false;
       _clearSelection();
@@ -1146,7 +1186,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
     final wide = MediaQuery.sizeOf(context).width >= 900;
     if (sel.isEmpty && selLine == null && selGroup == null) panelOpen = false;
-    final panel = wide || panelOpen || promptOpen ? _panel(b, store) : null;
+    // In der Zeitleiste kein Bearbeitungsfeld (es ließe sich dort nicht schließen).
+    final panel = view == _View.board && (wide || panelOpen || promptOpen) ? _panel(b, store) : null;
     final content = view == _View.board
         ? _canvas(b, store, p, wide)
         : _TimelineView(
@@ -1231,7 +1272,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
               _clearSelection();
             }),
           ),
-          _SaveButton(dirty: store.isBoardDirty(b.id), compact: !wide, onSave: _save),
+          _SaveSwitch(
+            on: _saveMode ?? false,
+            dirty: store.isBoardDirty(b.id),
+            compact: !wide,
+            onChanged: (v) => _setSaveMode(b, v),
+          ),
           SegmentedButton<_View>(
             showSelectedIcon: false,
             segments: [
@@ -1253,6 +1299,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
               view = v.first;
               connect = false;
               from = null;
+              // Bearbeitungsfeld schließen, es gehört zur Board-Ansicht.
+              if (view == _View.timeline) {
+                panelOpen = false;
+                promptOpen = false;
+              }
             }),
           ),
           if (isBoard) ...[
@@ -2604,6 +2655,27 @@ class _LinesPainter extends CustomPainter {
   bool shouldRepaint(_LinesPainter o) => true;
 }
 
+/// Bereich (Bildschirm plus Rand zum Verschieben) und Auflösung des Bildes beim Bewegen.
+/// Schnell/Normal: halber Bildschirm Rand, höchstens 6 bzw. 12 Megapixel (bei großen Bildschirmen
+/// unter der Bildschirmauflösung). Scharf: immer volle Auflösung, dafür kleinerer Rand (höchstens 32 MP).
+(Rect, double) snapRegion(Rect view, double dpr, BoardQuality q) {
+  final big = math.max(view.width, view.height);
+  if (q != BoardQuality.sharp) {
+    final region = view.inflate(big * .5);
+    final cap = q == BoardQuality.fast ? 6e6 : 12e6;
+    return (region, math.min(dpr, math.sqrt(cap / (region.width * region.height))));
+  }
+  const cap = 32e6;
+  final px = dpr * dpr;
+  // Rand m so wählen, dass (w + 2m)(h + 2m) * dpr² <= cap, höchstens ein Viertel Bildschirm.
+  final w = view.width, h = view.height;
+  final a = 4.0, b = 2 * (w + h), c = w * h - cap / px;
+  var m = c >= 0 ? 0.0 : (-b + math.sqrt(b * b - 4 * a * c)) / (2 * a);
+  m = math.min(m, big * .25);
+  final region = view.inflate(m);
+  return (region, math.min(dpr, math.sqrt(cap / (region.width * region.height))));
+}
+
 /// RepaintBoundary, von der sich ein beliebiger Ausschnitt als Bild festhalten lässt
 /// (auch über den sichtbaren Bereich hinaus).
 class _SnapBoundary extends SingleChildRenderObjectWidget {
@@ -2696,27 +2768,36 @@ class _PanelFrame extends StatelessWidget {
   );
 }
 
-/// Speichern-Knopf: zeigt, ob es ungespeicherte Änderungen gibt. Beim Verlassen wird ohnehin gespeichert.
-class _SaveButton extends StatelessWidget {
-  const _SaveButton({required this.dirty, required this.compact, required this.onSave});
-  final bool dirty, compact;
-  final VoidCallback onSave;
+/// Schalter „Speichern“: schaltet sich bei der ersten Änderung ein. Ausgeschaltet werden die
+/// Änderungen beim Verlassen verworfen (das Board bleibt, wie es beim Öffnen war).
+class _SaveSwitch extends StatelessWidget {
+  const _SaveSwitch({required this.on, required this.dirty, required this.compact, required this.onChanged});
+  final bool on, dirty, compact;
+  final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final tip = dirty
-        ? tr('Speichern und abgleichen (Strg+S). Beim Verlassen wird automatisch gespeichert.')
-        : tr('Alles gespeichert');
-    if (compact) {
-      return dirty
-          ? IconButton.filled(tooltip: tip, onPressed: onSave, icon: const Icon(Icons.save_outlined))
-          : IconButton.outlined(tooltip: tip, onPressed: null, icon: const Icon(Icons.check));
-    }
+    final p = Palette.of(context);
+    final tip = on
+        ? tr('Änderungen werden beim Verlassen gespeichert (Strg+S speichert sofort).')
+        : dirty
+            ? tr('Änderungen werden beim Verlassen verworfen.')
+            : tr('Schaltet sich bei der ersten Änderung ein. Aus = beim Verlassen verwerfen.');
+    final sw = Switch(value: on, onChanged: onChanged);
     return Tooltip(
       message: tip,
-      child: dirty
-          ? FilledButton.icon(onPressed: onSave, icon: const Icon(Icons.save_outlined, size: 18), label: Text(tr('Speichern')))
-          : OutlinedButton.icon(onPressed: null, icon: const Icon(Icons.check, size: 18), label: Text(tr('Gespeichert'))),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (compact)
+            Icon(on ? Icons.save_outlined : Icons.save_as_outlined, size: 18, color: on ? p.ink : p.muted)
+          else
+            Text(on ? tr('Speichern') : (dirty ? tr('Verwerfen') : tr('Speichern')),
+                style: TextStyle(fontSize: 13, color: on || !dirty ? p.ink : p.muted)),
+          const SizedBox(width: 4),
+          sw,
+        ],
+      ),
     );
   }
 }

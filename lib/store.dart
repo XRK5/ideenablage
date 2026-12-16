@@ -54,6 +54,9 @@ bool isImageFile(String name) => imageExtensions.contains(p.extension(name).toLo
 ///   `tags/<hash>.json`   (Tag-Farben)
 ///   `done/<hash>.json`   (Erledigt-Haken für Google-/Abo-Termine)
 ///   `boards/<id>.json`   (Storyboards)
+/// Qualität beim Bewegen im Storyboard: schnell (kleines Bild), normal, scharf (volle Bildschirmauflösung).
+enum BoardQuality { fast, normal, sharp }
+
 class AppStore extends ChangeNotifier {
   late Directory root;
   late Directory cacheDir;
@@ -132,6 +135,13 @@ class AppStore extends ChangeNotifier {
 
   /// Neu angelegte Ideen am Anlegetag im Kalender zeigen (seit 1.11.0 standardmäßig aus;
   /// verknüpfte Ideen sieht man weiterhin am Termin).
+  /// Storyboard: Qualität des Bildes, das beim Verschieben/Zoomen statt des Boards bewegt wird.
+  BoardQuality get boardQuality => BoardQuality.values.asNameMap()[prefs.getString('boardQuality')] ?? BoardQuality.sharp;
+  set boardQuality(BoardQuality v) {
+    prefs.setString('boardQuality', v.name);
+    notifyListeners();
+  }
+
   bool get showIdeasInCalendar => prefs.getBool('showIdeasInCalendar') ?? false;
   set showIdeasInCalendar(bool v) {
     prefs.setBool('showIdeasInCalendar', v);
@@ -171,9 +181,19 @@ class AppStore extends ChangeNotifier {
 
   /// Filter der Pinnwand. Die Sortierung merkt sich jedes Gerät, die übrigen Filter gelten bis zum Neustart.
   late final EntryFilter filter = EntryFilter(
-    sort: EntrySort.values.asNameMap()[prefs.getString('entrySort')] ?? EntrySort.newest,
+    sort: _initialSort(),
     anyTag: prefs.getBool('tagFilterAny') ?? false,
   );
+
+  /// Standard ist „Nach Kategorie“ (seit v1.17.0; frühere Einstellung wird einmal darauf umgestellt).
+  EntrySort _initialSort() {
+    if (prefs.getBool('entrySortV2') != true) {
+      prefs.setBool('entrySortV2', true);
+      prefs.setString('entrySort', EntrySort.category.name);
+      return EntrySort.category;
+    }
+    return EntrySort.values.asNameMap()[prefs.getString('entrySort')] ?? EntrySort.category;
+  }
 
   void updateFilter(void Function(EntryFilter f) change) {
     change(filter);
@@ -971,7 +991,7 @@ class AppStore extends ChangeNotifier {
   final Map<String, Timer> _recoveryTimers = {};
 
   void _scheduleRecovery(Board b) {
-    if (widgetMode) return;
+    if (widgetMode || _heldBoards.contains(b.id)) return;
     _recoveryTimers[b.id]?.cancel();
     _recoveryTimers[b.id] = Timer(const Duration(seconds: 3), () => unawaited(_writeRecovery(b.id)));
   }
@@ -1062,9 +1082,50 @@ class AppStore extends ChangeNotifier {
     if (first || notify) notifyListeners();
   }
 
-  /// Speichert alle vorgemerkten Board-Änderungen.
+  /// Boards, deren Änderungen beim Verlassen verworfen werden (Schalter „Speichern“ aus).
+  /// Sie werden nicht gespeichert und bekommen keine Sicherheitskopie.
+  final Set<String> _heldBoards = {};
+  bool isBoardHeld(String id) => _heldBoards.contains(id);
+
+  /// Schalter „Speichern“ im Storyboard: [hold] = Änderungen nicht speichern.
+  void holdBoard(String id, bool hold) {
+    if (hold) {
+      if (!_heldBoards.add(id)) return;
+      unawaited(_dropRecovery(id));
+    } else {
+      if (!_heldBoards.remove(id)) return;
+      final b = _boards[id];
+      if (b != null && _dirtyBoards.contains(id)) _scheduleRecovery(b);
+    }
+  }
+
+  /// Verwirft ungespeicherte Änderungen am Board: zurück auf den zuletzt gespeicherten Stand.
+  Future<void> discardBoard(String id) async {
+    _heldBoards.remove(id);
+    if (!_dirtyBoards.remove(id)) return;
+    _dirtyAt.remove(id);
+    await _dropRecovery(id);
+    final b = _boards[id];
+    final base = _boardBase[id];
+    if (b != null && base != null) {
+      b.assignFrom(Board.fromJson(jsonDecode(jsonEncode(base)) as Map<String, dynamic>));
+    } else if (base == null) {
+      _boards.remove(id);
+    }
+    notifyListeners();
+  }
+
+  /// App wird beendet: Boards mit ausgeschaltetem Speichern verwerfen.
+  Future<void> discardHeldBoards() async {
+    for (final id in _heldBoards.toList()) {
+      await discardBoard(id);
+    }
+  }
+
+  /// Speichert alle vorgemerkten Board-Änderungen (außer denen mit ausgeschaltetem Speichern).
   Future<void> commitBoards() async {
     for (final id in _dirtyBoards.toList()) {
+      if (_heldBoards.contains(id)) continue;
       final b = _boards[id];
       if (b == null) {
         _dirtyBoards.remove(id);
