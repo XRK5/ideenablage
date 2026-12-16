@@ -14,6 +14,7 @@ import 'package:uuid/uuid.dart';
 
 import 'app_info.dart';
 import 'backup.dart';
+import 'board_merge.dart';
 import 'board_transfer.dart';
 import 'category_merge.dart';
 import 'export.dart';
@@ -227,6 +228,7 @@ class AppStore extends ChangeNotifier {
     }
     await cacheDir.create(recursive: true);
     await reload();
+    if (!widgetMode) await restoreBoardRecovery();
     if (_categories.isEmpty && !widgetMode) {
       await saveCategory(IdeaCategory(id: defaultWorldbuildingId, name: tr('Worldbuilding'), color: categoryColors[0], order: 0));
       await saveCategory(IdeaCategory(id: defaultInspirationId, name: tr('Inspiration'), color: categoryColors[3], order: 1));
@@ -348,14 +350,9 @@ class AppStore extends ChangeNotifier {
     _tagStyles
       ..clear()
       ..addAll(tagStyles);
-    // Ungespeicherte Storyboard-Änderungen bleiben erhalten (gespeichert wird beim Verlassen oder per Knopf).
-    for (final id in _dirtyBoards) {
-      final b = _boards[id];
-      if (b != null) boards[id] = b;
-    }
     _boards
       ..clear()
-      ..addAll(boards);
+      ..addAll(_mergeLoadedBoards(boards));
     _externalDone
       ..clear()
       ..addAll(externalDone);
@@ -433,6 +430,7 @@ class AppStore extends ChangeNotifier {
       try {
         info = await restoreBackup(root.path, zipPath);
         _dirtyBoards.clear();
+        await _dropAllRecovery();
         await reload();
         await _writeFormatFile();
       } finally {
@@ -463,6 +461,7 @@ class AppStore extends ChangeNotifier {
         await Directory(p.join(root.path, d)).create(recursive: true);
       }
       _dirtyBoards.clear();
+      await _dropAllRecovery();
       await reload();
     } finally {
       swappingData = false;
@@ -909,9 +908,143 @@ class AppStore extends ChangeNotifier {
     b.updatedAt = DateTime.now();
     _boards[b.id] = b;
     _dirtyBoards.remove(b.id);
-    await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), b.toJson());
+    _dirtyAt.remove(b.id);
+    final json = b.toJson();
+    await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), json);
+    _boardBase[b.id] = json;
+    await _dropRecovery(b.id);
     _changed();
     notifyListeners();
+  }
+
+  /// Stand jedes Boards, wie er zuletzt gelesen oder gespeichert wurde. Hat jemand anderes (Abgleich)
+  /// die Datei inzwischen geändert, werden ungespeicherte Änderungen damit zusammengeführt.
+  final Map<String, Map<String, dynamic>> _boardBase = {};
+
+  /// Wann ein Board zuletzt (ungespeichert) geändert wurde.
+  final Map<String, DateTime> _dirtyAt = {};
+
+  bool _sameJson(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
+
+  /// Ungespeicherter Stand eines Boards als JSON, mit dem Zeitpunkt der letzten Änderung.
+  Map<String, dynamic> _pendingJson(Board b) => {
+    ...b.toJson(),
+    'updatedAt': (_dirtyAt[b.id] ?? DateTime.now()).toUtc().toIso8601String(),
+  };
+
+  /// Frisch gelesene Boards übernehmen. Offene Ansichten behalten ihr Board-Objekt; ungespeicherte
+  /// Änderungen werden mit dem neuen Stand (z. B. vom Abgleich) zusammengeführt statt ihn zu überdecken.
+  Map<String, Board> _mergeLoadedBoards(Map<String, Board> loaded) {
+    final out = <String, Board>{};
+    for (final e in loaded.entries) {
+      final disk = e.value;
+      final diskJson = disk.toJson();
+      final cur = _boards[e.key];
+      final base = _boardBase[e.key];
+      _boardBase[e.key] = diskJson;
+      if (cur == null) {
+        out[e.key] = disk;
+        continue;
+      }
+      out[e.key] = cur;
+      if (_dirtyBoards.contains(e.key)) {
+        if (base != null && _sameJson(base, diskJson)) continue;
+        final merged = Board.fromJson(mergeBoardJson(base, _pendingJson(cur), diskJson));
+        final at = _dirtyAt[e.key];
+        cur.assignFrom(merged);
+        if (at != null) _dirtyAt[e.key] = at;
+        _scheduleRecovery(cur);
+      } else if (!_sameJson(cur.toJson(), diskJson)) {
+        cur.assignFrom(disk);
+      }
+    }
+    // Noch nie gespeicherte, aber vorgemerkte Boards bleiben erhalten.
+    for (final id in _dirtyBoards) {
+      final b = _boards[id];
+      if (b != null && !out.containsKey(id)) out[id] = b;
+    }
+    return out;
+  }
+
+  // ---- Lokale Sicherheitskopie ungespeicherter Storyboard-Änderungen (nur auf diesem Gerät) ----
+  Directory get _recoveryDir => Directory(p.join(cacheDir.path, '..', 'board_recovery'));
+  final Map<String, Timer> _recoveryTimers = {};
+
+  void _scheduleRecovery(Board b) {
+    if (widgetMode) return;
+    _recoveryTimers[b.id]?.cancel();
+    _recoveryTimers[b.id] = Timer(const Duration(seconds: 3), () => unawaited(_writeRecovery(b.id)));
+  }
+
+  Future<void> _writeRecovery(String id) async {
+    _recoveryTimers.remove(id);
+    final b = _boards[id];
+    if (b == null || !_dirtyBoards.contains(id)) return;
+    try {
+      await _recoveryDir.create(recursive: true);
+      final f = File(p.join(_recoveryDir.path, '$id.json'));
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode({'base': _boardBase[id], 'board': _pendingJson(b)}));
+      await tmp.rename(f.path);
+    } catch (e) {
+      debugPrint('Sicherheitskopie Board $id: $e');
+    }
+  }
+
+  Future<void> _dropAllRecovery() async {
+    for (final t in _recoveryTimers.values) {
+      t.cancel();
+    }
+    _recoveryTimers.clear();
+    _dirtyAt.clear();
+    try {
+      if (await _recoveryDir.exists()) await _recoveryDir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  Future<void> _dropRecovery(String id) async {
+    _recoveryTimers.remove(id)?.cancel();
+    try {
+      final f = File(p.join(_recoveryDir.path, '$id.json'));
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  /// Nach einem Absturz: ungespeicherte Änderungen aus der Sicherheitskopie zurückholen (mit dem
+  /// aktuellen Stand zusammengeführt). Sie gelten wieder als ungespeichert. Gibt die Zahl zurück.
+  Future<int> restoreBoardRecovery() async {
+    var n = 0;
+    try {
+      if (!await _recoveryDir.exists()) return 0;
+      await for (final f in _recoveryDir.list()) {
+        if (f is! File || !f.path.endsWith('.json')) continue;
+        try {
+          final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+          final mine = j['board'] as Map<String, dynamic>;
+          final base = j['base'] as Map<String, dynamic>?;
+          final id = mine['id'] as String;
+          final cur = _boards[id];
+          final diskJson = cur?.toJson();
+          if (diskJson != null && _sameJson({...mine}..remove('updatedAt'), {...diskJson}..remove('updatedAt'))) {
+            await f.delete();
+            continue;
+          }
+          final merged = Board.fromJson(diskJson == null ? mine : mergeBoardJson(base, mine, diskJson));
+          if (cur == null) {
+            _boards[id] = merged;
+          } else {
+            cur.assignFrom(merged);
+          }
+          _dirtyBoards.add(id);
+          _dirtyAt[id] = DateTime.tryParse(mine['updatedAt'] as String? ?? '')?.toLocal() ?? DateTime.now();
+          n++;
+        } catch (e) {
+          debugPrint('Sicherheitskopie ${f.path}: $e');
+        }
+      }
+    } catch (_) {}
+    if (n > 0) notifyListeners();
+    return n;
   }
 
   /// Boards mit Änderungen, die noch nicht gespeichert sind.
@@ -923,6 +1056,8 @@ class AppStore extends ChangeNotifier {
   /// des Storyboards oder mit dem Speichern-Knopf.
   void touchBoard(Board b, {bool notify = false}) {
     _boards[b.id] = b;
+    _dirtyAt[b.id] = DateTime.now();
+    _scheduleRecovery(b);
     final first = _dirtyBoards.add(b.id);
     if (first || notify) notifyListeners();
   }

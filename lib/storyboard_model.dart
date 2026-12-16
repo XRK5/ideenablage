@@ -272,6 +272,28 @@ class Board {
         extra: _unknown(j, _known),
       );
 
+  /// Zählt hoch, wenn das Board von außen ersetzt wurde (Abgleich zusammengeführt): Der
+  /// Rückgängig-Verlauf beginnt dann neu.
+  int revision = 0;
+
+  /// Übernimmt den Inhalt von [n] (gleiche ID) in dieses Objekt, damit offene Ansichten weiter
+  /// mit demselben Board arbeiten.
+  void assignFrom(Board n) {
+    name = n.name;
+    order = n.order;
+    updatedAt = n.updatedAt;
+    deleted = n.deleted;
+    strands = n.strands;
+    hiddenTracks = n.hiddenTracks;
+    cards = n.cards;
+    groups = n.groups;
+    lines = n.lines;
+    extra
+      ..clear()
+      ..addAll(n.extra);
+    revision++;
+  }
+
   BoardCard? card(String id) => cards.where((c) => c.id == id).firstOrNull;
   BoardGroup? group(String id) => groups.where((g) => g.id == id).firstOrNull;
 

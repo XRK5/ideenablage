@@ -218,7 +218,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
     super.didChangeDependencies();
     if (_store == null) {
       _store = AppScope.of(context);
-      // Solange das Storyboard offen ist, wird nicht automatisch abgeglichen.
+      // Solange das Storyboard offen ist, wird nicht automatisch abgeglichen. Vorher aber den neuesten
+      // Stand holen; ungespeicherte Änderungen werden dabei zusammengeführt, nicht überschrieben.
+      _store!.sync.pullIfStale(minGap: const Duration(seconds: 30));
       _store!.sync.editorOpened();
     }
   }
@@ -275,9 +277,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
   static String _stateOf(Board b) => jsonEncode({...b.toJson()}..remove('updatedAt'));
 
   /// Anderes Board (oder vom Abgleich ersetzt): Verlauf neu beginnen.
+  int _histRev = 0;
+
   void _histFor(Board b) {
-    if (identical(_histOf, b)) return;
+    if (identical(_histOf, b) && _histRev == b.revision) return;
     _histOf = b;
+    _histRev = b.revision;
     _undo.clear();
     _redo.clear();
     _histLast = _stateOf(b);

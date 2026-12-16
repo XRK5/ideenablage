@@ -48,6 +48,8 @@ Future<void> main(List<String> args) async {
     // Zurück in der App: abonnierte Kalender auffrischen, wenn sie älter als 30 Minuten sind.
     onShow: () {
       store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
+      // Zurück in der App: Änderungen anderer Geräte holen, damit hier nicht am alten Stand weitergearbeitet wird.
+      store.sync.pullIfStale();
       // Wecker klingelt gerade? Dann das Weckerfenster zeigen.
       reminders.checkRingingAlarm();
     },

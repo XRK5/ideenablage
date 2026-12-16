@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+
+import '../board_merge.dart';
 import '../i18n.dart';
 
 /// Datei auf der Gegenseite (Dropbox). [path] beginnt mit '/', so wie Dropbox ihn anzeigt.
@@ -262,7 +264,71 @@ class SyncEngine {
     _state.removeWhere((k, _) => !keys.contains(k));
     _hashCache.removeWhere((k, _) => !_state.containsKey(k));
     await _saveState();
+    await _pruneBases();
     return result;
+  }
+
+  // ---- Storyboards: letzter gemeinsamer Stand, damit beim Abgleich zusammengeführt werden kann ----
+  Directory get _baseDir => Directory(p.join(stateFile.parent.path, 'sync_base'));
+  static bool _isBoard(String key) => key.startsWith('boards/') && key.endsWith('.json');
+  File _baseFile(String key) => File(p.join(_baseDir.path, key.replaceAll('/', '__')));
+
+  /// Merkt sich [f] (unverschlüsselt, so wie hier gespeichert) als gemeinsamen Stand.
+  Future<void> _keepBase(String key, File f) async {
+    if (!_isBoard(key)) return;
+    try {
+      await _baseDir.create(recursive: true);
+      await f.copy(_baseFile(key).path);
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> _readBase(String key) async {
+    try {
+      final f = _baseFile(key);
+      if (!await f.exists()) return null;
+      return jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _pruneBases() async {
+    try {
+      if (!await _baseDir.exists()) return;
+      await for (final f in _baseDir.list()) {
+        final key = p.basename(f.path).replaceAll('__', '/');
+        if (!_state.containsKey(key)) await f.delete();
+      }
+    } catch (_) {}
+  }
+
+  /// Beide Seiten haben das Storyboard geändert: Karten, Abschnitte und Pfeile einzeln zusammenführen,
+  /// hier speichern und hochladen.
+  Future<bool> _mergeBoard(String key, _Local l, RemoteFile r) async {
+    try {
+      final lj = jsonDecode(await l.file.readAsString()) as Map<String, dynamic>;
+      final bytes = await remote.download(r.path);
+      final c = codec;
+      final plain = c != null && c.handles(l.rel) ? c.decodeBytes(bytes, l.rel) : bytes;
+      final rj = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+      // Ohne abgeglichenen Stand (z. B. neu verbunden) ist der alte gemeinsame Stand nicht verlässlich.
+      final merged = mergeBoardJson(_state[key] == null ? null : await _readBase(key), lj, rj);
+      final tmp = File('${l.file.path}.m.tmp');
+      await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(merged));
+      await tmp.rename(l.file.path);
+      _hashCache.remove(key);
+      _state[key] = await _upload(l);
+      await _keepBase(key, l.file);
+      return true;
+    } on SocketException {
+      rethrow;
+    } on TimeoutException {
+      rethrow;
+    } on FormatException {
+      return false;
+    } on TypeError {
+      return false;
+    }
   }
 
   Future<void> _syncOne(String key, _Local? l, RemoteFile? r, SyncResult result) async {
@@ -271,6 +337,7 @@ class SyncEngine {
     if (l != null && r != null) {
       if (l.hash == r.hash) {
         _state[key] = l.hash;
+        if (_isBoard(key) && !await _baseFile(key).exists()) await _keepBase(key, l.file);
         return;
       }
       final localChanged = l.hash != last;
@@ -279,6 +346,12 @@ class SyncEngine {
       List<int>? remoteBytes;
       if (localChanged && remoteChanged) {
         result.conflicts++;
+        if (_isBoard(key) && await _mergeBoard(key, l, r)) {
+          // Zusammengeführt: hier neu geschrieben (neu einlesen) und hochgeladen.
+          result.uploaded++;
+          result.downloaded++;
+          return;
+        }
         (upload, remoteBytes) = await _localIsNewer(l, r);
       }
       if (upload) {
@@ -288,6 +361,7 @@ class SyncEngine {
         await _download(r, l.file, bytes: remoteBytes);
         result.downloaded++;
       }
+      await _keepBase(key, l.file);
     } else if (l != null) {
       if (last != null && last == l.hash) {
         // War schon abgeglichen und wurde in Dropbox gelöscht.
@@ -298,6 +372,7 @@ class SyncEngine {
       } else {
         _state[key] = await _upload(l);
         result.uploaded++;
+        await _keepBase(key, l.file);
       }
     } else if (r != null) {
       if (last != null && last == r.hash) {
@@ -306,8 +381,10 @@ class SyncEngine {
         _state.remove(key);
         result.deletedRemote++;
       } else {
-        await _download(r, File(p.join(root.path, r.path.substring(1))));
+        final target = File(p.join(root.path, r.path.substring(1)));
+        await _download(r, target);
         result.downloaded++;
+        await _keepBase(key, target);
       }
     }
   }

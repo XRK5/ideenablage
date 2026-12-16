@@ -162,6 +162,15 @@ class SyncService extends ChangeNotifier {
     _autoTimer = Timer(const Duration(seconds: 1), () => sync());
   }
 
+  /// Neuere Stände anderer Geräte holen, bevor hier weitergearbeitet wird (Storyboard öffnen,
+  /// zurück in die App). Nur mit automatischem Abgleich und höchstens alle [minGap].
+  void pullIfStale({Duration minGap = const Duration(minutes: 2)}) {
+    if (!connected || !autoSync || syncing) return;
+    final ms = store.prefs.getInt('dropboxLastSync');
+    if (ms != null && DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms)) < minGap) return;
+    unawaited(sync());
+  }
+
   /// Vorgemerktes sofort abgleichen (Speichern-Knopf im Storyboard), auch wenn noch etwas offen ist.
   void flush() {
     if (!_pending || !connected || !autoSync) return;
