@@ -283,6 +283,11 @@ class CalEvent {
     return doneDates.contains(dayKey(day)) || legacyAllDone;
   }
 
+  /// Erinnerung als Wecker (Handy: klingelt, bis man reagiert). Steht in den Zusatzfeldern,
+  /// damit ältere Versionen es beim Speichern nicht verlieren.
+  bool get alarm => extra['alarm'] == true;
+  set alarm(bool v) => v ? extra['alarm'] = true : extra.remove('alarm');
+
   DateTime? get reminderAt {
     if (reminderMinutes == null) return null;
     final base = allDay ? DateTime(start.year, start.month, start.day, 9) : start;

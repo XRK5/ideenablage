@@ -186,7 +186,7 @@ Future<BackupInfo> _restoreBackup(String rootPath, String zipPath, _BackupTexts 
         await staging.create(recursive: true);
         for (final f in archive) {
           if (!f.isFile || f.name == backupManifestName) continue;
-          final target = _safeTarget(staging.path, f.name);
+          final target = safeZipTarget(staging.path, f.name);
           if (target == null) continue;
           await Directory(p.dirname(target)).create(recursive: true);
           final out = OutputFileStream(target);
@@ -218,7 +218,7 @@ Future<BackupInfo> _restoreBackup(String rootPath, String zipPath, _BackupTexts 
     });
 
 /// Pfad im Zielordner für einen Namen aus der ZIP-Datei, oder null wenn er aus dem Ordner herausführen würde.
-String? _safeTarget(String base, String name) {
+String? safeZipTarget(String base, String name) {
   final norm = p.posix.normalize(name.replaceAll('\\', '/'));
   if (norm.startsWith('/') || norm == '..' || norm.startsWith('../') || norm.contains(':')) return null;
   final parts = p.posix.split(norm);

@@ -164,7 +164,7 @@ extension LineStyleLabel on LineStyle {
       };
 }
 
-/// Verbindungslinie zwischen zwei Karten.
+/// Verbindungslinie zwischen zwei Karten oder (ab 1.16.0) Abschnitten.
 class BoardLine {
   BoardLine({
     required this.id,
@@ -294,6 +294,35 @@ class Board {
   }
 
   bool isHidden(BoardCard c) => groupAt(c)?.collapsed ?? false;
+
+  /// Wo eine Linie an [id] anschließt: Karte (sichtbare Fläche) oder Abschnitt (ab 1.16.0).
+  Rect? endpointRect(String id) {
+    final c = card(id);
+    if (c != null) return visibleRect(c);
+    return group(id)?.shownRect;
+  }
+
+  /// Linien von Abschnitt zu Abschnitt (bestimmen die Reihenfolge in der Zeitleiste).
+  Iterable<BoardLine> get sectionLines => lines.where((l) => l.from != l.to && group(l.from) != null && group(l.to) != null);
+
+  /// Ideen, die im selben Abschnitt liegen wie eine Karte der Idee [entryId] (ohne sie selbst).
+  /// Ergebnis: Abschnitt → IDs der anderen Ideen.
+  Map<BoardGroup, List<String>> sameSection(String entryId) {
+    final out = <BoardGroup, List<String>>{};
+    for (final c in cards) {
+      if (c.kind != CardKind.idea || c.entryId != entryId) continue;
+      final g = groupAt(c);
+      if (g == null || out.containsKey(g)) continue;
+      final others = <String>[];
+      for (final o in cards) {
+        final id = o.entryId;
+        if (o.kind != CardKind.idea || id == null || id == entryId || others.contains(id)) continue;
+        if (groupAt(o)?.id == g.id) others.add(id);
+      }
+      if (others.isNotEmpty) out[g] = others;
+    }
+    return out;
+  }
 }
 
 /// Punkt auf dem Rand von [r] in Richtung [target] (plus kleiner Abstand), für Linienenden.
@@ -326,6 +355,55 @@ double distanceToSegment(Offset p, Offset a, Offset b) {
   final over = (wanted - clamped).distance;
   if (over > breakAway) return (center: wanted, released: true);
   return (center: clamped, released: false);
+}
+
+// ---- Angleichen ----
+/// Ordnet [cards] in einem Raster an: alle in der häufigsten Größe, Reihenfolge zeilenweise wie bisher,
+/// so viele Spalten wie die breiteste bisherige Zeile. Mit [area] (Abschnitt) beginnt das Raster dort
+/// und der Abschnitt wächst, falls nötig ([area] im Ergebnis = neue Größe).
+({Map<String, Rect> cards, Rect? area}) arrangeCards(List<BoardCard> cards, {Rect? area, double gap = boardGrid}) {
+  final counts = <Size, int>{};
+  for (final c in cards) {
+    counts[c.size] = (counts[c.size] ?? 0) + 1;
+  }
+  final size = (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+  // Zeilen erkennen: Karten, deren Mitte höchstens eine halbe Kartenhöhe auseinander liegt.
+  final byY = [...cards]..sort((a, b) => a.center.dy.compareTo(b.center.dy));
+  final rows = <List<BoardCard>>[];
+  for (final c in byY) {
+    final row = rows.lastOrNull;
+    if (row != null && (c.center.dy - row.first.center.dy).abs() <= size.height / 2) {
+      row.add(c);
+    } else {
+      rows.add([c]);
+    }
+  }
+  for (final r in rows) {
+    r.sort((a, b) => a.center.dx.compareTo(b.center.dx));
+  }
+  final ordered = [for (final r in rows) ...r];
+  var cols = rows.map((r) => r.length).reduce(math.max);
+  const pad = boardGrid * 2;
+  if (area != null) {
+    final fit = ((area.width - 2 * pad + gap) / (size.width + gap)).floor();
+    if (fit >= 1) cols = math.min(cols, fit);
+  }
+  final left = snapToGrid(area != null ? area.left + pad : cards.map((c) => c.x).reduce(math.min));
+  final top = snapToGrid(area != null ? area.top + pad : cards.map((c) => c.y).reduce(math.min));
+  final out = <String, Rect>{};
+  for (final (i, c) in ordered.indexed) {
+    final x = left + (i % cols) * (size.width + gap);
+    final y = top + (i ~/ cols) * (size.height + gap);
+    out[c.id] = Rect.fromLTWH(x, y, size.width, size.height);
+  }
+  Rect? grown;
+  if (area != null) {
+    final nRows = (ordered.length / cols).ceil();
+    final needW = snapToGrid(2 * pad + cols * size.width + (cols - 1) * gap + boardGrid / 2);
+    final needH = snapToGrid(2 * pad + nRows * size.height + (nRows - 1) * gap + boardGrid / 2);
+    grown = Rect.fromLTWH(area.left, area.top, math.max(area.width, needW), math.max(area.height, needH));
+  }
+  return (cards: out, area: grown);
 }
 
 // ---- Vorlagen ----
@@ -427,6 +505,8 @@ class Timeline {
 
 /// Spalten aus den Abschnitten: von links nach rechts; was sich waagerecht mit einer Spalte
 /// überschneidet (Mitte liegt darin), kommt in dieselbe Spalte.
+/// Gibt es Pfeile von Abschnitt zu Abschnitt, bestimmen sie die Reihenfolge: dann ist jeder Abschnitt
+/// eine eigene Spalte, und ein Abschnitt kommt direkt nach dem, von dem sein Pfeil ausgeht.
 List<TimelineColumn> timelineColumns(Board b) {
   final sorted = [...b.groups]..sort((a, c) => a.x.compareTo(c.x));
   final cols = <(double, double, List<BoardGroup>)>[];
@@ -440,9 +520,42 @@ List<TimelineColumn> timelineColumns(Board b) {
       cols.add((g.x, g.x + g.w, [g]));
     }
   }
-  return [
+  final byPosition = [
     for (final c in cols) TimelineColumn(c.$3..sort((a, x) => a.y.compareTo(x.y))),
   ];
+  final arrows = b.sectionLines.toList();
+  if (arrows.isEmpty) return byPosition;
+  // Rangfolge nach Lage (wie ohne Pfeile), für Abschnitte ohne Pfeil und bei Gleichstand.
+  final rank = <String, int>{};
+  for (final col in byPosition) {
+    for (final g in col.groups) {
+      rank[g.id] = rank.length;
+    }
+  }
+  final next = <String, List<String>>{};
+  final incoming = <String, int>{for (final g in b.groups) g.id: 0};
+  for (final l in arrows) {
+    (next[l.from] ??= []).add(l.to);
+    incoming[l.to] = incoming[l.to]! + 1;
+  }
+  final order = <BoardGroup>[];
+  final left = {for (final g in b.groups) g.id: g};
+  int byRank(BoardGroup a, BoardGroup c) => rank[a.id]!.compareTo(rank[c.id]!);
+  String? last;
+  while (left.isNotEmpty) {
+    // Am liebsten der Abschnitt, auf den der zuletzt gesetzte zeigt; sonst der erste freie nach Lage.
+    final ready = left.values.where((g) => incoming[g.id] == 0).toList()..sort(byRank);
+    final follow = last == null ? <BoardGroup>[] : ready.where((g) => next[last]?.contains(g.id) ?? false).toList();
+    // Kreis (A → B → A): den vordersten nehmen, damit es weitergeht.
+    final pick = follow.firstOrNull ?? ready.firstOrNull ?? (left.values.toList()..sort(byRank)).first;
+    order.add(pick);
+    left.remove(pick.id);
+    for (final n in next[pick.id] ?? const <String>[]) {
+      if (left.containsKey(n)) incoming[n] = incoming[n]! - 1;
+    }
+    last = pick.id;
+  }
+  return [for (final g in order) TimelineColumn([g])];
 }
 
 /// Zeitleiste eines Boards. Spalten: siehe [timelineColumns] (plus „Ohne Abschnitt“).

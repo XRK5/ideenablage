@@ -14,6 +14,7 @@ import 'package:uuid/uuid.dart';
 
 import 'app_info.dart';
 import 'backup.dart';
+import 'board_transfer.dart';
 import 'category_merge.dart';
 import 'export.dart';
 import 'entry_filter.dart';
@@ -170,11 +171,13 @@ class AppStore extends ChangeNotifier {
   /// Filter der Pinnwand. Die Sortierung merkt sich jedes Gerät, die übrigen Filter gelten bis zum Neustart.
   late final EntryFilter filter = EntryFilter(
     sort: EntrySort.values.asNameMap()[prefs.getString('entrySort')] ?? EntrySort.newest,
+    anyTag: prefs.getBool('tagFilterAny') ?? false,
   );
 
   void updateFilter(void Function(EntryFilter f) change) {
     change(filter);
     prefs.setString('entrySort', filter.sort.name);
+    prefs.setBool('tagFilterAny', filter.anyTag);
     notifyListeners();
   }
 
@@ -518,6 +521,21 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Neue Reihenfolge der Kategorien (IDs von oben nach unten).
+  Future<void> reorderCategories(List<String> ids) async {
+    final changed = <IdeaCategory>[];
+    for (final (i, id) in ids.indexed) {
+      final c = _categories[id];
+      if (c == null || c.order == i) continue;
+      c.order = i;
+      changed.add(c);
+    }
+    notifyListeners();
+    for (final c in changed) {
+      await saveCategory(c);
+    }
+  }
+
   /// Löscht eine Kategorie; ihre Einträge wandern in [moveTo].
   Future<void> deleteCategory(IdeaCategory c, IdeaCategory moveTo) async {
     for (final e in entries.where((e) => e.categoryId == c.id).toList()) {
@@ -818,7 +836,7 @@ class AppStore extends ChangeNotifier {
       doneAt: series.doneDates.contains(key) ? DateTime.now() : null,
       seriesId: series.id,
       seriesDate: key,
-    );
+    )..alarm = series.alarm;
     change(single);
     await skipOccurrence(series, day);
     await saveEvent(single);
@@ -921,6 +939,86 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Ein Board als Datei (mit seinen Ideen und deren Dateien). Gibt die Zahl der Ideen zurück.
+  Future<int> exportBoardTo(Board b, String zipPath) async {
+    final catIds = {
+      for (final c in b.cards)
+        if (c.kind == CardKind.idea && c.entryId != null) ?_entries[c.entryId!]?.categoryId,
+    };
+    final cats = [for (final id in catIds) ?_categories[id]?.toJson()];
+    return exportBoard(root.path, b, cats, zipPath);
+  }
+
+  /// Liest eine Board-Datei ein. Ideen, die es hier schon gibt, bleiben wie sie sind; fehlende kommen
+  /// dazu (Kategorie nach ID oder Name, sonst neu angelegt). Gibt es das Board schon, entsteht eine Kopie.
+  Future<Board> importBoardFrom(String zipPath) async {
+    final tmp = Directory(p.join((await getTemporaryDirectory()).path, 'board-import'));
+    final pkg = await readBoardPackage(zipPath, tmp);
+    try {
+      // Kategorien zuordnen.
+      final catMap = <String, String>{};
+      for (final j in pkg.categories) {
+        final id = j['id'];
+        final name = j['name'];
+        if (id is! String || name is! String) continue;
+        if (category(id) != null) {
+          catMap[id] = id;
+          continue;
+        }
+        final same = categories.where((c) => normalizeCategoryName(c.name) == normalizeCategoryName(name)).firstOrNull;
+        if (same != null) {
+          catMap[id] = same.id;
+          continue;
+        }
+        final c = IdeaCategory(id: id, name: name, color: j['color'] as int? ?? 0xFF4F46E5,
+            order: categories.isEmpty ? 0 : categories.last.order + 1);
+        await saveCategory(c);
+        catMap[id] = id;
+      }
+      // Fehlende Ideen übernehmen (samt Dateiablage).
+      for (final id in pkg.entryIds) {
+        final have = _entries[id];
+        if (have != null && !have.deleted) continue;
+        final src = Directory(p.join(pkg.dir.path, 'entries', id));
+        final e = await _readJson(File(p.join(src.path, 'entry.json')), Entry.fromJson);
+        if (e == null) continue;
+        final target = Directory(p.join(root.path, 'entries', id));
+        if (await target.exists()) await target.delete(recursive: true);
+        await _copyDir(src, target);
+        e.categoryId = catMap[e.categoryId] ?? (category(e.categoryId)?.id ?? quickNoteCategoryId);
+        final filesDir = Directory(p.join(target.path, 'files'));
+        e.files = await filesDir.exists()
+            ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()..sort())
+            : [];
+        await saveEntry(e);
+      }
+      // Board anlegen (als Kopie, wenn es das schon gibt).
+      final b = pkg.board;
+      final exists = _boards.containsKey(b.id) && !_boards[b.id]!.deleted;
+      final order = boards.isEmpty ? 0 : boards.map((x) => x.order).reduce((a, c) => a > c ? a : c) + 1;
+      final json = {...b.toJson(), 'id': exists ? newId() : b.id, 'order': order, 'deleted': false};
+      if (exists) json['name'] = tr('{0} (Kopie)', {'0': b.name});
+      final imported = Board.fromJson(json);
+      await saveBoard(imported);
+      return imported;
+    } finally {
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    }
+  }
+
+  static Future<void> _copyDir(Directory from, Directory to) async {
+    await to.create(recursive: true);
+    await for (final f in from.list(recursive: true, followLinks: false)) {
+      final rel = p.relative(f.path, from: from.path);
+      if (f is Directory) {
+        await Directory(p.join(to.path, rel)).create(recursive: true);
+      } else if (f is File) {
+        await Directory(p.dirname(p.join(to.path, rel))).create(recursive: true);
+        await f.copy(p.join(to.path, rel));
+      }
+    }
+  }
+
   /// Löschen hinterlässt eine Markierung, damit der Abgleich es weitergibt.
   Future<void> deleteBoard(Board b) async {
     b.deleted = true;
@@ -931,6 +1029,23 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Boards, auf denen eine Idee liegt (für den Rückverweis in der Idee).
+  /// Ideen, die auf einem Storyboard im selben Abschnitt liegen wie [e] (gelten als verknüpft,
+  /// werden aber nicht gespeichert). Ergebnis: Idee → „Board › Abschnitt“.
+  Map<Entry, String> sameSectionEntries(Entry e) {
+    final linked = e.links.toSet();
+    final out = <Entry, String>{};
+    for (final b in boards) {
+      for (final MapEntry(key: g, value: ids) in b.sameSection(e.id).entries) {
+        for (final id in ids) {
+          final o = _entries[id];
+          if (o == null || o.deleted || linked.contains(id) || out.containsKey(o)) continue;
+          out[o] = '${b.name} › ${g.title.trim().isEmpty ? tr('Abschnitt') : g.title.trim()}';
+        }
+      }
+    }
+    return out;
+  }
+
   List<Board> boardsOfEntry(String entryId) =>
       boards.where((b) => b.cards.any((c) => c.kind == CardKind.idea && c.entryId == entryId)).toList();
 

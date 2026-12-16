@@ -588,8 +588,11 @@ class _DropboxSpaceBarState extends State<DropboxSpaceBar> {
     final p = Palette.of(context);
     final s = sync.space;
     if (sync.spaceError != null) {
+      final scope = sync.spaceError!.contains('account_info.read');
       return Text(
-        tr('{0} Auf dropbox.com/developers/apps unter „Permissions“ anhaken, dann hier trennen und neu verbinden.', {'0': sync.spaceError}),
+        scope
+            ? tr('{0} Auf dropbox.com/developers/apps unter „Permissions“ anhaken, dann hier trennen und neu verbinden.', {'0': sync.spaceError})
+            : tr('{0} Neuer Versuch beim nächsten Abgleich.', {'0': sync.spaceError}),
         style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.error, height: 1.45),
       );
     }

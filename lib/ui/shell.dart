@@ -261,32 +261,51 @@ class _Sidebar extends StatelessWidget {
                 style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: .8, color: p.muted)),
           ),
           Expanded(
-            child: ListView(
-              children: [
-                for (final c in store.categories)
-                  _NavTile(
-                    dot: p.category(c.color),
-                    label: c.name,
-                    selected: section == Section.board && categoryId == c.id,
-                    onTap: () => onCategory(c.id),
-                    onEdit: () => showCategoryDialog(context, existing: c),
-                    trailing: '${entries.where((e) => e.categoryId == c.id).length}',
+            // Kategorien: gedrückt halten und ziehen ändert die Reihenfolge (Handy und PC).
+            child: ReorderableListView(
+              buildDefaultDragHandles: false,
+              onReorderItem: (from, to) {
+                final list = [...store.categories];
+                final moved = list.removeAt(from);
+                list.insert(to, moved);
+                store.reorderCategories([for (final c in list) c.id]);
+              },
+              footer: Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: TextButton.icon(
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      foregroundColor: p.muted,
+                      minimumSize: const Size(44, 40),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
+                    onPressed: () async {
+                      final c = await showCategoryDialog(context);
+                      if (c != null) onCategory(c.id);
+                    },
+                    icon: const Icon(Icons.add, size: 18),
+                    label: Text(tr('Neue Kategorie')),
                   ),
-                const SizedBox(height: 4),
-                TextButton.icon(
-                  style: TextButton.styleFrom(
-                    alignment: Alignment.centerLeft,
-                    foregroundColor: p.muted,
-                    minimumSize: const Size(44, 40),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                  ),
-                  onPressed: () async {
-                    final c = await showCategoryDialog(context);
-                    if (c != null) onCategory(c.id);
-                  },
-                  icon: const Icon(Icons.add, size: 18),
-                  label: Text(tr('Neue Kategorie')),
                 ),
+              ),
+              children: [
+                for (final (i, c) in store.categories.indexed)
+                  ReorderableDelayedDragStartListener(
+                    key: ValueKey(c.id),
+                    index: i,
+                    child: _NavTile(
+                      dot: p.category(c.color),
+                      label: c.name,
+                      selected: section == Section.board && categoryId == c.id,
+                      onTap: () => onCategory(c.id),
+                      onEdit: () => showCategoryDialog(context, existing: c),
+                      // Langes Drücken verschiebt (bearbeiten über „…“ oder Rechtsklick).
+                      editOnLongPress: false,
+                      trailing: '${entries.where((e) => e.categoryId == c.id).length}',
+                    ),
+                  ),
               ],
             ),
           ),
@@ -312,7 +331,9 @@ class _NavTile extends StatelessWidget {
     required this.onTap,
     this.onEdit,
     this.trailing,
+    this.editOnLongPress = true,
   });
+  final bool editOnLongPress;
   final IconData? icon;
   final Color? dot;
   final String label;
@@ -333,7 +354,7 @@ class _NavTile extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
-          onLongPress: onEdit,
+          onLongPress: editOnLongPress ? onEdit : null,
           onSecondaryTap: onEdit,
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 40),

@@ -12,6 +12,7 @@ import 'mini_paths.dart';
 import 'notifications.dart';
 import 'store.dart';
 import 'today_widget.dart';
+import 'ui/alarm_view.dart';
 import 'ui/mini_calendar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
@@ -45,7 +46,11 @@ Future<void> main(List<String> args) async {
       store.sync.appPaused();
     },
     // Zurück in der App: abonnierte Kalender auffrischen, wenn sie älter als 30 Minuten sind.
-    onShow: () => store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge),
+    onShow: () {
+      store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
+      // Wecker klingelt gerade? Dann das Weckerfenster zeigen.
+      reminders.checkRingingAlarm();
+    },
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
       await store.commitBoards();
@@ -106,7 +111,7 @@ class App extends StatelessWidget {
           supportedLocales: supportedAppLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
-          home: const Shell(),
+          home: AlarmListener(reminders: reminders, child: const Shell()),
         ),
       ),
     );

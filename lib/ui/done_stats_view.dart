@@ -22,9 +22,7 @@ class DoneStatsView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
+        _TileGrid(
           children: [
             _StatTile(
               value: countLabel(s.currentStreak, tr('1 Tag'), tr('{n} Tage')),
@@ -82,6 +80,46 @@ String durationLabel(Duration d) {
   return countLabel((days / 7).round(), tr('1 Woche'), tr('{n} Wochen'));
 }
 
+/// Kacheln gleich breit über die ganze Breite: am Handy zwei, sonst drei pro Zeile. Eine Kachel allein
+/// in der letzten Zeile nimmt die ganze Breite, Kacheln einer Zeile sind gleich hoch.
+class _TileGrid extends StatelessWidget {
+  const _TileGrid({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, box) {
+          const gap = 12.0;
+          final cols = box.maxWidth < 600 ? 2 : 3;
+          final rows = <List<Widget>>[
+            for (var i = 0; i < children.length; i += cols) children.sublist(i, math.min(i + cols, children.length)),
+          ];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (ri, row) in rows.indexed) ...[
+                if (ri > 0) const SizedBox(height: gap),
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, t) in row.indexed) ...[
+                        if (i > 0) const SizedBox(width: gap),
+                        Expanded(child: t),
+                      ],
+                      // Unvollständige Zeile mit mehreren Kacheln: Lücke füllen, damit alle gleich breit sind.
+                      if (row.length > 1)
+                        for (var k = row.length; k < cols; k++) ...[const SizedBox(width: gap), const Spacer()],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      );
+}
+
 class _StatTile extends StatelessWidget {
   const _StatTile({required this.value, required this.label, this.sub});
   final String value, label;
@@ -91,7 +129,6 @@ class _StatTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     return Container(
-      constraints: const BoxConstraints(minWidth: 150),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       decoration: BoxDecoration(
         color: p.card,

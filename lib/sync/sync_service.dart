@@ -270,8 +270,9 @@ class SyncService extends ChangeNotifier {
         lastError = '${countLabel(result.failed.length, tr('1 Datei nicht abgeglichen, der Rest ist aktuell:'), tr('{n} Dateien nicht abgeglichen, der Rest ist aktuell:'))}'
             '\n${result.failed.take(3).join('\n')}';
       }
-      // Speicherplatz höchstens einmal pro Stunde abfragen.
-      if (_spaceAt == null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
+      // Speicherplatz höchstens einmal pro Stunde abfragen. Stand beim letzten Mal ein Fehler da
+      // (z. B. schlechte Verbindung), nach dem erfolgreichen Abgleich gleich neu fragen.
+      if (_spaceAt == null || spaceError != null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
         await refreshSpace(remote);
       }
       return result.failed.isEmpty;

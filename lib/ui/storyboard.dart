@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui show Image, ImageShader;
 import 'dart:ui' show PictureRecorder, TileMode;
@@ -14,6 +15,8 @@ import '../models.dart';
 import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
+import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
+import 'prompt_panel.dart';
 import 'entry_page.dart';
 import 'theme.dart';
 import '../i18n.dart';
@@ -87,6 +90,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   /// Handy: Bearbeitungsfeld nur auf Wunsch (Doppeltipp auf Notiz, Stift-Knopf, Linie oder Abschnitt antippen).
   bool panelOpen = false;
+
+  /// Bearbeitungsfeld zeigt den Prompt aus dem Board („Als Prompt …“).
+  bool promptOpen = false;
 
   /// Zeichnet nur die Fläche neu (beim Ziehen und Zoomen), nicht Werkzeugleiste und Seitenleiste.
   final _tick = ValueNotifier<int>(0);
@@ -226,6 +232,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     focus.dispose();
     _wheelEnd?.cancel();
     _tickTimer?.cancel();
+    _hintTimer?.cancel();
     _snap?.dispose();
     _tick.dispose();
     super.dispose();
@@ -252,7 +259,92 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final store = AppScope.of(context);
     final wasDirty = store.isBoardDirty(b.id);
     store.touchBoard(b);
+    _record(b);
     if (!wasDirty && mounted) setState(() {});
+  }
+
+  // ---- Rückgängig / Wiederholen ----
+  // Nach jeder Änderung wird der Stand des Boards gemerkt. Schnell aufeinanderfolgende Änderungen
+  // (Tippen im Bearbeitungsfeld) zählen als ein Schritt.
+  final List<String> _undo = [], _redo = [];
+  Board? _histOf;
+  String _histLast = '';
+  DateTime _histAt = DateTime(2000);
+  static const _histMax = 100;
+
+  static String _stateOf(Board b) => jsonEncode({...b.toJson()}..remove('updatedAt'));
+
+  /// Anderes Board (oder vom Abgleich ersetzt): Verlauf neu beginnen.
+  void _histFor(Board b) {
+    if (identical(_histOf, b)) return;
+    _histOf = b;
+    _undo.clear();
+    _redo.clear();
+    _histLast = _stateOf(b);
+  }
+
+  void _record(Board b) {
+    _histFor(b);
+    final now = _stateOf(b);
+    if (now == _histLast) return;
+    final t = DateTime.now();
+    final merge = _undo.isNotEmpty && t.difference(_histAt) < const Duration(milliseconds: 800) && _typing;
+    if (!merge) {
+      _undo.add(_histLast);
+      if (_undo.length > _histMax) _undo.removeAt(0);
+    }
+    _histAt = t;
+    _histLast = now;
+    final hadRedo = _redo.isNotEmpty;
+    _redo.clear();
+    // Knöpfe Rückgängig/Wiederholen werden aktiv bzw. inaktiv.
+    if ((_undo.length == 1 && !merge) || hadRedo) {
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// Änderung kommt aus einem Textfeld (wird zu einem Schritt zusammengefasst).
+  bool _typing = false;
+
+  void _changedInPanel(Board b) {
+    _typing = FocusManager.instance.primaryFocus?.context?.widget is EditableText;
+    _record(b);
+    _typing = false;
+    setState(() {});
+  }
+
+  void _restore(Board b, String state) {
+    final n = Board.fromJson({...jsonDecode(state) as Map<String, dynamic>, 'id': b.id});
+    b
+      ..name = n.name
+      ..strands = n.strands
+      ..hiddenTracks = n.hiddenTracks
+      ..cards = n.cards
+      ..groups = n.groups
+      ..lines = n.lines;
+    _histLast = state;
+    _cardCache.clear();
+    final store = AppScope.of(context);
+    setState(() {
+      _clearSelection();
+      from = null;
+      panelOpen = false;
+    });
+    store.touchBoard(b, notify: true);
+  }
+
+  void _undoStep(Board b) {
+    _histFor(b);
+    if (_undo.isEmpty) return;
+    _redo.add(_histLast);
+    _restore(b, _undo.removeLast());
+  }
+
+  void _redoStep(Board b) {
+    _histFor(b);
+    if (_redo.isEmpty) return;
+    _undo.add(_histLast);
+    _restore(b, _redo.removeLast());
   }
 
   Future<void> _save() async {
@@ -346,6 +438,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
       final band = 16 / zoom;
       final onBorder = g.rect.inflate(band / 2).contains(pos) && !g.rect.deflate(band).contains(pos);
       if (tag.contains(pos) || onBorder) return (kind: _DragKind.group, id: g.id, fold: false);
+      // Verbinden: auch die freie Fläche im Abschnitt wählt den Abschnitt (Pfeil von Abschnitt zu Abschnitt).
+      if (connect && g.rect.contains(pos)) return (kind: _DragKind.group, id: g.id, fold: false);
     }
     return (kind: _DragKind.pan, id: null, fold: false);
   }
@@ -360,10 +454,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   (Offset, Offset)? _segment(Board b, BoardLine l) {
     final a = b.card(l.from), c = b.card(l.to);
-    if (a == null || c == null) return null;
-    final ga = b.groupAt(a), gc = b.groupAt(c);
-    if (ga != null && ga.collapsed && ga.id == gc?.id) return null;
-    final ra = b.visibleRect(a), rc = b.visibleRect(c);
+    if (a != null && c != null) {
+      final ga = b.groupAt(a), gc = b.groupAt(c);
+      if (ga != null && ga.collapsed && ga.id == gc?.id) return null;
+    }
+    final ra = b.endpointRect(l.from), rc = b.endpointRect(l.to);
+    if (ra == null || rc == null) return null;
     return (edgePoint(ra, rc.center), edgePoint(rc, ra.center));
   }
 
@@ -605,16 +701,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
           if (bgDouble && !connect) WidgetsBinding.instance.addPostFrameCallback((_) => _createIdeaAt(b, pos));
         case _DragKind.card:
           if (connect) {
-            if (from == null || from == d.id) {
-              from = from == d.id ? null : d.id;
-              return;
-            }
-            final l = BoardLine(id: store.newId(), from: from!, to: d.id!, color: color);
-            b.lines.add(l);
-            from = null;
-            _clearSelection();
-            selLine = l.id;
-            _touch(b);
+            _connectTo(b, store, d.id!);
             return;
           }
           final shift = HardwareKeyboard.instance.isShiftPressed || multi;
@@ -634,6 +721,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
           if (double && c != null && c.isJump && c.targetBoardId != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(c.targetBoardId!, c.targetCardId));
           }
+        case _DragKind.group when connect:
+          _connectTo(b, store, d.id!);
         case _DragKind.group || _DragKind.resize:
           _clearSelection();
           selGroup = d.id;
@@ -646,6 +735,36 @@ class _StoryboardPageState extends State<StoryboardPage> {
           panelOpen = true;
       }
     });
+  }
+
+  /// Verbinden: erstes Antippen merkt den Anfang (Karte oder Abschnitt), zweites zieht die Linie.
+  /// Die Linie bekommt die Farbe des Anfangs.
+  void _connectTo(Board b, AppStore store, String id) {
+    if (from == null || from == id || b.endpointRect(from!) == null) {
+      from = from == id ? null : id;
+      return;
+    }
+    final l = BoardLine(id: store.newId(), from: from!, to: id, color: _colorOf(b, store, from!));
+    b.lines.add(l);
+    from = null;
+    _clearSelection();
+    selLine = l.id;
+    _touch(b);
+  }
+
+  /// Farbe eines Objekts: Abschnitt = seine Farbe; Karte = Farbe ihres Abschnitts, sonst die Kategorie
+  /// der Idee; Sprungkarten grün; sonst die gewählte Farbe.
+  int _colorOf(Board b, AppStore store, String id) {
+    final g = b.group(id);
+    if (g != null) return g.color;
+    final c = b.card(id);
+    if (c == null) return color;
+    if (c.isJump) return _jumpColor;
+    final home = b.groupAt(c);
+    if (home != null) return home.color;
+    final e = c.entryId == null ? null : store.entry(c.entryId!);
+    final cat = e == null ? null : store.category(e.categoryId);
+    return cat?.color ?? color;
   }
 
   void _wheel(PointerSignalEvent e) {
@@ -895,11 +1014,41 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _touch(b);
   }
 
+  /// Angleichen: markierte Karten (oder alle im gewählten Abschnitt) bekommen die häufigste Größe
+  /// und stehen in einem sauberen Raster, Reihenfolge wie vorher (zeilenweise).
+  void _arrange(Board b) {
+    final g = sel.length < 2 && selGroup != null ? b.group(selGroup!) : null;
+    final cards = g != null ? b.membersOf(g) : b.cards.where((c) => sel.contains(c.id)).toList();
+    if (cards.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('Zum Angleichen mehrere Karten oder einen Abschnitt auswählen.'))),
+      );
+      return;
+    }
+    final layout = arrangeCards(cards, area: g == null || g.collapsed ? null : g.rect);
+    setState(() {
+      for (final c in cards) {
+        final r = layout.cards[c.id]!;
+        c.x = r.left;
+        c.y = r.top;
+        final same = (r.width - c.defaultSize.width).abs() < 1 && (r.height - c.defaultSize.height).abs() < 1;
+        c.w = same ? null : r.width;
+        c.h = same ? null : r.height;
+      }
+      if (g != null && layout.area != null) {
+        g.w = layout.area!.width;
+        g.h = layout.area!.height;
+      }
+    });
+    _touch(b);
+  }
+
   Future<void> _deleteSelection(Board b) async {
     if (sel.isEmpty && selLine == null && selGroup == null) return;
     setState(() {
       b.cards.removeWhere((c) => sel.contains(c.id));
-      b.lines.removeWhere((l) => l.id == selLine || sel.contains(l.from) || sel.contains(l.to));
+      b.lines.removeWhere((l) =>
+          l.id == selLine || sel.contains(l.from) || sel.contains(l.to) || l.from == selGroup || l.to == selGroup);
       b.groups.removeWhere((g) => g.id == selGroup);
       _clearSelection();
       panelOpen = false;
@@ -908,14 +1057,34 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e, Board b) {
-    if (e is! KeyDownEvent) return KeyEventResult.ignored;
-    if (e.logicalKey == LogicalKeyboardKey.delete) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final kb = HardwareKeyboard.instance;
+    // Buchstaben nach Tastaturbelegung: auf deutscher Tastatur ist Strg+Z die Taste mit dem Z.
+    final ctrl = kb.isControlPressed || kb.isMetaPressed;
+    if (ctrl && k == LogicalKeyboardKey.keyZ) {
+      kb.isShiftPressed ? _redoStep(b) : _undoStep(b);
+      return KeyEventResult.handled;
+    }
+    if (ctrl && k == LogicalKeyboardKey.keyY) {
+      _redoStep(b);
+      return KeyEventResult.handled;
+    }
+    if (e is KeyRepeatEvent) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.delete) {
       _deleteSelection(b);
       return KeyEventResult.handled;
     }
-    if (e.logicalKey == LogicalKeyboardKey.keyS && HardwareKeyboard.instance.isControlPressed) {
+    if (k == LogicalKeyboardKey.keyS && ctrl) {
       _save();
       return KeyEventResult.handled;
+    }
+    if (!ctrl && !kb.isAltPressed && view == _View.board) {
+      final action = _shortcuts(b)[k];
+      if (action != null) {
+        action();
+        return KeyEventResult.handled;
+      }
     }
     if (e.logicalKey == LogicalKeyboardKey.escape) {
       setState(() {
@@ -928,14 +1097,37 @@ class _StoryboardPageState extends State<StoryboardPage> {
     return KeyEventResult.ignored;
   }
 
+  /// Einfache Tastenkürzel (nur wenn die Fläche den Fokus hat, nicht beim Tippen).
+  Map<LogicalKeyboardKey, VoidCallback> _shortcuts(Board b) => {
+        LogicalKeyboardKey.keyI: () => _addIdeas(b),
+        LogicalKeyboardKey.keyN: () => _addNote(b),
+        LogicalKeyboardKey.keyV: () => setState(() {
+              connect = !connect;
+              from = null;
+              if (connect) _clearSelection();
+            }),
+        LogicalKeyboardKey.keyU: () {
+          if (sel.length >= 2) _makeGroup(b);
+        },
+        LogicalKeyboardKey.keyA: () => _addGroup(b),
+        LogicalKeyboardKey.keyR: () => _arrange(b),
+        LogicalKeyboardKey.keyF: () => _fit(b),
+        LogicalKeyboardKey.add: () => _zoomBy(1.2),
+        LogicalKeyboardKey.numpadAdd: () => _zoomBy(1.2),
+        LogicalKeyboardKey.minus: () => _zoomBy(1 / 1.2),
+        LogicalKeyboardKey.numpadSubtract: () => _zoomBy(1 / 1.2),
+      };
+
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final b = _board(store);
     if (b == null) return _EmptyBoards(onCreated: (id) => widget.onBoard(id));
+    _histFor(b);
     if (_shownBoard != b.id) {
       _shownBoard = b.id;
+      promptOpen = false;
       _clearSelection();
       connect = false;
       from = null;
@@ -949,7 +1141,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
     final wide = MediaQuery.sizeOf(context).width >= 900;
     if (sel.isEmpty && selLine == null && selGroup == null) panelOpen = false;
-    final panel = wide || panelOpen ? _panel(b, store) : null;
+    final panel = wide || panelOpen || promptOpen ? _panel(b, store) : null;
     final content = view == _View.board
         ? _canvas(b, store, p, wide)
         : _TimelineView(
@@ -1026,7 +1218,14 @@ class _StoryboardPageState extends State<StoryboardPage> {
         runSpacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          _BoardMenu(board: b, onBoard: _switchBoard),
+          _BoardMenu(
+            board: b,
+            onBoard: _switchBoard,
+            onPrompt: () => setState(() {
+              promptOpen = true;
+              _clearSelection();
+            }),
+          ),
           _SaveButton(dirty: store.isBoardDirty(b.id), compact: !wide, onSave: _save),
           SegmentedButton<_View>(
             showSelectedIcon: false,
@@ -1051,15 +1250,35 @@ class _StoryboardPageState extends State<StoryboardPage> {
               from = null;
             }),
           ),
+          if (isBoard) ...[
+            IconButton(
+              tooltip: tr('Rückgängig (Strg+Z)'),
+              onPressed: _undo.isEmpty ? null : () => _undoStep(b),
+              icon: const Icon(Icons.undo),
+            ),
+            IconButton(
+              tooltip: tr('Wiederholen (Strg+Y)'),
+              onPressed: _redo.isEmpty ? null : () => _redoStep(b),
+              icon: const Icon(Icons.redo),
+            ),
+          ],
           if (isBoard && !wide) ..._compactTools(b, p),
           if (isBoard && wide) ...[
-            OutlinedButton.icon(onPressed: () => _addIdeas(b), icon: const Icon(Icons.add, size: 18), label: Text(tr('Idee'))),
-            OutlinedButton.icon(
-              onPressed: () => _addNote(b),
-              icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
-              label: Text(tr('Notiz')),
+            Tooltip(
+              message: tr('Idee hinzufügen (I)'),
+              child: OutlinedButton.icon(onPressed: () => _addIdeas(b), icon: const Icon(Icons.add, size: 18), label: Text(tr('Idee'))),
             ),
-            connect
+            Tooltip(
+              message: tr('Notiz hinzufügen (N)'),
+              child: OutlinedButton.icon(
+                onPressed: () => _addNote(b),
+                icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
+                label: Text(tr('Notiz')),
+              ),
+            ),
+            Tooltip(
+              message: tr('Karten oder Abschnitte verbinden (V)'),
+              child: connect
                 ? FilledButton.icon(
                     onPressed: () => setState(() {
                       connect = false;
@@ -1076,15 +1295,30 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     icon: const Icon(Icons.timeline, size: 18),
                     label: Text(tr('Verbinden')),
                   ),
-            OutlinedButton.icon(
-              onPressed: sel.length >= 2 ? () => _makeGroup(b) : null,
-              icon: const Icon(Icons.crop_free, size: 18),
-              label: Text(tr('Umranden')),
             ),
-            OutlinedButton.icon(
-              onPressed: () => _addGroup(b),
-              icon: const Icon(Icons.add_box_outlined, size: 18),
-              label: Text(tr('Abschnitt')),
+            Tooltip(
+              message: tr('Markierte Karten umranden (U)'),
+              child: OutlinedButton.icon(
+                onPressed: sel.length >= 2 ? () => _makeGroup(b) : null,
+                icon: const Icon(Icons.crop_free, size: 18),
+                label: Text(tr('Umranden')),
+              ),
+            ),
+            Tooltip(
+              message: tr('Leeren Abschnitt anlegen (A)'),
+              child: OutlinedButton.icon(
+                onPressed: () => _addGroup(b),
+                icon: const Icon(Icons.add_box_outlined, size: 18),
+                label: Text(tr('Abschnitt')),
+              ),
+            ),
+            Tooltip(
+              message: tr('Markierte Karten oder Abschnitt angleichen (R)'),
+              child: OutlinedButton.icon(
+                onPressed: sel.length >= 2 || selGroup != null ? () => _arrange(b) : null,
+                icon: const Icon(Icons.grid_view, size: 18),
+                label: Text(tr('Angleichen')),
+              ),
             ),
             OutlinedButton.icon(
               onPressed: () => _addBranch(b),
@@ -1108,7 +1342,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(tooltip: tr('Verkleinern'), onPressed: () => _zoomBy(1 / 1.2), icon: const Icon(Icons.remove)),
+                IconButton(tooltip: tr('Verkleinern (−)'), onPressed: () => _zoomBy(1 / 1.2), icon: const Icon(Icons.remove)),
                 SizedBox(
                   width: 48,
                   child: ValueListenableBuilder(
@@ -1120,8 +1354,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     ),
                   ),
                 ),
-                IconButton(tooltip: tr('Vergrößern'), onPressed: () => _zoomBy(1.2), icon: const Icon(Icons.add)),
-                IconButton(tooltip: tr('Alles zeigen'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
+                IconButton(tooltip: tr('Vergrößern (+)'), onPressed: () => _zoomBy(1.2), icon: const Icon(Icons.add)),
+                IconButton(tooltip: tr('Alles zeigen (F)'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
               ],
             ),
           ],
@@ -1163,6 +1397,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
       icon: const Icon(Icons.more_horiz),
       onSelected: (v) => switch (v) {
         'group' => _makeGroup(b),
+        'arrange' => _arrange(b),
         'section' => _addGroup(b),
         'branch' => _addBranch(b),
         'back' => _addReturn(b),
@@ -1173,6 +1408,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
           value: 'group',
           enabled: sel.length >= 2,
           child: ListTile(leading: Icon(Icons.crop_free), title: Text(tr('Umranden')), contentPadding: EdgeInsets.zero),
+        ),
+        PopupMenuItem(
+          value: 'arrange',
+          enabled: sel.length >= 2 || selGroup != null,
+          child: ListTile(leading: Icon(Icons.grid_view), title: Text(tr('Angleichen')), contentPadding: EdgeInsets.zero),
         ),
         PopupMenuItem(
           value: 'section',
@@ -1218,12 +1458,33 @@ class _StoryboardPageState extends State<StoryboardPage> {
     IconButton(tooltip: tr('Alles zeigen'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
   ];
 
+  // Allgemeine Tipps unten blenden nach ein paar Sekunden aus, damit sie keine Karten verdecken.
+  // Hinweise, die gerade gebraucht werden (Verbinden, Herausziehen, Markieren), bleiben stehen.
+  String? _hintShown;
+  DateTime _hintSince = DateTime(2000);
+  Timer? _hintTimer;
+  static const _hintTime = Duration(seconds: 6);
+
+  bool _hintVisible(Board b) {
+    final text = _hint(b);
+    if (resist != null || connect || sel.length > 1 || (b.cards.isEmpty && b.groups.isEmpty)) return true;
+    if (text != _hintShown) {
+      _hintShown = text;
+      _hintSince = DateTime.now();
+      _hintTimer?.cancel();
+      _hintTimer = Timer(_hintTime, () {
+        if (mounted) _redraw();
+      });
+    }
+    return DateTime.now().difference(_hintSince) < _hintTime;
+  }
+
   String _hint(Board b) {
     final resistG = resist == null ? null : b.group(resist!);
     return resistG != null
         ? tr('Weiter ziehen nimmt die Karte aus „{0}“.', {'0': resistG.title})
         : connect
-        ? (from == null ? tr('Verbinden: erste Karte antippen.') : tr('Jetzt die zweite Karte antippen.'))
+        ? (from == null ? tr('Verbinden: Karte oder Abschnitt antippen.') : tr('Jetzt das Ziel antippen.'))
         : sel.length > 1
         ? tr('{0} Karten markiert: „Umranden“ macht einen Abschnitt daraus.', {'0': sel.length})
         : b.cards.isEmpty && b.groups.isEmpty
@@ -1295,14 +1556,18 @@ class _StoryboardPageState extends State<StoryboardPage> {
                                 alignment: Alignment.bottomLeft,
                                 child: ValueListenableBuilder(
                                   valueListenable: _tick,
-                                  builder: (context, _, _) => Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: p.card.withValues(alpha: .92),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(color: p.line),
+                                  builder: (context, _, _) => AnimatedOpacity(
+                                    opacity: _hintVisible(b) ? 1 : 0,
+                                    duration: const Duration(milliseconds: 400),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: p.card.withValues(alpha: .92),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: p.line),
+                                      ),
+                                      child: Text(_hint(b), style: TextStyle(fontSize: 13, color: p.muted)),
                                     ),
-                                    child: Text(_hint(b), style: TextStyle(fontSize: 13, color: p.muted)),
                                   ),
                                 ),
                               ),
@@ -1392,17 +1657,27 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final detail = zoom >= _detailZoom;
     for (final g in b.groups) {
       (_movingGroups.contains(g.id) ? lower : out).add(
-        _GroupView(group: g, selected: selGroup == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0, overview: overview),
+        _GroupView(group: g, selected: selGroup == g.id || from == g.id, resisting: resist == g.id, count: counts[g.id] ?? 0, overview: overview),
       );
     }
     final segments = <(BoardLine, Offset, Offset)>[], movingSegments = <(BoardLine, Offset, Offset)>[];
+    final groupById = {for (final g in b.groups) g.id: g};
+    Rect? end(String id) {
+      final c = cardById[id];
+      if (c != null) return visible(c);
+      return groupById[id]?.shownRect;
+    }
+
     for (final l in b.lines) {
       final a = cardById[l.from], c = cardById[l.to];
-      if (a == null || c == null) continue;
-      final ga = groupOf[a.id], gc = groupOf[c.id];
-      if (ga != null && ga.collapsed && ga.id == gc?.id) continue;
-      final ra = visible(a), rc = visible(c);
-      final moving = _movingCards.contains(a.id) || _movingCards.contains(c.id);
+      if (a != null && c != null) {
+        final ga = groupOf[a.id], gc = groupOf[c.id];
+        if (ga != null && ga.collapsed && ga.id == gc?.id) continue;
+      }
+      final ra = end(l.from), rc = end(l.to);
+      if (ra == null || rc == null) continue;
+      final moving = _movingCards.contains(l.from) || _movingCards.contains(l.to) ||
+          _movingGroups.contains(l.from) || _movingGroups.contains(l.to);
       (moving ? movingSegments : segments).add((l, edgePoint(ra, rc.center), edgePoint(rc, ra.center)));
     }
     out.add(
@@ -1511,11 +1786,19 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Map<String, List<String>> _returnsCache = const {};
 
   Widget? _panel(Board b, AppStore store) {
+    if (promptOpen && sel.isEmpty && selLine == null && selGroup == null) {
+      return PromptPanel(board: b, onClose: () => setState(() => promptOpen = false));
+    }
     if (sel.length > 1) {
       return _PanelFrame(
         children: [
           Text(tr('{0} Karten markiert', {'0': sel.length}), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
           FilledButton.icon(onPressed: () => _makeGroup(b), icon: const Icon(Icons.crop_free), label: Text(tr('Umranden'))),
+          OutlinedButton.icon(
+            onPressed: () => _arrange(b),
+            icon: const Icon(Icons.grid_view, size: 18),
+            label: Text(tr('Angleichen (R)')),
+          ),
           OutlinedButton(onPressed: () => _deleteSelection(b), child: Text(tr('Alle vom Board nehmen'))),
         ],
       );
@@ -1529,7 +1812,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
         card: card,
         onBoard: _switchBoard,
         onRemove: () => _deleteSelection(b),
-        onChanged: () => setState(() {}),
+        onChanged: () => _changedInPanel(b),
         focusTitle: fresh,
         onJump: _jumpTo,
         onClosed: () {
@@ -1557,7 +1840,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
         board: b,
         line: line,
         onRemove: () => _deleteSelection(b),
-        onChanged: () => setState(() {}),
+        onChanged: () => _changedInPanel(b),
       );
     }
     final group = selGroup == null ? null : b.group(selGroup!);
@@ -1567,7 +1850,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
         board: b,
         group: group,
         onRemove: () => _deleteSelection(b),
-        onChanged: () => setState(() {}),
+        onChanged: () => _changedInPanel(b),
+        onArrange: () => _arrange(b),
       );
     }
     return null;
@@ -1576,9 +1860,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
 // ---- Board-Auswahl, Anlegen, Umbenennen, Löschen ----
 class _BoardMenu extends StatelessWidget {
-  const _BoardMenu({required this.board, required this.onBoard});
+  const _BoardMenu({required this.board, required this.onBoard, required this.onPrompt});
   final Board board;
   final ValueChanged<String?> onBoard;
+  final VoidCallback onPrompt;
 
   @override
   Widget build(BuildContext context) {
@@ -1590,6 +1875,13 @@ class _BoardMenu extends StatelessWidget {
         switch (v) {
           case '+new':
             final id = await showNewBoardDialog(context);
+            if (id != null) onBoard(id);
+          case '+prompt':
+            onPrompt();
+          case '+export':
+            await exportBoardFlow(context, board);
+          case '+import':
+            final id = await importBoardFlow(context);
             if (id != null) onBoard(id);
           case '+rename':
             final name = await _askName(context, tr('Board umbenennen'), board.name);
@@ -1631,6 +1923,9 @@ class _BoardMenu extends StatelessWidget {
           ),
         const PopupMenuDivider(),
         PopupMenuItem(value: '+new', child: Text(tr('Neues Board …'))),
+        PopupMenuItem(value: '+prompt', child: Text(tr('Als Prompt …'))),
+        PopupMenuItem(value: '+export', child: Text(tr('Exportieren …'))),
+        PopupMenuItem(value: '+import', child: Text(tr('Importieren …'))),
         PopupMenuItem(value: '+rename', child: Text(tr('Umbenennen …'))),
         PopupMenuItem(value: '+delete', child: Text(tr('Board löschen …'))),
       ],
@@ -1806,6 +2101,15 @@ class _EmptyBoards extends StatelessWidget {
                   },
                   icon: const Icon(Icons.add),
                   label: Text(tr('Erstes Board anlegen')),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () async {
+                    final id = await importBoardFlow(context);
+                    if (id != null) onCreated(id);
+                  },
+                  icon: const Icon(Icons.file_open_outlined),
+                  label: Text(tr('Storyboard-Datei importieren')),
                 ),
               ],
             ),
@@ -1989,20 +2293,25 @@ class _CardView extends StatelessWidget {
     final title = _title(store);
     Widget body;
     if (overview > 0) {
-      // Übersicht: nur der Titel, so groß, dass er auf dem Bildschirm lesbar bleibt.
-      final fs = (15 / overview).clamp(15.0, c.size.height * .42);
+      // Übersicht: nur der Titel, so groß wie möglich, aber ohne Wörter mitten im Wort zu trennen.
+      final style = DefaultTextStyle.of(context).style.merge(TextStyle(
+        fontWeight: FontWeight.w700,
+        height: 1.1,
+        color: jump ? green : (note ? noteInk : (entry?.done ?? false) ? p.muted : p.ink),
+      ));
+      // Innenabstand 8 und Rahmen (bis 2) auf jeder Seite.
+      final box = Size(c.size.width - 20, c.size.height - 20);
+      final maxFs = (15 / overview).clamp(15.0, c.size.height * .42);
+      // Mindestens etwa 7 Punkt auf dem Bildschirm; passt ein langes Wort auch so nicht, wird es getrennt.
+      final fs = fitTitleSize(title, box, style,
+          max: maxFs, min: math.min(maxFs, 7 / overview), scaler: MediaQuery.textScalerOf(context));
       body = Center(
         child: Text(
           title,
-          maxLines: fs > c.size.height * .3 ? 2 : 3,
+          maxLines: math.max(1, (box.height / (fs * 1.1)).floor()),
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: fs,
-            fontWeight: FontWeight.w700,
-            height: 1.1,
-            color: jump ? green : (note ? noteInk : (entry?.done ?? false) ? p.muted : p.ink),
-          ),
+          style: style.copyWith(fontSize: fs),
         ),
       );
     } else if (jump) {
@@ -2129,8 +2438,10 @@ class _CardView extends StatelessWidget {
         : selected
         ? [BoxShadow(color: p.accent, spreadRadius: 2)]
         : [BoxShadow(color: Colors.black.withValues(alpha: .07), blurRadius: 4, offset: const Offset(0, 1))];
+    // Übersicht: Karten im Abschnitt als farbige Blöcke, damit die Abschnitte von weitem erkennbar sind.
+    final bg = jump ? jumpBg : (note ? noteBg : p.card);
     final deco = BoxDecoration(
-      color: jump ? jumpBg : (note ? noteBg : p.card),
+      color: overview > 0 && groupColor != null && !note && !jump ? Color.alphaBlend(groupColor!.withValues(alpha: .18), bg) : bg,
       borderRadius: BorderRadius.circular(14),
       border: jump ? null : Border.all(color: border, width: groupColor != null ? 2 : 1),
       boxShadow: shadow,
@@ -2729,9 +3040,10 @@ class _LinePanelState extends State<_LinePanel> {
     widget.onChanged();
   }
 
-  String _name(String cardId) {
-    final c = widget.board.card(cardId);
-    return c == null ? '' : cardLabel(store, widget.board, c);
+  String _name(String id) {
+    final c = widget.board.card(id);
+    if (c != null) return cardLabel(store, widget.board, c);
+    return widget.board.group(id)?.title ?? '';
   }
 
   @override
@@ -2788,10 +3100,17 @@ class _LinePanelState extends State<_LinePanel> {
 }
 
 class _GroupPanel extends StatefulWidget {
-  const _GroupPanel({super.key, required this.board, required this.group, required this.onRemove, required this.onChanged});
+  const _GroupPanel({
+    super.key,
+    required this.board,
+    required this.group,
+    required this.onRemove,
+    required this.onChanged,
+    required this.onArrange,
+  });
   final Board board;
   final BoardGroup group;
-  final VoidCallback onRemove, onChanged;
+  final VoidCallback onRemove, onChanged, onArrange;
 
   @override
   State<_GroupPanel> createState() => _GroupPanelState();
@@ -2845,6 +3164,12 @@ class _GroupPanelState extends State<_GroupPanel> {
           tr('{0} darin und wandern mit. Griff rechts unten ändert die Größe.', {'0': n == 1 ? tr('1 Karte liegt') : tr('{n} Karten liegen', {'n': n})}),
           style: TextStyle(fontSize: 13, color: p.muted),
         ),
+        if (n >= 2 && !g.collapsed)
+          OutlinedButton.icon(
+            onPressed: widget.onArrange,
+            icon: const Icon(Icons.grid_view, size: 18),
+            label: Text(tr('Karten angleichen (R)')),
+          ),
         OutlinedButton.icon(
           onPressed: () => _set(() => g.collapsed = !g.collapsed),
           icon: Icon(g.collapsed ? Icons.unfold_more : Icons.unfold_less),
@@ -3182,7 +3507,7 @@ class _TimelineView extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         Text(
-          tr('Spalten = Abschnitte von links nach rechts. Spuren = oben markierte Tags und Abzweig-Boards. Klick auf eine Karte zeigt sie im Board.'),
+          tr('Spalten = Abschnitte von links nach rechts, bei Pfeilen zwischen Abschnitten in Pfeilrichtung. Spuren = oben markierte Tags und Abzweig-Boards. Klick auf eine Karte zeigt sie im Board.'),
           style: TextStyle(fontSize: 12, color: p.muted),
         ),
       ],
@@ -3441,4 +3766,40 @@ class _ReturnDialogState extends State<_ReturnDialog> {
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
     );
   }
+}
+
+/// Größte Schriftgröße zwischen [min] und [max], bei der [text] in [box] passt, ohne dass ein Wort
+/// getrennt werden muss (das längste Wort passt in eine Zeile).
+double fitTitleSize(String text, Size box, TextStyle style,
+    {required double max, required double min, TextScaler scaler = TextScaler.noScaling}) {
+  if (box.width <= 0 || box.height <= 0) return min;
+  final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  double widthOf(String t, double fs) {
+    final tp = TextPainter(
+      text: TextSpan(text: t, style: style.copyWith(fontSize: fs)),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+    )..layout();
+    final w = tp.width;
+    tp.dispose();
+    return w;
+  }
+
+  var fs = max;
+  // Längstes Wort muss in eine Zeile passen.
+  final w1 = words.isEmpty ? widthOf(text, fs) : words.map((w) => widthOf(w, fs)).reduce(math.max);
+  if (w1 > box.width) fs = fs * box.width / w1 * .95;
+  while (fs > min) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: style.copyWith(fontSize: fs)),
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.center,
+      textScaler: scaler,
+    )..layout(maxWidth: box.width);
+    final fits = tp.height <= box.height;
+    tp.dispose();
+    if (fits) break;
+    fs *= .9;
+  }
+  return fs.clamp(min, max);
 }

@@ -342,6 +342,7 @@ class _LinksCard extends StatelessWidget {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final linked = store.linkedEntries(entry);
+    final nearby = store.sameSectionEntries(entry);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -350,7 +351,7 @@ class _LinksCard extends StatelessWidget {
           children: [
             Text(tr('Verknüpfte Ideen'), style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink)),
             const SizedBox(height: 8),
-            if (linked.isEmpty)
+            if (linked.isEmpty && nearby.isEmpty)
               Text(tr('Noch keine.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
             for (final l in linked)
@@ -370,6 +371,22 @@ class _LinksCard extends StatelessWidget {
                       icon: const Icon(Icons.close, size: 18),
                       onPressed: () => store.removeLink(entry, l),
                     ),
+                  ),
+                ),
+              ),
+            // Liegen im selben Abschnitt eines Storyboards: gelten als verknüpft, solange sie dort liegen.
+            for (final MapEntry(key: l, value: where) in nearby.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: Colors.transparent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: p.line)),
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.crop_free, color: _catColor(context, l)),
+                    title: Text(l.title.isEmpty ? tr('Ohne Titel') : l.title, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(tr('Im selben Abschnitt: {0}', {'0': where}), overflow: TextOverflow.ellipsis),
+                    onTap: () => openEntry(context, l),
                   ),
                 ),
               ),
