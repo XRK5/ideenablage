@@ -712,9 +712,16 @@ Future<void> showFilterSheet(BuildContext context) {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(tr('Bei mehreren Tags: nur Ideen mit allen.'),
-                      style: TextStyle(fontSize: 12, color: p.muted)),
+                  const SizedBox(height: 10),
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(value: false, label: Text(tr('Alle Tags'))),
+                      ButtonSegment(value: true, label: Text(tr('Mindestens ein Tag'))),
+                    ],
+                    selected: {f.anyTag},
+                    onSelectionChanged: (v) => store.updateFilter((x) => x.anyTag = v.first),
+                  ),
                 ],
                 const SizedBox(height: 20),
                 Row(

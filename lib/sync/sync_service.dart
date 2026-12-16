@@ -162,11 +162,31 @@ class SyncService extends ChangeNotifier {
     _autoTimer = Timer(const Duration(seconds: 1), () => sync());
   }
 
+  /// Neuere Stände anderer Geräte holen, bevor hier weitergearbeitet wird (Storyboard öffnen,
+  /// zurück in die App). Nur mit automatischem Abgleich und höchstens alle [minGap].
+  void pullIfStale({Duration minGap = const Duration(minutes: 2)}) {
+    if (!connected || !autoSync || syncing) return;
+    final ms = store.prefs.getInt('dropboxLastSync');
+    if (ms != null && DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ms)) < minGap) return;
+    unawaited(sync());
+  }
+
   /// Vorgemerktes sofort abgleichen (Speichern-Knopf im Storyboard), auch wenn noch etwas offen ist.
   void flush() {
     if (!_pending || !connected || !autoSync) return;
     _autoTimer?.cancel();
     unawaited(sync());
+  }
+
+  /// Vor dem Beenden (Update): laufenden Abgleich abwarten und Vorgemerktes noch hochladen.
+  Future<void> finishPending() async {
+    final running = _running;
+    if (_pending && connected && autoSync) {
+      _autoTimer?.cancel();
+      await sync();
+    } else if (running != null) {
+      await running;
+    }
   }
 
   void _schedule() {
@@ -259,8 +279,9 @@ class SyncService extends ChangeNotifier {
         lastError = '${countLabel(result.failed.length, tr('1 Datei nicht abgeglichen, der Rest ist aktuell:'), tr('{n} Dateien nicht abgeglichen, der Rest ist aktuell:'))}'
             '\n${result.failed.take(3).join('\n')}';
       }
-      // Speicherplatz höchstens einmal pro Stunde abfragen.
-      if (_spaceAt == null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
+      // Speicherplatz höchstens einmal pro Stunde abfragen. Stand beim letzten Mal ein Fehler da
+      // (z. B. schlechte Verbindung), nach dem erfolgreichen Abgleich gleich neu fragen.
+      if (_spaceAt == null || spaceError != null || DateTime.now().difference(_spaceAt!) > const Duration(hours: 1)) {
         await refreshSpace(remote);
       }
       return result.failed.isEmpty;

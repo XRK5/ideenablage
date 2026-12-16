@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:intl/date_symbol_data_local.dart';
@@ -6,13 +7,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'intake.dart';
+import 'linux_desktop.dart';
 import 'mini_paths.dart';
 import 'notifications.dart';
 import 'store.dart';
 import 'today_widget.dart';
+import 'ui/alarm_view.dart';
 import 'ui/mini_calendar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'ui/update_ui.dart';
 import 'i18n.dart';
 
 Future<void> main(List<String> args) async {
@@ -42,7 +46,13 @@ Future<void> main(List<String> args) async {
       store.sync.appPaused();
     },
     // Zurück in der App: abonnierte Kalender auffrischen, wenn sie älter als 30 Minuten sind.
-    onShow: () => store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge),
+    onShow: () {
+      store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
+      // Zurück in der App: Änderungen anderer Geräte holen, damit hier nicht am alten Stand weitergearbeitet wird.
+      store.sync.pullIfStale();
+      // Wecker klingelt gerade? Dann das Weckerfenster zeigen.
+      reminders.checkRingingAlarm();
+    },
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
       await store.commitBoards();
@@ -52,6 +62,9 @@ Future<void> main(List<String> args) async {
   );
   WidgetsBinding.instance.addPostFrameCallback((_) => Intake(store, navigatorKey).start());
   TodayWidgetFeed(store).start();
+  // AppImage: Startmenü-Eintrag; AppImage, Windows und Android: nach neuer Version fragen.
+  unawaited(LinuxDesktop.integrateAppImage());
+  unawaited(startupUpdateCheck());
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();
@@ -100,7 +113,7 @@ class App extends StatelessWidget {
           supportedLocales: supportedAppLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
-          home: const Shell(),
+          home: AlarmListener(reminders: reminders, child: const Shell()),
         ),
       ),
     );

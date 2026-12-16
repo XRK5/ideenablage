@@ -1,6 +1,8 @@
 ; Installer für Windows (Inno Setup 6). Baut GitHub Actions, siehe .github/workflows/build.yml:
 ;   iscc /DAppVersion=1.14.0 /DSourceDir=<Ordner mit ideenablage.exe> packaging\windows\ideenablage.iss
 ; Installiert nur für den angemeldeten Benutzer (keine Administratorrechte nötig).
+; Update aus der App: läuft mit /SILENT /FORCECLOSEAPPLICATIONS /RESTARTAPP=1 und startet die App danach neu
+; (siehe lib/updater.dart). Lief der Mini-Kalender, startet er nach jedem Update wieder.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -59,6 +61,8 @@ Name: "{autodesktop}\Ideenablage"; Filename: "{app}\ideenablage.exe"; Tasks: des
 
 [Run]
 Filename: "{app}\ideenablage.exe"; Description: "{cm:LaunchProgram,Ideenablage}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ideenablage.exe"; Flags: nowait; Check: RestartApp
+Filename: "{app}\ideenablage.exe"; Parameters: "--widget"; Flags: nowait; Check: RestartMiniCalendar
 
 [UninstallRun]
 ; Mini-Kalender und App beenden, damit sich alle Dateien löschen lassen.
@@ -68,3 +72,24 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ideenablage.exe"; Flags: run
 ; Autostart des Mini-Kalenders entfernen (die Einstellung legt ihn in der App an). Die Daten im Ordner
 ; „Ideenablage“ im Benutzerordner bleiben erhalten.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Ideenablage Mini-Kalender"; Flags: uninsdeletevalue dontcreatekey
+
+[Code]
+var
+  MiniWasRunning: Boolean;
+
+function InitializeSetup(): Boolean;
+begin
+  // Vor dem Schließen merken, ob der Mini-Kalender offen war (Fensterklasse aus windows/runner/main.cpp).
+  MiniWasRunning := FindWindowByClassName('IDEENABLAGE_MINIKALENDER') <> 0;
+  Result := True;
+end;
+
+function RestartApp(): Boolean;
+begin
+  Result := ExpandConstant('{param:RESTARTAPP|0}') = '1';
+end;
+
+function RestartMiniCalendar(): Boolean;
+begin
+  Result := MiniWasRunning;
+end;

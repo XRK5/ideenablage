@@ -14,6 +14,8 @@ import 'package:uuid/uuid.dart';
 
 import 'app_info.dart';
 import 'backup.dart';
+import 'board_merge.dart';
+import 'board_transfer.dart';
 import 'category_merge.dart';
 import 'export.dart';
 import 'entry_filter.dart';
@@ -170,11 +172,13 @@ class AppStore extends ChangeNotifier {
   /// Filter der Pinnwand. Die Sortierung merkt sich jedes Gerät, die übrigen Filter gelten bis zum Neustart.
   late final EntryFilter filter = EntryFilter(
     sort: EntrySort.values.asNameMap()[prefs.getString('entrySort')] ?? EntrySort.newest,
+    anyTag: prefs.getBool('tagFilterAny') ?? false,
   );
 
   void updateFilter(void Function(EntryFilter f) change) {
     change(filter);
     prefs.setString('entrySort', filter.sort.name);
+    prefs.setBool('tagFilterAny', filter.anyTag);
     notifyListeners();
   }
 
@@ -224,6 +228,7 @@ class AppStore extends ChangeNotifier {
     }
     await cacheDir.create(recursive: true);
     await reload();
+    if (!widgetMode) await restoreBoardRecovery();
     if (_categories.isEmpty && !widgetMode) {
       await saveCategory(IdeaCategory(id: defaultWorldbuildingId, name: tr('Worldbuilding'), color: categoryColors[0], order: 0));
       await saveCategory(IdeaCategory(id: defaultInspirationId, name: tr('Inspiration'), color: categoryColors[3], order: 1));
@@ -345,14 +350,9 @@ class AppStore extends ChangeNotifier {
     _tagStyles
       ..clear()
       ..addAll(tagStyles);
-    // Ungespeicherte Storyboard-Änderungen bleiben erhalten (gespeichert wird beim Verlassen oder per Knopf).
-    for (final id in _dirtyBoards) {
-      final b = _boards[id];
-      if (b != null) boards[id] = b;
-    }
     _boards
       ..clear()
-      ..addAll(boards);
+      ..addAll(_mergeLoadedBoards(boards));
     _externalDone
       ..clear()
       ..addAll(externalDone);
@@ -430,6 +430,7 @@ class AppStore extends ChangeNotifier {
       try {
         info = await restoreBackup(root.path, zipPath);
         _dirtyBoards.clear();
+        await _dropAllRecovery();
         await reload();
         await _writeFormatFile();
       } finally {
@@ -460,6 +461,7 @@ class AppStore extends ChangeNotifier {
         await Directory(p.join(root.path, d)).create(recursive: true);
       }
       _dirtyBoards.clear();
+      await _dropAllRecovery();
       await reload();
     } finally {
       swappingData = false;
@@ -516,6 +518,21 @@ class AppStore extends ChangeNotifier {
     await _writeJson(p.join(root.path, 'categories', '${c.id}.json'), c.toJson());
     _changed();
     notifyListeners();
+  }
+
+  /// Neue Reihenfolge der Kategorien (IDs von oben nach unten).
+  Future<void> reorderCategories(List<String> ids) async {
+    final changed = <IdeaCategory>[];
+    for (final (i, id) in ids.indexed) {
+      final c = _categories[id];
+      if (c == null || c.order == i) continue;
+      c.order = i;
+      changed.add(c);
+    }
+    notifyListeners();
+    for (final c in changed) {
+      await saveCategory(c);
+    }
   }
 
   /// Löscht eine Kategorie; ihre Einträge wandern in [moveTo].
@@ -818,7 +835,7 @@ class AppStore extends ChangeNotifier {
       doneAt: series.doneDates.contains(key) ? DateTime.now() : null,
       seriesId: series.id,
       seriesDate: key,
-    );
+    )..alarm = series.alarm;
     change(single);
     await skipOccurrence(series, day);
     await saveEvent(single);
@@ -891,9 +908,143 @@ class AppStore extends ChangeNotifier {
     b.updatedAt = DateTime.now();
     _boards[b.id] = b;
     _dirtyBoards.remove(b.id);
-    await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), b.toJson());
+    _dirtyAt.remove(b.id);
+    final json = b.toJson();
+    await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), json);
+    _boardBase[b.id] = json;
+    await _dropRecovery(b.id);
     _changed();
     notifyListeners();
+  }
+
+  /// Stand jedes Boards, wie er zuletzt gelesen oder gespeichert wurde. Hat jemand anderes (Abgleich)
+  /// die Datei inzwischen geändert, werden ungespeicherte Änderungen damit zusammengeführt.
+  final Map<String, Map<String, dynamic>> _boardBase = {};
+
+  /// Wann ein Board zuletzt (ungespeichert) geändert wurde.
+  final Map<String, DateTime> _dirtyAt = {};
+
+  bool _sameJson(Object? a, Object? b) => jsonEncode(a) == jsonEncode(b);
+
+  /// Ungespeicherter Stand eines Boards als JSON, mit dem Zeitpunkt der letzten Änderung.
+  Map<String, dynamic> _pendingJson(Board b) => {
+    ...b.toJson(),
+    'updatedAt': (_dirtyAt[b.id] ?? DateTime.now()).toUtc().toIso8601String(),
+  };
+
+  /// Frisch gelesene Boards übernehmen. Offene Ansichten behalten ihr Board-Objekt; ungespeicherte
+  /// Änderungen werden mit dem neuen Stand (z. B. vom Abgleich) zusammengeführt statt ihn zu überdecken.
+  Map<String, Board> _mergeLoadedBoards(Map<String, Board> loaded) {
+    final out = <String, Board>{};
+    for (final e in loaded.entries) {
+      final disk = e.value;
+      final diskJson = disk.toJson();
+      final cur = _boards[e.key];
+      final base = _boardBase[e.key];
+      _boardBase[e.key] = diskJson;
+      if (cur == null) {
+        out[e.key] = disk;
+        continue;
+      }
+      out[e.key] = cur;
+      if (_dirtyBoards.contains(e.key)) {
+        if (base != null && _sameJson(base, diskJson)) continue;
+        final merged = Board.fromJson(mergeBoardJson(base, _pendingJson(cur), diskJson));
+        final at = _dirtyAt[e.key];
+        cur.assignFrom(merged);
+        if (at != null) _dirtyAt[e.key] = at;
+        _scheduleRecovery(cur);
+      } else if (!_sameJson(cur.toJson(), diskJson)) {
+        cur.assignFrom(disk);
+      }
+    }
+    // Noch nie gespeicherte, aber vorgemerkte Boards bleiben erhalten.
+    for (final id in _dirtyBoards) {
+      final b = _boards[id];
+      if (b != null && !out.containsKey(id)) out[id] = b;
+    }
+    return out;
+  }
+
+  // ---- Lokale Sicherheitskopie ungespeicherter Storyboard-Änderungen (nur auf diesem Gerät) ----
+  Directory get _recoveryDir => Directory(p.join(cacheDir.path, '..', 'board_recovery'));
+  final Map<String, Timer> _recoveryTimers = {};
+
+  void _scheduleRecovery(Board b) {
+    if (widgetMode) return;
+    _recoveryTimers[b.id]?.cancel();
+    _recoveryTimers[b.id] = Timer(const Duration(seconds: 3), () => unawaited(_writeRecovery(b.id)));
+  }
+
+  Future<void> _writeRecovery(String id) async {
+    _recoveryTimers.remove(id);
+    final b = _boards[id];
+    if (b == null || !_dirtyBoards.contains(id)) return;
+    try {
+      await _recoveryDir.create(recursive: true);
+      final f = File(p.join(_recoveryDir.path, '$id.json'));
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(jsonEncode({'base': _boardBase[id], 'board': _pendingJson(b)}));
+      await tmp.rename(f.path);
+    } catch (e) {
+      debugPrint('Sicherheitskopie Board $id: $e');
+    }
+  }
+
+  Future<void> _dropAllRecovery() async {
+    for (final t in _recoveryTimers.values) {
+      t.cancel();
+    }
+    _recoveryTimers.clear();
+    _dirtyAt.clear();
+    try {
+      if (await _recoveryDir.exists()) await _recoveryDir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  Future<void> _dropRecovery(String id) async {
+    _recoveryTimers.remove(id)?.cancel();
+    try {
+      final f = File(p.join(_recoveryDir.path, '$id.json'));
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  /// Nach einem Absturz: ungespeicherte Änderungen aus der Sicherheitskopie zurückholen (mit dem
+  /// aktuellen Stand zusammengeführt). Sie gelten wieder als ungespeichert. Gibt die Zahl zurück.
+  Future<int> restoreBoardRecovery() async {
+    var n = 0;
+    try {
+      if (!await _recoveryDir.exists()) return 0;
+      await for (final f in _recoveryDir.list()) {
+        if (f is! File || !f.path.endsWith('.json')) continue;
+        try {
+          final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+          final mine = j['board'] as Map<String, dynamic>;
+          final base = j['base'] as Map<String, dynamic>?;
+          final id = mine['id'] as String;
+          final cur = _boards[id];
+          final diskJson = cur?.toJson();
+          if (diskJson != null && _sameJson({...mine}..remove('updatedAt'), {...diskJson}..remove('updatedAt'))) {
+            await f.delete();
+            continue;
+          }
+          final merged = Board.fromJson(diskJson == null ? mine : mergeBoardJson(base, mine, diskJson));
+          if (cur == null) {
+            _boards[id] = merged;
+          } else {
+            cur.assignFrom(merged);
+          }
+          _dirtyBoards.add(id);
+          _dirtyAt[id] = DateTime.tryParse(mine['updatedAt'] as String? ?? '')?.toLocal() ?? DateTime.now();
+          n++;
+        } catch (e) {
+          debugPrint('Sicherheitskopie ${f.path}: $e');
+        }
+      }
+    } catch (_) {}
+    if (n > 0) notifyListeners();
+    return n;
   }
 
   /// Boards mit Änderungen, die noch nicht gespeichert sind.
@@ -905,6 +1056,8 @@ class AppStore extends ChangeNotifier {
   /// des Storyboards oder mit dem Speichern-Knopf.
   void touchBoard(Board b, {bool notify = false}) {
     _boards[b.id] = b;
+    _dirtyAt[b.id] = DateTime.now();
+    _scheduleRecovery(b);
     final first = _dirtyBoards.add(b.id);
     if (first || notify) notifyListeners();
   }
@@ -921,6 +1074,86 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Ein Board als Datei (mit seinen Ideen und deren Dateien). Gibt die Zahl der Ideen zurück.
+  Future<int> exportBoardTo(Board b, String zipPath) async {
+    final catIds = {
+      for (final c in b.cards)
+        if (c.kind == CardKind.idea && c.entryId != null) ?_entries[c.entryId!]?.categoryId,
+    };
+    final cats = [for (final id in catIds) ?_categories[id]?.toJson()];
+    return exportBoard(root.path, b, cats, zipPath);
+  }
+
+  /// Liest eine Board-Datei ein. Ideen, die es hier schon gibt, bleiben wie sie sind; fehlende kommen
+  /// dazu (Kategorie nach ID oder Name, sonst neu angelegt). Gibt es das Board schon, entsteht eine Kopie.
+  Future<Board> importBoardFrom(String zipPath) async {
+    final tmp = Directory(p.join((await getTemporaryDirectory()).path, 'board-import'));
+    final pkg = await readBoardPackage(zipPath, tmp);
+    try {
+      // Kategorien zuordnen.
+      final catMap = <String, String>{};
+      for (final j in pkg.categories) {
+        final id = j['id'];
+        final name = j['name'];
+        if (id is! String || name is! String) continue;
+        if (category(id) != null) {
+          catMap[id] = id;
+          continue;
+        }
+        final same = categories.where((c) => normalizeCategoryName(c.name) == normalizeCategoryName(name)).firstOrNull;
+        if (same != null) {
+          catMap[id] = same.id;
+          continue;
+        }
+        final c = IdeaCategory(id: id, name: name, color: j['color'] as int? ?? 0xFF4F46E5,
+            order: categories.isEmpty ? 0 : categories.last.order + 1);
+        await saveCategory(c);
+        catMap[id] = id;
+      }
+      // Fehlende Ideen übernehmen (samt Dateiablage).
+      for (final id in pkg.entryIds) {
+        final have = _entries[id];
+        if (have != null && !have.deleted) continue;
+        final src = Directory(p.join(pkg.dir.path, 'entries', id));
+        final e = await _readJson(File(p.join(src.path, 'entry.json')), Entry.fromJson);
+        if (e == null) continue;
+        final target = Directory(p.join(root.path, 'entries', id));
+        if (await target.exists()) await target.delete(recursive: true);
+        await _copyDir(src, target);
+        e.categoryId = catMap[e.categoryId] ?? (category(e.categoryId)?.id ?? quickNoteCategoryId);
+        final filesDir = Directory(p.join(target.path, 'files'));
+        e.files = await filesDir.exists()
+            ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()..sort())
+            : [];
+        await saveEntry(e);
+      }
+      // Board anlegen (als Kopie, wenn es das schon gibt).
+      final b = pkg.board;
+      final exists = _boards.containsKey(b.id) && !_boards[b.id]!.deleted;
+      final order = boards.isEmpty ? 0 : boards.map((x) => x.order).reduce((a, c) => a > c ? a : c) + 1;
+      final json = {...b.toJson(), 'id': exists ? newId() : b.id, 'order': order, 'deleted': false};
+      if (exists) json['name'] = tr('{0} (Kopie)', {'0': b.name});
+      final imported = Board.fromJson(json);
+      await saveBoard(imported);
+      return imported;
+    } finally {
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    }
+  }
+
+  static Future<void> _copyDir(Directory from, Directory to) async {
+    await to.create(recursive: true);
+    await for (final f in from.list(recursive: true, followLinks: false)) {
+      final rel = p.relative(f.path, from: from.path);
+      if (f is Directory) {
+        await Directory(p.join(to.path, rel)).create(recursive: true);
+      } else if (f is File) {
+        await Directory(p.dirname(p.join(to.path, rel))).create(recursive: true);
+        await f.copy(p.join(to.path, rel));
+      }
+    }
+  }
+
   /// Löschen hinterlässt eine Markierung, damit der Abgleich es weitergibt.
   Future<void> deleteBoard(Board b) async {
     b.deleted = true;
@@ -931,6 +1164,23 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Boards, auf denen eine Idee liegt (für den Rückverweis in der Idee).
+  /// Ideen, die auf einem Storyboard im selben Abschnitt liegen wie [e] (gelten als verknüpft,
+  /// werden aber nicht gespeichert). Ergebnis: Idee → „Board › Abschnitt“.
+  Map<Entry, String> sameSectionEntries(Entry e) {
+    final linked = e.links.toSet();
+    final out = <Entry, String>{};
+    for (final b in boards) {
+      for (final MapEntry(key: g, value: ids) in b.sameSection(e.id).entries) {
+        for (final id in ids) {
+          final o = _entries[id];
+          if (o == null || o.deleted || linked.contains(id) || out.containsKey(o)) continue;
+          out[o] = '${b.name} › ${g.title.trim().isEmpty ? tr('Abschnitt') : g.title.trim()}';
+        }
+      }
+    }
+    return out;
+  }
+
   List<Board> boardsOfEntry(String entryId) =>
       boards.where((b) => b.cards.any((c) => c.kind == CardKind.idea && c.entryId == entryId)).toList();
 

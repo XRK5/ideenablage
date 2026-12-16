@@ -63,6 +63,7 @@ class EntryFilter {
     this.onlyFiles = false,
     this.onlyImages = false,
     this.onlyReminder = false,
+    this.anyTag = false,
   }) : tags = tags ?? {};
 
   EntrySort sort;
@@ -70,8 +71,9 @@ class EntryFilter {
   /// Eigene Reihenfolge (IDs), gilt für „Eigene Reihenfolge“. Wird vom Store gesetzt.
   List<String> manualOrder = [];
 
-  /// Die Idee muss alle diese Tags haben.
+  /// Gewählte Tags: die Idee muss alle haben, mit [anyTag] reicht einer davon.
   Set<String> tags;
+  bool anyTag;
   bool onlyFiles;
   bool onlyImages;
   bool onlyReminder;
@@ -90,7 +92,7 @@ class EntryFilter {
     if (onlyFiles && e.files.isEmpty) return false;
     if (onlyImages && !e.files.any(_isImage)) return false;
     if (onlyReminder && e.reminderAt == null) return false;
-    if (tags.isNotEmpty && !tags.every(e.tags.contains)) return false;
+    if (tags.isNotEmpty && !(anyTag ? tags.any(e.tags.contains) : tags.every(e.tags.contains))) return false;
     return true;
   }
 

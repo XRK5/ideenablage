@@ -28,6 +28,15 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        // Wecker: nur solange er klingelt, darf die App über dem Sperrbildschirm erscheinen.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ideenablage/alarm").setMethodCallHandler { call, result ->
+            if (call.method == "showOnLockScreen") {
+                showOnLockScreen(call.arguments as? Boolean ?: false)
+                result.success(null)
+            } else {
+                result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ideenablage/widget").setMethodCallHandler { call, result ->
             if (call.method == "updateToday") {
                 TodayWidget.save(applicationContext, call.arguments as? String ?: "{}")
@@ -37,11 +46,29 @@ class MainActivity : FlutterActivity() {
             }
         }
         pending = readIntent(intent)
+        if (isAlarmIntent(intent)) showOnLockScreen(true)
+    }
+
+    /** Vom Wecker (Vollbild-Benachrichtigung) geöffnet? */
+    private fun isAlarmIntent(intent: Intent?): Boolean =
+        intent?.action == "SELECT_NOTIFICATION" && (intent.getStringExtra("payload") ?: "").contains("\"alarm\"")
+
+    @Suppress("DEPRECATION")
+    private fun showOnLockScreen(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            val flags = android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(flags) else window.clearFlags(flags)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isAlarmIntent(intent)) showOnLockScreen(true)
         val data = readIntent(intent) ?: return
         val ch = channel
         if (ch == null) {

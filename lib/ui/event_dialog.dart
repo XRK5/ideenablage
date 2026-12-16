@@ -61,6 +61,7 @@ Future<void> showEventDialog(BuildContext context,
       ? TimeOfDay.fromDateTime(existing.end!)
       : TimeOfDay(hour: (startTime.hour + 1) % 24, minute: startTime.minute);
   int? reminder = existing?.reminderMinutes;
+  var alarm = existing?.alarm ?? false;
   final r0 = existing?.repeat;
   RepeatFreq? freq = r0?.freq;
   final interval = TextEditingController(text: '${r0?.interval ?? 1}');
@@ -106,6 +107,7 @@ Future<void> showEventDialog(BuildContext context,
             ..location = location.text.trim()
             ..note = note.text
             ..reminderMinutes = reminder
+            ..alarm = reminder != null && alarm
             ..entryIds = linked;
           if (withRepeat) ev.repeat = repeat();
         }
@@ -400,6 +402,18 @@ Future<void> showEventDialog(BuildContext context,
                         tr('Bei ganztägigen Terminen gilt 9:00 Uhr als Startzeit.'),
                         style: TextStyle(fontSize: 12, color: p.muted),
                       ),
+                    ),
+                  if (reminder != null)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(tr('Als Wecker')),
+                      subtitle: Text(tr('Handy: klingelt wie ein Wecker, bis du reagierst.'),
+                          style: TextStyle(fontSize: 12, color: p.muted)),
+                      value: alarm,
+                      onChanged: (v) async {
+                        setState(() => alarm = v);
+                        if (v) await AppScope.remindersOf(ctx).prepareAlarms();
+                      },
                     ),
                   const SizedBox(height: 12),
                   TextField(

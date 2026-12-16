@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:path/path.dart' as p;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -35,6 +37,38 @@ class Reminders {
     windows: WindowsNotificationDetails(),
   );
 
+  /// Termine „Als Wecker“ (nur Android): eigener Kanal mit Weckerton, klingelt bis man reagiert,
+  /// wird über die Wecker-Schnittstelle geplant (kommt pünktlich, auch im Energiesparmodus) und zeigt
+  /// sich auf dem Sperrbildschirm als Vollbild.
+  static final _alarmDetails = NotificationDetails(
+    android: AndroidNotificationDetails(
+      'wecker',
+      tr('Wecker'),
+      channelDescription: tr('Termine als Wecker: klingeln, bis du reagierst'),
+      importance: Importance.max,
+      priority: Priority.max,
+      category: AndroidNotificationCategory.alarm,
+      fullScreenIntent: true,
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      sound: const UriAndroidNotificationSound('content://settings/system/alarm_alert'),
+      vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
+      // FLAG_INSISTENT: Ton und Vibration wiederholen sich, bis die Benachrichtigung weg ist.
+      additionalFlags: Int32List.fromList([4]),
+      ongoing: true,
+      autoCancel: false,
+      visibility: NotificationVisibility.public,
+      actions: [
+        AndroidNotificationAction('snooze', tr('Schlummern (10 Min.)'), showsUserInterface: true),
+        AndroidNotificationAction('done', tr('Erledigt'), showsUserInterface: true),
+      ],
+    ),
+  );
+
+  /// Wecker, der gerade klingelt (oder angetippt wurde): die App zeigt dann ein großes Fenster.
+  final alarmRinging = ValueNotifier<AlarmInfo?>(null);
+  static const _alarmChannel = MethodChannel('ideenablage/alarm');
+  static const snoozeMinutes = 10;
+
   /// Kennung für Windows-Benachrichtigungen (fest, nie ändern: sonst erscheint die App doppelt in den
   /// Windows-Einstellungen unter „Benachrichtigungen“).
   static const windowsAppId = 'Ideenablage.Ideenablage';
@@ -50,6 +84,7 @@ class Reminders {
         tz.setLocalLocation(tz.getLocation('Europe/Berlin'));
       } catch (_) {}
       _ready = await _plugin.initialize(
+            onDidReceiveNotificationResponse: _onResponse,
             settings: InitializationSettings(
               android: AndroidInitializationSettings('@mipmap/ic_launcher'),
               linux: LinuxInitializationSettings(defaultActionName: tr('Öffnen')),
@@ -73,6 +108,15 @@ class Reminders {
     _systemPlans = _ready && (Platform.isAndroid || Platform.isWindows);
     store.addListener(_scheduleSoon);
     await reschedule();
+    if (_ready && Platform.isAndroid) {
+      // App über „Schlummern“/„Erledigt“ am Wecker gestartet?
+      try {
+        final launch = await _plugin.getNotificationAppLaunchDetails();
+        final r = launch?.notificationResponse;
+        if (launch?.didNotificationLaunchApp == true && r != null) await _onResponse(r);
+      } catch (_) {}
+      await checkRingingAlarm();
+    }
     if (!_systemPlans) {
       _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDue());
       _checkDue();
@@ -85,12 +129,15 @@ class Reminders {
     _debounce = Timer(const Duration(seconds: 2), reschedule);
   }
 
-  /// Alle anstehenden Erinnerungen (Zeitpunkt, Titel, Text).
-  List<(DateTime, String, String)> _upcoming() {
-    final list = <(DateTime, String, String)>[];
+  /// Alle anstehenden Erinnerungen (Zeitpunkt, Titel, Text, bei Weckern die Kennung des Termins).
+  List<(DateTime, String, String, String?)> _upcoming() {
+    final list = <(DateTime, String, String, String?)>[];
     for (final e in store.entries) {
-      if (e.reminderAt != null && !e.done) list.add((e.reminderAt!, e.title.isEmpty ? tr('Erinnerung') : e.title, tr('Erinnerung an deine Idee')));
+      if (e.reminderAt != null && !e.done) {
+        list.add((e.reminderAt!, e.title.isEmpty ? tr('Erinnerung') : e.title, tr('Erinnerung an deine Idee'), null));
+      }
     }
+    final alarms = Platform.isAndroid;
     final now = DateTime.now();
     for (final ev in store.events) {
       if (ev.reminderMinutes == null) continue;
@@ -105,7 +152,20 @@ class Reminders {
         // Schon Erledigtes braucht keine Erinnerung mehr.
         if (ev.isDoneOn(s)) continue;
         final base = ev.allDay ? DateTime(s.year, s.month, s.day, 9) : s;
-        list.add((base.subtract(Duration(minutes: ev.reminderMinutes!)), ev.title, tr('Termin {when}{where}', {'when': when, 'where': where})));
+        list.add((
+          base.subtract(Duration(minutes: ev.reminderMinutes!)),
+          ev.title,
+          tr('Termin {when}{where}', {'when': when, 'where': where}),
+          alarms && ev.alarm ? AlarmInfo(ev.id, s, ev.title).payload : null,
+        ));
+      }
+    }
+    // Geschlummerte Wecker.
+    if (alarms) {
+      for (final (at, info) in _snoozes()) {
+        if (at.isAfter(now.subtract(const Duration(hours: 1)))) {
+          list.add((at, info.title, tr('Geschlummert'), info.payload));
+        }
       }
     }
     list.sort((a, b) => a.$1.compareTo(b.$1));
@@ -122,21 +182,30 @@ class Reminders {
     try {
       final now = DateTime.now();
       final list = _upcoming().where((r) => r.$1.isAfter(now)).take(60).toList();
-      final signature = list.map((r) => '${r.$1.millisecondsSinceEpoch}|${r.$2}|${r.$3}').join('\n');
+      final signature = list.map((r) => '${r.$1.millisecondsSinceEpoch}|${r.$2}|${r.$3}|${r.$4}').join('\n');
       if (signature == _planned) return;
       final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
       // Pünktlich auf die Minute, auch im Energiesparmodus (Kalender-Apps dürfen das).
       _exact ??= await android?.canScheduleExactNotifications() ?? false;
-      await _plugin.cancelAll();
+      // Nur Geplantes löschen: Was gerade angezeigt wird (z. B. ein klingelnder Wecker), bleibt.
+      if (Platform.isAndroid) {
+        await _plugin.cancelAllPendingNotifications();
+      } else {
+        await _plugin.cancelAll();
+      }
       var id = 1;
       for (final r in list) {
+        final alarm = r.$4 != null;
         await _plugin.zonedSchedule(
           id: id++,
           title: r.$2,
           body: r.$3,
+          payload: r.$4,
           scheduledDate: tz.TZDateTime.from(r.$1, tz.local),
-          notificationDetails: _details,
-          androidScheduleMode: _exact! ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle,
+          notificationDetails: alarm ? _alarmDetails : _details,
+          androidScheduleMode: alarm && _exact!
+              ? AndroidScheduleMode.alarmClock
+              : (_exact! ? AndroidScheduleMode.exactAllowWhileIdle : AndroidScheduleMode.inexactAllowWhileIdle),
         );
       }
       _planned = signature;
@@ -246,8 +315,142 @@ class Reminders {
     }
   }
 
+  // ---- Wecker ----
+
+  /// Vor dem ersten Wecker: Android 14+ fragt, ob die App im Vollbild (Sperrbildschirm) klingeln darf.
+  Future<void> prepareAlarms() async {
+    if (!_ready || !Platform.isAndroid) return;
+    try {
+      final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await android?.requestFullScreenIntentPermission();
+      if (!(await android?.canScheduleExactNotifications() ?? true)) await android?.requestExactAlarmsPermission();
+      _exact = null;
+    } catch (e) {
+      debugPrint('Wecker-Berechtigung: $e');
+    }
+  }
+
+  Future<void> _onResponse(NotificationResponse r) async {
+    final info = AlarmInfo.parse(r.payload);
+    if (info == null) return;
+    switch (r.actionId) {
+      case 'snooze':
+        await snooze(info, notificationId: r.id);
+      case 'done':
+        await finishAlarm(info, done: true, notificationId: r.id);
+      default:
+        alarmRinging.value = info.withId(r.id);
+    }
+  }
+
+  /// App kommt nach vorne: klingelt gerade ein Wecker? Dann das große Fenster zeigen.
+  Future<void> checkRingingAlarm() async {
+    if (!_ready || !Platform.isAndroid) return;
+    try {
+      for (final n in await _plugin.getActiveNotifications()) {
+        final info = AlarmInfo.parse(n.payload);
+        if (info != null) {
+          alarmRinging.value = info.withId(n.id);
+          return;
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Wecker aus: Benachrichtigung weg, auf Wunsch den Termin (an dem Tag) abhaken.
+  Future<void> finishAlarm(AlarmInfo info, {bool done = false, int? notificationId}) async {
+    alarmRinging.value = null;
+    await _stopRinging(notificationId);
+    _removeSnooze(info);
+    if (done) {
+      final ev = store.events.where((e) => e.id == info.eventId).firstOrNull;
+      if (ev != null) await store.setEventDone(ev, true, on: info.day);
+    }
+    await setShowOnLockScreen(false);
+  }
+
+  /// In [snoozeMinutes] Minuten noch einmal klingeln.
+  Future<void> snooze(AlarmInfo info, {int? notificationId}) async {
+    alarmRinging.value = null;
+    await _stopRinging(notificationId);
+    final list = _snoozes().where((x) => x.$2.key != info.key).toList()
+      ..add((DateTime.now().add(const Duration(minutes: snoozeMinutes)), info));
+    await store.prefs.setString('alarmSnoozes', jsonEncode([
+      for (final (at, i) in list) {'at': at.millisecondsSinceEpoch, 'p': i.payload},
+    ]));
+    _planned = null;
+    await reschedule();
+    await setShowOnLockScreen(false);
+  }
+
+  Future<void> _stopRinging(int? id) async {
+    try {
+      if (id != null) {
+        await _plugin.cancel(id: id);
+      } else {
+        for (final n in await _plugin.getActiveNotifications()) {
+          if (AlarmInfo.parse(n.payload) != null && n.id != null) await _plugin.cancel(id: n.id!);
+        }
+      }
+    } catch (_) {}
+  }
+
+  List<(DateTime, AlarmInfo)> _snoozes() {
+    try {
+      final raw = jsonDecode(store.prefs.getString('alarmSnoozes') ?? '[]') as List;
+      return [
+        for (final x in raw)
+          if (x is Map && x['at'] is int && AlarmInfo.parse(x['p'] as String?) != null)
+            (DateTime.fromMillisecondsSinceEpoch(x['at'] as int), AlarmInfo.parse(x['p'] as String?)!),
+      ];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  void _removeSnooze(AlarmInfo info) {
+    final list = _snoozes().where((x) => x.$2.key != info.key).toList();
+    store.prefs.setString('alarmSnoozes', jsonEncode([
+      for (final (at, i) in list) {'at': at.millisecondsSinceEpoch, 'p': i.payload},
+    ]));
+  }
+
+  /// Darf die App über dem Sperrbildschirm erscheinen (nur solange ein Wecker klingelt)?
+  static Future<void> setShowOnLockScreen(bool on) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _alarmChannel.invokeMethod('showOnLockScreen', on);
+    } catch (_) {}
+  }
+
   void dispose() {
     _timer?.cancel();
     store.removeListener(_scheduleSoon);
+  }
+}
+
+/// Ein Wecker: welcher Termin an welchem Tag (steht als Text in der Benachrichtigung).
+class AlarmInfo {
+  AlarmInfo(this.eventId, this.start, this.title, {this.notificationId});
+  final String eventId;
+  final DateTime start;
+  final String title;
+  final int? notificationId;
+
+  DateTime get day => DateTime(start.year, start.month, start.day);
+  String get key => '$eventId|${start.millisecondsSinceEpoch}';
+  String get payload => jsonEncode({'alarm': eventId, 'start': start.millisecondsSinceEpoch, 'title': title});
+
+  AlarmInfo withId(int? id) => AlarmInfo(eventId, start, title, notificationId: id);
+
+  static AlarmInfo? parse(String? payload) {
+    if (payload == null || !payload.startsWith('{')) return null;
+    try {
+      final j = jsonDecode(payload) as Map<String, dynamic>;
+      if (j['alarm'] is! String || j['start'] is! int) return null;
+      return AlarmInfo(j['alarm'] as String, DateTime.fromMillisecondsSinceEpoch(j['start'] as int), j['title'] as String? ?? '');
+    } catch (_) {
+      return null;
+    }
   }
 }

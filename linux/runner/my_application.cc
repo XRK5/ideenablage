@@ -6,6 +6,11 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+// Die AppImage wird auf Ubuntu 22.04 (GLib 2.72) gebaut, damit sie auch auf älteren Systemen läuft.
+#if !GLIB_CHECK_VERSION(2, 74, 0)
+#define G_APPLICATION_DEFAULT_FLAGS G_APPLICATION_FLAGS_NONE
+#endif
+
 // Window class of the small desktop calendar (used by the KDE window rule).
 #define WIDGET_CLASS "de.ideenablage.widget"
 

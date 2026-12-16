@@ -8,9 +8,11 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../backup.dart';
+import '../board_transfer.dart';
 import '../export.dart';
 import '../main.dart';
 import '../models.dart';
+import '../storyboard_model.dart';
 import 'theme.dart';
 import '../i18n.dart';
 
@@ -279,4 +281,36 @@ class _BackupSectionState extends State<BackupSection> {
       ],
     );
   }
+}
+
+/// Ein Storyboard als Datei speichern (zum Einlesen auf einem anderen Gerät).
+Future<void> exportBoardFlow(BuildContext context, Board b) async {
+  final store = AppScope.of(context);
+  final safe = b.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+  final name = '${safe.isEmpty ? 'Storyboard' : safe}.$boardFileExtension';
+  await store.commitBoards();
+  final tmp = await _tempFile(name);
+  if (!context.mounted) return;
+  final n = await _withProgress(context, tr('Storyboard wird exportiert …'), () => store.exportBoardTo(b, tmp.path));
+  if (n == null) return;
+  final saved = await _saveForUser(name, tmp, mime: 'application/octet-stream');
+  if (saved && context.mounted) {
+    _done(context, tr('„{0}“ exportiert mit {1}.', {'0': b.name, '1': countLabel(n, tr('1 Idee'), tr('{n} Ideen'))}));
+  }
+}
+
+/// Eine Storyboard-Datei einlesen. Gibt die ID des neuen Boards zurück.
+Future<String?> importBoardFlow(BuildContext context) async {
+  final store = AppScope.of(context);
+  // Android kennt die Endung nicht: dort jede Datei anbieten.
+  final picked = await FilePicker.pickFiles(
+    dialogTitle: tr('Storyboard-Datei wählen'),
+    type: Platform.isAndroid ? FileType.any : FileType.custom,
+    allowedExtensions: Platform.isAndroid ? null : [boardFileExtension],
+  );
+  final path = picked.isEmpty ? null : picked.first.path;
+  if (path == null || !context.mounted) return null;
+  final b = await _withProgress(context, tr('Storyboard wird eingelesen …'), () => store.importBoardFrom(path));
+  if (b != null && context.mounted) _done(context, tr('„{0}“ eingelesen.', {'0': b.name}));
+  return b?.id;
 }
