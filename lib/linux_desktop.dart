@@ -19,6 +19,46 @@ class LinuxDesktop {
 
   static bool get isLinux => !kIsWeb && Platform.isLinux;
 
+  /// Programm zum Starten dieser App: bei einer AppImage die AppImage-Datei selbst
+  /// (das Programm darin liegt in einem Ordner, der beim Beenden verschwindet).
+  static String get selfPath {
+    final appImage = Platform.environment['APPIMAGE'];
+    return appImage != null && appImage.isNotEmpty ? appImage : Platform.resolvedExecutable;
+  }
+
+  static String get _dataHome {
+    final xdg = Platform.environment['XDG_DATA_HOME'];
+    if (xdg != null && xdg.isNotEmpty) return xdg;
+    return p.join(Platform.environment['HOME'] ?? '', '.local', 'share');
+  }
+
+  /// AppImage: Einträge im Startmenü anlegen (App + Mini-Kalender) und auf die aktuelle Datei zeigen lassen.
+  /// Läuft bei jedem Start, damit eine verschobene AppImage weiter gefunden wird.
+  static Future<void> integrateAppImage() async {
+    final appImage = Platform.environment['APPIMAGE'];
+    if (!isLinux || appImage == null || appImage.isEmpty) return;
+    try {
+      final icon = File(p.join(_dataHome, 'icons', 'hicolor', '256x256', 'apps', 'ideenablage.png'));
+      final src = File(p.join(File(Platform.resolvedExecutable).parent.path, 'ideenablage.png'));
+      if (!await icon.exists() && await src.exists()) {
+        await icon.parent.create(recursive: true);
+        await src.copy(icon.path);
+      }
+      final apps = Directory(p.join(_dataHome, 'applications'));
+      await apps.create(recursive: true);
+      Future<void> write(String name, String content) async {
+        final f = File(p.join(apps.path, name));
+        if (await f.exists() && await f.readAsString() == content) return;
+        await f.writeAsString(content);
+      }
+
+      await write('ideenablage.desktop', appImageDesktopEntry(appImage, widget: false));
+      await write('ideenablage-minikalender.desktop', appImageDesktopEntry(appImage, widget: true));
+    } catch (e) {
+      debugPrint('Startmenü-Eintrag nicht möglich: $e');
+    }
+  }
+
   static bool get isKde =>
       (Platform.environment['XDG_CURRENT_DESKTOP'] ?? '').toUpperCase().contains('KDE');
 
@@ -132,7 +172,7 @@ class LinuxDesktop {
   /// wenn dieser beendet ist.
   static Future<void> restartMiniCalendar() async {
     try {
-      await Process.start('sh', ['-c', 'sleep 1; exec "\$0" --widget', Platform.resolvedExecutable],
+      await Process.start('sh', ['-c', 'sleep 1; exec "\$0" --widget', selfPath],
           mode: ProcessStartMode.detached);
     } catch (e) {
       debugPrint('Neustart fehlgeschlagen: $e');
@@ -142,13 +182,13 @@ class LinuxDesktop {
   static Future<void> _start(List<String> args) async {
     // Über das Fenster starten: so darf das neue Fenster nach vorne (sonst öffnet KDE es dahinter).
     try {
-      final ok = await _channel.invokeMethod<bool>('launch', [Platform.resolvedExecutable, ...args]);
+      final ok = await _channel.invokeMethod<bool>('launch', [selfPath, ...args]);
       if (ok == true) return;
     } catch (_) {
       // Ältere Fensterhülle ohne „launch“: wie bisher starten.
     }
     try {
-      await Process.start(Platform.resolvedExecutable, args, mode: ProcessStartMode.detached);
+      await Process.start(selfPath, args, mode: ProcessStartMode.detached);
     } catch (e) {
       debugPrint('Start fehlgeschlagen: $e');
     }
@@ -168,7 +208,7 @@ class LinuxDesktop {
         'Type=Application\n'
         'Name=Ideenablage Mini-Kalender\n'
         'Comment=Kalenderübersicht auf dem Desktop\n'
-        'Exec="${Platform.resolvedExecutable}" --widget\n'
+        'Exec="$selfPath" --widget\n'
         'Icon=ideenablage\n'
         'X-GNOME-Autostart-enabled=true\n');
   }
@@ -340,3 +380,14 @@ String applyKwinRule(String content, Map<String, String>? rule, {String id = Lin
   }
   return out.toString();
 }
+
+/// Startmenü-Eintrag für die AppImage unter [path] (App oder Mini-Kalender).
+String appImageDesktopEntry(String path, {required bool widget}) => '[Desktop Entry]\n'
+    'Type=Application\n'
+    'Name=${widget ? 'Ideenablage Mini-Kalender' : 'Ideenablage'}\n'
+    'Comment=${widget ? 'Kalenderübersicht, die auf dem Desktop offen bleibt' : 'Ideen sammeln und Kalender'}\n'
+    'Exec="$path"${widget ? ' --widget' : ''}\n'
+    'Icon=ideenablage\n'
+    'Categories=Office;Calendar;\n'
+    'StartupWMClass=${widget ? LinuxDesktop.widgetClass : 'de.ideenablage.ideenablage'}\n'
+    'X-AppImage-Integrate=false\n';

@@ -17,6 +17,7 @@ import 'encryption_settings.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
+import 'update_ui.dart';
 import '../i18n.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -164,6 +165,7 @@ class SettingsPage extends StatelessWidget {
               section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
               if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
               section(tr('Backup und Export'), [const BackupSection()]),
+              section(tr('Updates'), [const UpdateSettings()]),
               section(tr('Daten'), [
                 Text(tr('Alle Ideen und Dateien liegen in diesem Ordner:'), style: TextStyle(fontSize: 13, color: p.muted)),
                 const SizedBox(height: 6),

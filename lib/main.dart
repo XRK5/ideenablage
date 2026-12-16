@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:intl/date_symbol_data_local.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'intake.dart';
+import 'linux_desktop.dart';
 import 'mini_paths.dart';
 import 'notifications.dart';
 import 'store.dart';
@@ -13,6 +15,7 @@ import 'today_widget.dart';
 import 'ui/mini_calendar.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+import 'ui/update_ui.dart';
 import 'i18n.dart';
 
 Future<void> main(List<String> args) async {
@@ -52,6 +55,9 @@ Future<void> main(List<String> args) async {
   );
   WidgetsBinding.instance.addPostFrameCallback((_) => Intake(store, navigatorKey).start());
   TodayWidgetFeed(store).start();
+  // AppImage: Startmenü-Eintrag; AppImage, Windows und Android: nach neuer Version fragen.
+  unawaited(LinuxDesktop.integrateAppImage());
+  unawaited(startupUpdateCheck());
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();

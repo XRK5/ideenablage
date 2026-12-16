@@ -23,11 +23,11 @@ For **Linux** (Arch), **Windows** and **Android**. Syncs through your own Dropbo
 Downloads are on the [Releases](https://github.com/XRK5/ideenablage/releases/latest) page.
 
 **Android:** download `Ideenablage.apk` on your phone and open it (allow "install unknown apps" once).
-Updates install the same way, your data stays.
+The app tells you about new versions; updates install the same way, your data stays.
 
 **Windows 10/11:** download `Ideenablage-Windows-Setup.exe` and run it (no admin rights needed).
 The installer is not signed yet, so Windows shows "Windows protected your PC" the first time:
-click "More info" → "Run anyway". Updates install the same way. Your data is in `C:\Users\<you>\Ideenablage`
+click "More info" → "Run anyway". The app checks for updates on start and installs them with one click. Your data is in `C:\Users\<you>\Ideenablage`
 (not in OneDrive, so OneDrive and Dropbox don't sync the same files).
 
 **Arch Linux (recommended):** add this to the end of `/etc/pacman.conf`:
@@ -39,6 +39,16 @@ Server = https://github.com/XRK5/ideenablage-arch/releases/download/repo
 ```
 
 then run `sudo pacman -Sy ideenablage`. Updates come with `sudo pacman -Syu`.
+
+**Any Linux (AppImage):** download `Ideenablage-x86_64.AppImage`, make it executable and start it:
+
+```sh
+chmod +x Ideenablage-x86_64.AppImage
+./Ideenablage-x86_64.AppImage
+```
+
+It adds itself to the app menu, checks for updates on start and updates itself with one click.
+Keep it in a folder you can write to (e.g. `~/Applications`). Needs `gtk3`, `libnotify` and FUSE (`fuse2` or `fuse3`).
 
 **Other Linux (without root):**
 
@@ -85,7 +95,7 @@ flutter run -d linux
 ```
 
 **Release:** raise `version` in `pubspec.yaml` (e.g. `1.14.0+18`, the number after `+` must always grow)
-and push to `main`. GitHub Actions builds the APK, the Linux package and the Windows installer, creates the release `v1.14.0`
+and push to `main`. GitHub Actions builds the APK, the Linux package, the AppImage and the Windows installer, creates the release `v1.14.0`
 and updates the Arch repository (needs the secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ARCH_REPO_TOKEN`).
 Without a new version nothing is published, and changes to documentation only do not start a build.
 

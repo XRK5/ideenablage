@@ -676,5 +676,22 @@
   "Dropbox hat schon Daten": "Dropbox already has data",
   "Dieses Gerät hat auch eigene Ideen oder Termine. Was soll gelten?\n\n„Zusammenführen“ behält beides. Gleiche Ideen von zwei Geräten gibt es dann doppelt.\n\n„Nur Dropbox“ übernimmt den Stand aus Dropbox. Die Daten dieses Geräts kommen vorher in ein Backup (Einstellungen → Backup und Export).": "This device has its own ideas or events too. Which should count?\n\n“Merge” keeps both. The same idea from two devices then appears twice.\n\n“Dropbox only” takes what's in Dropbox. This device's data is saved to a backup first (Settings → Backup and export).",
   "Zusammenführen": "Merge",
-  "Nur Dropbox": "Dropbox only"
+  "Nur Dropbox": "Dropbox only",
+  "Updates": "Updates",
+  "Version {v} ist da": "Version {v} is available",
+  "Die APK wird im Browser geladen. Öffnen, um zu installieren.": "The APK downloads in your browser. Open it to install.",
+  "Wird geladen. Die App startet danach neu.": "Downloading. The app restarts afterwards.",
+  "Die App lädt das Update und startet neu. Deine Daten bleiben.": "The app downloads the update and restarts. Your data stays.",
+  "Update fehlgeschlagen: {e}": "Update failed: {e}",
+  "Selbst herunterladen": "Download manually",
+  "Was ist neu?": "What's new?",
+  "Später": "Later",
+  "Herunterladen": "Download",
+  "Aktualisieren": "Update",
+  "Du hast die neueste Version.": "You have the latest version.",
+  "Keine Verbindung zu GitHub.": "Can't reach GitHub.",
+  "Installiert: Version {v}": "Installed: version {v}",
+  "Updates kommen über die Paketverwaltung (z. B. pacman).": "Updates come through your package manager (e.g. pacman).",
+  "Beim Start nach Updates suchen": "Check for updates on start",
+  "Jetzt suchen": "Check now"
 }

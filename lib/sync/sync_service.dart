@@ -169,6 +169,17 @@ class SyncService extends ChangeNotifier {
     unawaited(sync());
   }
 
+  /// Vor dem Beenden (Update): laufenden Abgleich abwarten und Vorgemerktes noch hochladen.
+  Future<void> finishPending() async {
+    final running = _running;
+    if (_pending && connected && autoSync) {
+      _autoTimer?.cancel();
+      await sync();
+    } else if (running != null) {
+      await running;
+    }
+  }
+
   void _schedule() {
     _autoTimer?.cancel();
     if (!_pending || _openEditors > 0 || !connected || !autoSync) return;

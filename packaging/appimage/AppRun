@@ -1,0 +1,4 @@
+#!/bin/sh
+# Startet die App aus der AppImage. $APPIMAGE (Pfad der AppImage-Datei) setzt die AppImage selbst.
+HERE=$(dirname "$(readlink -f "$0")")
+exec "$HERE/ideenablage" "$@"

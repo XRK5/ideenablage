@@ -1,4 +1,4 @@
-# Baut die App für Android (APK), Linux und Windows (Installer) bei jedem Push.
+# Baut die App für Android (APK), Linux (tar.gz + AppImage) und Windows (Installer) bei jedem Push.
 # Die fertigen Dateien liegen danach unter "Actions" → Lauf → "Artifacts".
 # Bei einem Push auf main entsteht zusätzlich ein Release (Version aus pubspec.yaml) mit Download-Links.
 name: App bauen
@@ -99,6 +99,34 @@ jobs:
           name: Ideenablage-Linux
           path: Ideenablage-linux-x64.tar.gz
 
+  # AppImage für alle Linux-Distributionen, mit Selbst-Update in der App (lib/updater.dart).
+  # Gebaut auf dem ältesten Ubuntu, damit sie auch auf älteren Systemen läuft (glibc).
+  appimage:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build-Abhängigkeiten
+        run: sudo apt-get update && sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev zsync
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter build linux --release
+      - name: AppImage bauen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          packaging/appimage/build-appimage.sh build/linux/x64/release/bundle "$RUNNER_TEMP/appimagetool"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ideenablage-AppImage
+          path: |
+            Ideenablage-x86_64.AppImage
+            Ideenablage-x86_64.AppImage.zsync
+
   windows:
     needs: test
     runs-on: windows-latest
@@ -135,7 +163,7 @@ jobs:
 
   release:
     if: github.ref == 'refs/heads/main'
-    needs: [android, linux, windows]
+    needs: [android, linux, appimage, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -172,6 +200,8 @@ jobs:
           files: |
             Ideenablage.apk
             Ideenablage-linux-x64.tar.gz
+            Ideenablage-x86_64.AppImage
+            Ideenablage-x86_64.AppImage.zsync
             Ideenablage-Windows-Setup.exe
 
   # Eigene Arch-Paketquelle: Nach jedem Release wird ein pacman-Paket gebaut und im öffentlichen Repo
