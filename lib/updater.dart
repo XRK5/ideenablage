@@ -122,7 +122,7 @@ class Updater {
     );
   }
 
-  /// Fragt GitHub nach dem neuesten Release (zum Testen umlenkbar mit IDEENABLAGE_UPDATE_FEED=<Adresse>). `null` = nichts Neues (oder keine Verbindung, wenn [quiet]).
+  /// Fragt GitHub nach dem neuesten Release (zum Testen umlenkbar mit `IDEENABLAGE_UPDATE_FEED=adresse`). `null` = nichts Neues (oder keine Verbindung, wenn [quiet]).
   static Future<UpdateInfo?> check({http.Client? client, bool quiet = true}) async {
     final c = client ?? http.Client();
     try {
