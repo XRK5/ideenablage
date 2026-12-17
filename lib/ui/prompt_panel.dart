@@ -113,7 +113,9 @@ class _PromptPanelState extends State<PromptPanel> {
           TextField(
             controller: text,
             minLines: 8,
-            maxLines: 24,
+            // Kein eigenes Scrollen im Feld: Es wächst mit dem Text, gescrollt wird nur das ganze Panel.
+            // Sonst „fängt“ das Feld auf dem Handy jede Wischbewegung und man kommt nicht mehr nach oben.
+            maxLines: null,
             style: TextStyle(fontSize: 12, height: 1.4, color: p.ink),
             decoration: const InputDecoration(border: OutlineInputBorder()),
           ),
