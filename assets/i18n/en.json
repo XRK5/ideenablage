@@ -759,5 +759,14 @@
   "Änderungen werden beim Verlassen gespeichert (Strg+S speichert sofort).": "Changes are saved when you leave (Ctrl+S saves now).",
   "Änderungen werden beim Verlassen verworfen.": "Changes are discarded when you leave.",
   "Schaltet sich bei der ersten Änderung ein. Aus = beim Verlassen verwerfen.": "Turns on with the first change. Off = discard when leaving.",
-  "Verwerfen": "Discard"
+  "Verwerfen": "Discard",
+  "Datenordner wählen": "Choose data folder",
+  "In diesem Ordner liegen keine Daten der Ideenablage. Gesucht ist der Ordner mit „categories“ und „entries“ darin.": "This folder has no Ideenablage data. Look for the folder that contains “categories” and “entries”.",
+  "Datenordner nicht gefunden": "Data folder not found",
+  "Hier sollten deine Ideen liegen, der Ordner fehlt aber oder ist leer:": "Your ideas should be here, but the folder is missing or empty:",
+  "Wurde er verschoben, such ihn. Sonst lege ihn neu an: Dann kommt alles aus Dropbox zurück, dort wird nichts gelöscht.": "If you moved it, find it. Otherwise create it again: everything comes back from Dropbox, nothing is deleted there.",
+  "Wurde er verschoben, such ihn. Sonst lege ihn neu an, dann startet die App leer.": "If you moved it, find it. Otherwise create it again and the app starts empty.",
+  "Ordner suchen …": "Find folder …",
+  "Neu aus Dropbox laden": "Reload from Dropbox",
+  "Neu anfangen": "Start fresh"
 }

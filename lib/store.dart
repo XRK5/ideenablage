@@ -24,6 +24,7 @@ import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
 import 'storyboard_model.dart';
+import 'sync/process_locks.dart';
 import 'sync/sync_service.dart';
 import 'i18n.dart';
 
@@ -231,22 +232,102 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Läuft als Mini-Kalender auf dem Desktop: nur lesen, kein Dropbox-Abgleich (das macht die große App).
+  /// Läuft als Mini-Kalender auf dem Desktop: schreibt selbst nichts. Abgleichen tut er nur, solange
+  /// die große App zu ist (siehe [syncFromWidget]).
   bool widgetMode = false;
 
+  /// Mini-Kalender: mit Dropbox abgleichen, aber nur wenn die große App nicht läuft (z. B. direkt nach
+  /// dem Anmelden, wenn nur der Mini-Kalender automatisch startet). Sonst gleicht die große App ab und
+  /// der Mini-Kalender liest ihre Änderungen wie bisher ein.
+  Future<bool> syncFromWidget() async {
+    if (!widgetMode) return false;
+    final lock = await ProcessLocks.tryLock(ProcessLocks.syncLock);
+    if (lock == null) return false;
+    try {
+      if (await ProcessLocks.mainAppRunning()) return false;
+      // Einstellungen und Schlüssel frisch lesen: Die große App kann sie geändert haben, und alte
+      // Werte dürfen beim Speichern (z. B. Zeitpunkt des Abgleichs) nichts überschreiben.
+      await prefs.reload();
+      if (!sync.connected || !sync.autoSync) return false;
+      // Datenordner inzwischen woanders (in der großen App gewählt): hier nichts tun.
+      if ((await _dataFolder()).path != root.path) return false;
+      // Die große App legt die Ordner-Kennung an; ohne sie gleicht der Mini-Kalender nicht ab.
+      await _readFolderId();
+      await sync.reloadKey();
+      return await sync.sync();
+    } catch (e) {
+      debugPrint('Abgleich im Mini-Kalender fehlgeschlagen: $e');
+      return false;
+    } finally {
+      await ProcessLocks.release(lock);
+    }
+  }
+
   bool _initDone = false;
+
+  /// Name des Datenordners. Fest, nicht übersetzt: Ein anderer Name (Sprache, Umbenennung der App)
+  /// hieße ein anderer, leerer Ordner.
+  static const dataFolderName = 'Ideenablage';
+
+  /// Versteckte Datei mit der Kennung des Datenordners (wird nicht abgeglichen und nicht gesichert).
+  static const folderIdFileName = '.ordner-id';
+
+  /// Kennung dieses Datenordners. Der Abgleich merkt sich, mit welchem Ordner er zuletzt gearbeitet hat.
+  /// Passt sie nicht (Ordner neu, ersetzt oder woanders), gilt der Ordner als neues Gerät: Dann wird
+  /// alles aus Dropbox geholt und dort nichts gelöscht. null: noch keine (Mini-Kalender legt keine an).
+  String? folderId;
+
+  /// Der Ordner hatte schon Daten, aber noch keine Kennung (von einer älteren App-Version).
+  /// Dann darf der Abgleich ihn als den bisherigen Ordner übernehmen.
+  bool folderIdLegacy = false;
+
+  /// Der Datenordner fehlt oder ist leer, obwohl die App hier schon benutzt wurde. Die App fragt dann,
+  /// statt still neu anzufangen (sonst hielte der Abgleich alles für gelöscht).
+  final dataFolderMissing = ValueNotifier<bool>(false);
+
+  /// Vom Nutzer gewählter Datenordner (nach „Ordner suchen“), sonst der Standardordner.
+  Future<Directory> _dataFolder() async {
+    final custom = prefs.getString('dataFolder');
+    if (custom != null && custom.isNotEmpty) return Directory(custom);
+    return Directory(p.join(await _documentsPath(), dataFolderName));
+  }
+
+  /// Liegen in [dir] Daten der App (Kategorien, Ideen, Termine oder Boards)?
+  static Future<bool> hasData(Directory dir) async {
+    for (final d in ['categories', 'entries', 'events', 'boards']) {
+      final sub = Directory(p.join(dir.path, d));
+      try {
+        if (await sub.exists() && !await sub.list().isEmpty) return true;
+      } catch (_) {}
+    }
+    return false;
+  }
 
   Future<void> init({bool widgetMode = false}) async {
     this.widgetMode = widgetMode;
     prefs = await SharedPreferences.getInstance();
-    root = Directory(p.join(await _documentsPath(), tr('Ideenablage')));
+    root = await _dataFolder();
     final support = (await getApplicationSupportDirectory()).path;
     cacheDir = Directory(p.join(support, 'ics_cache'));
     autoBackups = AutoBackups(Directory(p.join(support, 'backups')));
+    await cacheDir.create(recursive: true);
+    sync = SyncService(this)..addListener(notifyListeners);
+    // Schon benutzt (eine Version lief hier), aber keine Daten mehr da: erst fragen.
+    if (!widgetMode && prefs.getString('lastAppVersion') != null && !await hasData(root)) {
+      dataFolderMissing.value = true;
+      _initDone = true;
+      return;
+    }
+    await _openFolder();
+  }
+
+  /// Öffnet den Datenordner [root]: Kennung, Grundordner, Daten einlesen, Abgleich starten.
+  Future<void> _openFolder() async {
+    if (!widgetMode) await _ensureFolderId();
     for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
       await Directory(p.join(root.path, d)).create(recursive: true);
     }
-    await cacheDir.create(recursive: true);
+    if (widgetMode) await _readFolderId();
     await reload();
     if (!widgetMode) await restoreBoardRecovery();
     if (_categories.isEmpty && !widgetMode) {
@@ -256,12 +337,56 @@ class AppStore extends ChangeNotifier {
     await _loadFeedsFromCache();
     // Der Mini-Kalender lädt nur, wenn die große App nicht kürzlich geladen hat.
     unawaited(refreshFeeds(ifOlderThan: widgetMode ? feedMaxAge : null));
-    sync = SyncService(this)..addListener(notifyListeners);
     _initDone = true;
     if (widgetMode) return;
     await _writeFormatFile();
     _syncReady = true;
     unawaited(_startup());
+  }
+
+  File get _folderIdFile => File(p.join(root.path, folderIdFileName));
+
+  Future<void> _readFolderId() async {
+    try {
+      final id = (await _folderIdFile.readAsString()).trim();
+      folderId = id.isEmpty ? null : id;
+    } catch (_) {
+      folderId = null;
+    }
+  }
+
+  /// Liest die Kennung des Datenordners oder legt eine an (vor allem anderen, was dort geschrieben wird).
+  Future<void> _ensureFolderId() async {
+    await _readFolderId();
+    if (folderId != null) return;
+    folderIdLegacy = await hasData(root);
+    folderId = _uuid.v4();
+    await _writeFolderId();
+  }
+
+  /// Schreibt die Kennung (wieder) in den Ordner, z. B. nachdem er ausgetauscht wurde.
+  Future<void> _writeFolderId() async {
+    final id = folderId;
+    if (id == null) return;
+    await root.create(recursive: true);
+    final tmp = File('${_folderIdFile.path}.tmp');
+    await tmp.writeAsString(id);
+    await tmp.rename(_folderIdFile.path);
+  }
+
+  /// Antwort auf die Frage „Datenordner nicht gefunden“: [path] ist ein vom Nutzer gesuchter Ordner
+  /// mit Daten; ohne [path] wird der Standardordner neu angelegt (und, falls verbunden, aus Dropbox gefüllt).
+  Future<void> resolveMissingFolder({String? path}) async {
+    if (!dataFolderMissing.value) return;
+    if (path != null) {
+      await prefs.setString('dataFolder', path);
+    } else {
+      await prefs.remove('dataFolder');
+    }
+    root = await _dataFolder();
+    await _openFolder();
+    dataFolderMissing.value = false;
+    notifyListeners();
   }
 
   /// Nach einem App-Update erst ein automatisches Backup, dann der erste Abgleich.
@@ -308,6 +433,12 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Inhalt eines Unterordners; fehlt er (z. B. Mini-Kalender vor dem ersten Start der großen App), leer.
+  Stream<FileSystemEntity> _listIfExists(String name) async* {
+    final d = Directory(p.join(root.path, name));
+    if (await d.exists()) yield* d.list();
+  }
+
   /// Liest alle Daten neu von der Platte (z. B. nach dem Sync).
   /// Erst alles einlesen, dann auf einmal austauschen: so sieht die Oberfläche nie halb leere Daten
   /// (vorher flackerte der Mini-Kalender beim Aktualisieren).
@@ -318,11 +449,11 @@ class AppStore extends ChangeNotifier {
     final tagStyles = <String, TagStyle>{};
     final externalDone = <String, ExternalDone>{};
     final boards = <String, Board>{};
-    await for (final f in Directory(p.join(root.path, 'categories')).list()) {
+    await for (final f in _listIfExists('categories')) {
       final c = await _readJson(f, IdeaCategory.fromJson);
       if (c != null) categories[c.id] = c;
     }
-    await for (final d in Directory(p.join(root.path, 'entries')).list()) {
+    await for (final d in _listIfExists('entries')) {
       if (d is! Directory) continue;
       final e = await _readJson(File(p.join(d.path, 'entry.json')), Entry.fromJson);
       if (e == null) continue;
@@ -333,7 +464,7 @@ class AppStore extends ChangeNotifier {
       }
       entries[e.id] = e;
     }
-    await for (final f in Directory(p.join(root.path, 'events')).list()) {
+    await for (final f in _listIfExists('events')) {
       final ev = await _readJson(f, CalEvent.fromJson);
       if (ev != null) events[ev.id] = ev;
     }
@@ -449,6 +580,9 @@ class AppStore extends ChangeNotifier {
       swappingData = true;
       try {
         info = await restoreBackup(root.path, zipPath);
+        // Das Backup bringt keine Ordner-Kennung mit: dieselbe wie vorher, damit es „hier“ bleibt
+        // und der folgende Abgleich den zurückgespielten Stand übernimmt.
+        await _writeFolderId();
         _dirtyBoards.clear();
         await _dropAllRecovery();
         await reload();
@@ -477,6 +611,7 @@ class AppStore extends ChangeNotifier {
       await for (final f in root.list(followLinks: false)) {
         await f.delete(recursive: true);
       }
+      await _writeFolderId();
       for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
         await Directory(p.join(root.path, d)).create(recursive: true);
       }
@@ -749,6 +884,16 @@ class AppStore extends ChangeNotifier {
   /// Kurzer, dateinamentauglicher Schlüssel (Tags und iCal-UIDs können beliebige Zeichen enthalten).
   static String _fileKey(String s) => sha1.convert(utf8.encode(s)).toString();
 
+  /// Dateiname für die Dateiablage: ohne verbotene Zeichen und so, dass der Abgleich ihn nicht
+  /// überspringt (Namen mit Punkt am Anfang oder auf „.tmp“ hält er für Hilfsdateien).
+  static String safeAttachmentName(String raw) {
+    var name = raw.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    if (name.isEmpty) name = 'Datei';
+    if (name.startsWith('.')) name = '_${name.substring(1)}';
+    if (name.toLowerCase().endsWith('.tmp')) name = '${name.substring(0, name.length - 4)}_tmp';
+    return name;
+  }
+
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
 
   Future<void> addFiles(Entry e, List<PlatformFile> picked) => _addFiles(e, [
@@ -775,11 +920,13 @@ class AppStore extends ChangeNotifier {
     final dir = Directory(p.join(root.path, 'entries', e.id, 'files'));
     await dir.create(recursive: true);
     for (final (rawName, write) in items) {
-      var name = rawName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+      var name = safeAttachmentName(rawName);
       final base = p.basenameWithoutExtension(name);
       final ext = p.extension(name);
       var i = 2;
-      while (e.files.contains(name)) {
+      // Groß/klein zählt nicht: Dropbox (und Windows) unterscheiden „Bild.png“ und „bild.png“ nicht.
+      final taken = {for (final f in e.files) f.toLowerCase()};
+      while (taken.contains(name.toLowerCase())) {
         name = '$base ($i)$ext';
         i++;
       }
@@ -915,6 +1062,9 @@ class AppStore extends ChangeNotifier {
   }
 
   String newId() => _uuid.v4();
+
+  /// Taugt [id] als Datei- bzw. Ordnername? (Kennungen aus fremden Dateien, z. B. Board-Import.)
+  static bool isSafeId(String id) => RegExp(r'^[A-Za-z0-9_-]{1,100}$').hasMatch(id);
 
   Future<Board> createBoard(String name, BoardTemplate template) async {
     final order = boards.isEmpty ? 0 : boards.map((b) => b.order).reduce((a, b) => a > b ? a : b) + 1;
@@ -1156,7 +1306,7 @@ class AppStore extends ChangeNotifier {
       for (final j in pkg.categories) {
         final id = j['id'];
         final name = j['name'];
-        if (id is! String || name is! String) continue;
+        if (id is! String || name is! String || !isSafeId(id)) continue;
         if (category(id) != null) {
           catMap[id] = id;
           continue;
@@ -1173,11 +1323,13 @@ class AppStore extends ChangeNotifier {
       }
       // Fehlende Ideen übernehmen (samt Dateiablage).
       for (final id in pkg.entryIds) {
+        if (!isSafeId(id)) continue;
         final have = _entries[id];
         if (have != null && !have.deleted) continue;
         final src = Directory(p.join(pkg.dir.path, 'entries', id));
         final e = await _readJson(File(p.join(src.path, 'entry.json')), Entry.fromJson);
-        if (e == null) continue;
+        // Kennung in der Datei muss zum Ordner passen (sonst landete die Idee woanders als ihre Dateien).
+        if (e == null || e.id != id) continue;
         final target = Directory(p.join(root.path, 'entries', id));
         if (await target.exists()) await target.delete(recursive: true);
         await _copyDir(src, target);
@@ -1192,7 +1344,7 @@ class AppStore extends ChangeNotifier {
       final b = pkg.board;
       final exists = _boards.containsKey(b.id) && !_boards[b.id]!.deleted;
       final order = boards.isEmpty ? 0 : boards.map((x) => x.order).reduce((a, c) => a > c ? a : c) + 1;
-      final json = {...b.toJson(), 'id': exists ? newId() : b.id, 'order': order, 'deleted': false};
+      final json = {...b.toJson(), 'id': exists || !isSafeId(b.id) ? newId() : b.id, 'order': order, 'deleted': false};
       if (exists) json['name'] = tr('{0} (Kopie)', {'0': b.name});
       final imported = Board.fromJson(json);
       await saveBoard(imported);

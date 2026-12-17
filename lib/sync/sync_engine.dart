@@ -129,8 +129,31 @@ class _Local {
 /// (bei JSON-Dateien zählt das Feld updatedAt, sonst das Änderungsdatum).
 /// Gelöschte Dateien werden auf der anderen Seite ebenfalls gelöscht.
 class SyncEngine {
-  SyncEngine({required this.root, required this.stateFile, required this.remote, this.codec});
+  SyncEngine({
+    required this.root,
+    required this.stateFile,
+    required this.remote,
+    this.codec,
+    this.folderId,
+    this.adoptLegacyFolder = false,
+    this.downloadOnly = false,
+  });
   final Directory root;
+
+  /// Kennung des Datenordners (siehe AppStore.folderId). Gehört der gemerkte Stand zu einem anderen
+  /// Ordner, wird er verworfen: Dann gilt hier alles als neu, es wird geholt und nichts gelöscht.
+  final String? folderId;
+
+  /// Der gemerkte Stand stammt von einer älteren Version ohne Ordner-Kennung und der Ordner hatte
+  /// schon Daten: dann gehört der Stand zu diesem Ordner.
+  final bool adoptLegacyFolder;
+
+  /// Nur herunterladen (Mini-Kalender): Dropbox wird nie verändert. Was hier neu oder geändert ist,
+  /// bleibt liegen, bis die große App abgleicht.
+  final bool downloadOnly;
+
+  /// Ordner, zu dem der gemerkte Stand gehört.
+  String? _stateFolder;
   final File stateFile;
   final Remote remote;
 
@@ -152,18 +175,25 @@ class SyncEngine {
     try {
       final j = jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
       _state = (j['synced'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as String));
+      _stateFolder = j['folder'] as String?;
       _hashCache = (j['hashCache'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as List<dynamic>));
       // Verschlüsselung an- oder ausgeschaltet: die gemerkten Hashes passen nicht mehr.
       if ((j['mode'] as String? ?? 'plain') != _mode) _hashCache = {};
     } catch (_) {
       _state = {};
       _hashCache = {};
+      _stateFolder = null;
     }
   }
 
   Future<void> _saveState() async {
     await stateFile.parent.create(recursive: true);
-    await stateFile.writeAsString(jsonEncode({'synced': _state, 'hashCache': _hashCache, 'mode': _mode}));
+    await stateFile.writeAsString(jsonEncode({
+      'synced': _state,
+      'hashCache': _hashCache,
+      'mode': _mode,
+      if (_stateFolder != null) 'folder': _stateFolder,
+    }));
   }
 
   Future<Map<String, _Local>> _listLocal() async {
@@ -230,6 +260,16 @@ class SyncEngine {
     final result = this.result = SyncResult();
     await _loadState();
     _skip.clear();
+    final id = folderId;
+    if (id != null && _stateFolder != id) {
+      // Anderer, neuer oder ausgetauschter Datenordner: Was hier fehlt, wurde nicht gelöscht, sondern
+      // war nie da. Deshalb wie ein neues Gerät abgleichen (holen und zusammenführen, nichts löschen).
+      if (!(_stateFolder == null && adoptLegacyFolder)) {
+        _state = {};
+        _hashCache = {};
+      }
+      _stateFolder = id;
+    }
     final local = await _listLocal()
       ..remove(keyFileName);
     remoteList ??= await remote.listAll();
@@ -336,6 +376,7 @@ class SyncEngine {
   }
 
   Future<void> _syncOne(String key, _Local? l, RemoteFile? r, SyncResult result) async {
+    if (downloadOnly) return _pullOne(key, l, r, result);
     final last = _state[key];
 
     if (l != null && r != null) {
@@ -390,6 +431,35 @@ class SyncEngine {
         result.downloaded++;
         await _keepBase(key, target);
       }
+    }
+  }
+
+  /// Nur herunterladen: holt, was nur in Dropbox geändert wurde, und löscht hier, was dort gelöscht
+  /// wurde. Alles andere (hier geändert, beide geändert, hier gelöscht) bleibt für die große App.
+  Future<void> _pullOne(String key, _Local? l, RemoteFile? r, SyncResult result) async {
+    final last = _state[key];
+    if (l != null && r != null) {
+      if (l.hash == r.hash) {
+        _state[key] = l.hash;
+        if (_isBoard(key) && !await _baseFile(key).exists()) await _keepBase(key, l.file);
+        return;
+      }
+      if (l.hash != last || r.hash == last) return;
+      await _download(r, l.file);
+      result.downloaded++;
+      await _keepBase(key, l.file);
+    } else if (l != null) {
+      if (last == null || last != l.hash) return;
+      await l.file.delete();
+      _state.remove(key);
+      _hashCache.remove(key);
+      result.deletedLocal++;
+    } else if (r != null) {
+      if (last != null) return;
+      final target = File(p.join(root.path, r.path.substring(1)));
+      await _download(r, target);
+      result.downloaded++;
+      await _keepBase(key, target);
     }
   }
 
