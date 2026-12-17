@@ -6,11 +6,13 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'desktop.dart';
 import 'intake.dart';
 import 'linux_desktop.dart';
 import 'mini_paths.dart';
 import 'notifications.dart';
 import 'store.dart';
+import 'sync/process_locks.dart';
 import 'today_widget.dart';
 import 'ui/alarm_view.dart';
 import 'ui/mini_calendar.dart';
@@ -21,11 +23,18 @@ import 'i18n.dart';
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (args.contains('--widget')) useMainAppPaths();
+  final widget = args.contains('--widget');
+  if (widget) useMainAppPaths();
+  if (!widget && Desktop.hasMiniCalendar) {
+    // Dem Mini-Kalender zeigen, dass die große App läuft (dann gleicht nur sie ab), und einen
+    // gerade laufenden Abgleich des Mini-Kalenders abwarten, bevor Einstellungen und Daten gelesen werden.
+    await ProcessLocks.holdMainApp();
+    await ProcessLocks.waitForWidgetSync();
+  }
   await I18n.load((await SharedPreferences.getInstance()).getString('language'));
   Intl.defaultLocale = I18n.locale;
   await initializeDateFormatting(I18n.locale);
-  if (args.contains('--widget')) {
+  if (widget) {
     // Kleiner Kalender für den Linux-Desktop (eigenes Fenster, siehe ui/mini_calendar.dart).
     final store = AppStore();
     await store.init(widgetMode: true);

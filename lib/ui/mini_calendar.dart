@@ -12,7 +12,7 @@ import 'theme.dart';
 import '../i18n.dart';
 
 /// Kleiner Kalender für den Linux-Desktop: Monatsübersicht und die nächsten Termine.
-/// Läuft als eigenes Fenster (`ideenablage --widget`) und liest nur; Änderungen macht die große App.
+/// Läuft als eigenes Fenster (`ideenablage --widget`). Ändert selbst nichts; ist die große App zu, gleicht er aber mit Dropbox ab.
 class MiniCalendarApp extends StatelessWidget {
   const MiniCalendarApp({super.key, required this.store});
   final AppStore store;
@@ -57,6 +57,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
   late DateTime today;
   Timer? _reloadTimer;
   Timer? _feedTimer;
+  Timer? _syncTimer;
   bool pinned = false;
   bool autostart = false;
 
@@ -72,8 +73,13 @@ class _MiniCalendarState extends State<MiniCalendar> {
     _reloadTimer = Timer.periodic(const Duration(seconds: 30), (_) => _check());
     // Zusätzlich sofort reagieren, sobald die große App die Datei anfasst (nicht erst nach bis zu 30 s).
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _watchStamp();
+      if (!mounted) return;
+      _watchStamp();
+      // Ist die große App zu (z. B. nach dem Anmelden startet nur der Mini-Kalender), holt er
+      // neue Stände anderer Geräte selbst aus Dropbox: gleich nach dem Start und dann alle 15 Minuten.
+      _syncAlone();
     });
+    _syncTimer = Timer.periodic(const Duration(minutes: 15), (_) => _syncAlone());
     // Abonnierte Kalender (z. B. Google) selbst auffrischen, aber nur wenn die große App das nicht
     // in der letzten halben Stunde getan hat.
     _feedTimer = Timer.periodic(const Duration(minutes: 10),
@@ -103,7 +109,13 @@ class _MiniCalendarState extends State<MiniCalendar> {
     _watchDebounce?.cancel();
     _reloadTimer?.cancel();
     _feedTimer?.cancel();
+    _syncTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _syncAlone() async {
+    if (!mounted) return;
+    await AppScope.of(context).syncFromWidget();
   }
 
   void _setToday({bool jump = false}) {

@@ -24,6 +24,7 @@ import 'holidays.dart';
 import 'ics.dart';
 import 'models.dart';
 import 'storyboard_model.dart';
+import 'sync/process_locks.dart';
 import 'sync/sync_service.dart';
 import 'i18n.dart';
 
@@ -231,8 +232,32 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Läuft als Mini-Kalender auf dem Desktop: nur lesen, kein Dropbox-Abgleich (das macht die große App).
+  /// Läuft als Mini-Kalender auf dem Desktop: schreibt selbst nichts. Abgleichen tut er nur, solange
+  /// die große App zu ist (siehe [syncFromWidget]).
   bool widgetMode = false;
+
+  /// Mini-Kalender: mit Dropbox abgleichen, aber nur wenn die große App nicht läuft (z. B. direkt nach
+  /// dem Anmelden, wenn nur der Mini-Kalender automatisch startet). Sonst gleicht die große App ab und
+  /// der Mini-Kalender liest ihre Änderungen wie bisher ein.
+  Future<bool> syncFromWidget() async {
+    if (!widgetMode) return false;
+    final lock = await ProcessLocks.tryLock(ProcessLocks.syncLock);
+    if (lock == null) return false;
+    try {
+      if (await ProcessLocks.mainAppRunning()) return false;
+      // Einstellungen und Schlüssel frisch lesen: Die große App kann sie geändert haben, und alte
+      // Werte dürfen beim Speichern (z. B. Zeitpunkt des Abgleichs) nichts überschreiben.
+      await prefs.reload();
+      if (!sync.connected || !sync.autoSync) return false;
+      await sync.reloadKey();
+      return await sync.sync();
+    } catch (e) {
+      debugPrint('Abgleich im Mini-Kalender fehlgeschlagen: $e');
+      return false;
+    } finally {
+      await ProcessLocks.release(lock);
+    }
+  }
 
   bool _initDone = false;
 

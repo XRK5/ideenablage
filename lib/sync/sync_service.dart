@@ -355,6 +355,12 @@ class SyncService extends ChangeNotifier {
   Future<File> _keyFile() async =>
       File(p.join((await getApplicationSupportDirectory()).path, 'crypt_key.json'));
 
+  /// Schlüssel neu von der Platte lesen (Mini-Kalender: die große App kann ihn inzwischen geändert haben).
+  Future<void> reloadKey() {
+    _key = null;
+    return _keyReady = _loadKey();
+  }
+
   Future<void> _loadKey() async {
     try {
       final f = await _keyFile();
