@@ -14,14 +14,15 @@ import '../i18n.dart';
 /// Kleiner Kalender für den Linux-Desktop: Monatsübersicht und die nächsten Termine.
 /// Läuft als eigenes Fenster (`ideenablage --widget`). Ändert selbst nichts; ist die große App zu, gleicht er aber mit Dropbox ab.
 class MiniCalendarApp extends StatelessWidget {
-  const MiniCalendarApp({super.key, required this.store});
+  const MiniCalendarApp({super.key, required this.store, required this.reminders});
   final AppStore store;
+  final Reminders reminders;
 
   @override
   Widget build(BuildContext context) {
     return AppScope(
       store: store,
-      reminders: Reminders(store),
+      reminders: reminders,
       child: ValueListenableBuilder(
         valueListenable: store.themeModeNotifier,
         builder: (context, _, _) => MaterialApp(

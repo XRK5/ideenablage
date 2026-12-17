@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
 import 'package:intl/date_symbol_data_local.dart';
@@ -16,6 +17,7 @@ import 'sync/process_locks.dart';
 import 'today_widget.dart';
 import 'ui/alarm_view.dart';
 import 'ui/mini_calendar.dart';
+import 'ui/missing_folder_page.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 import 'ui/update_ui.dart';
@@ -38,7 +40,10 @@ Future<void> main(List<String> args) async {
     // Kleiner Kalender für den Linux-Desktop (eigenes Fenster, siehe ui/mini_calendar.dart).
     final store = AppStore();
     await store.init(widgetMode: true);
-    runApp(MiniCalendarApp(store: store));
+    // Linux: Erinnerungen zeigt der Mini-Kalender, solange die große App zu ist (Windows plant sie im System).
+    final reminders = Reminders(store);
+    if (Platform.isLinux) await reminders.init();
+    runApp(MiniCalendarApp(store: store, reminders: reminders));
     return;
   }
   final store = AppStore();
@@ -123,7 +128,12 @@ class App extends StatelessWidget {
           supportedLocales: supportedAppLocales,
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
           navigatorKey: navigatorKey,
-          home: AlarmListener(reminders: reminders, child: const Shell()),
+          // Fehlt der Datenordner, erst fragen (suchen oder neu anlegen), dann die App zeigen.
+          home: ValueListenableBuilder(
+            valueListenable: store.dataFolderMissing,
+            builder: (context, missing, _) =>
+                missing ? const MissingFolderPage() : AlarmListener(reminders: reminders, child: const Shell()),
+          ),
         ),
       ),
     );

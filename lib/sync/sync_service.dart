@@ -200,7 +200,11 @@ class SyncService extends ChangeNotifier {
   /// [reloadAlways]: danach auf jeden Fall neu von der Platte lesen (Knopf „Synchronisieren“), auch
   /// wenn nichts heruntergeladen wurde. So erscheinen auch Dateien, die schon da, aber nicht geladen sind.
   Future<bool> sync({bool reloadAlways = false}) async {
-    if (!connected || store.swappingData || _cryptBusy) return false;
+    // Ohne Kennung des Datenordners (oder solange er fehlt) nie abgleichen: Sonst könnte ein leerer
+    // Ordner als „alles gelöscht“ gelten.
+    if (!connected || store.swappingData || _cryptBusy || store.folderId == null || store.dataFolderMissing.value) {
+      return false;
+    }
     // Läuft schon ein Abgleich, erst abwarten und danach neu abgleichen: Was das andere Gerät
     // inzwischen hochgeladen hat, soll auch ankommen (früher kam sofort die alte Meldung zurück).
     final running = _running;
@@ -244,6 +248,7 @@ class SyncService extends ChangeNotifier {
 
   Future<bool> _sync({bool reloadAlways = false}) async {
     await _keyReady;
+    if (store.folderId == null || store.dataFolderMissing.value) return false;
     if (store.formatTooNew) {
       lastError = tr('Daten von einer neueren App-Version. Bitte App aktualisieren, dann wird wieder abgeglichen.');
       notifyListeners();
@@ -274,6 +279,10 @@ class SyncService extends ChangeNotifier {
         stateFile: await _stateFile(),
         remote: remote,
         codec: key == null ? null : CryptoCodec(key.master, key.keyId, tempDir: Directory(p.join(store.cacheDir.path, 'sync'))),
+        folderId: store.folderId,
+        adoptLegacyFolder: store.folderIdLegacy,
+        // Der Mini-Kalender holt nur neue Stände und verändert Dropbox nie.
+        downloadOnly: store.widgetMode,
       );
       final result = await engine.run(remoteList: list);
       done = result;
@@ -419,7 +428,8 @@ class SyncService extends ChangeNotifier {
       final others = list.where((r) => r.path.toLowerCase() != '/format.json');
       if (others.isEmpty) {
         // Dropbox ist leer (z. B. Ordner gelöscht): Schlüssel wieder hochladen, weiter verschlüsselt.
-        await _uploadKeyFile(remote, KeyFile.parse(key.keyFileJson));
+        // (Der Mini-Kalender verändert Dropbox nie, das macht dann die große App.)
+        if (!store.widgetMode) await _uploadKeyFile(remote, KeyFile.parse(key.keyFileJson));
       } else {
         // Auf einem anderen Gerät ausgeschaltet.
         await _dropKey();

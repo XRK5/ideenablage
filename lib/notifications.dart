@@ -11,6 +11,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'models.dart';
 import 'store.dart';
+import 'sync/process_locks.dart';
 import 'i18n.dart';
 
 /// Erinnerungen als Push-Benachrichtigung.
@@ -228,6 +229,11 @@ class Reminders {
 
   Future<void> _checkDue() async {
     final now = DateTime.now();
+    // Mini-Kalender: erinnert nur, solange die große App zu ist (sonst käme alles doppelt).
+    if (store.widgetMode && await ProcessLocks.mainAppRunning()) {
+      _lastCheck = now;
+      return;
+    }
     final lastMs = await _readLastCheck();
     // Nach längerer Pause höchstens 12 Stunden nachholen.
     var last = _lastCheck ?? (lastMs == null ? now : DateTime.fromMillisecondsSinceEpoch(lastMs));
@@ -254,12 +260,15 @@ class Reminders {
   File get _miniCheckFile => File(p.join(store.cacheDir.path, '..', 'minikalender_erinnerungen.txt'));
 
   Future<int?> _readLastCheck() async {
-    if (!store.widgetMode) return store.prefs.getInt('lastReminderCheck');
+    int? mini;
     try {
-      return int.tryParse((await _miniCheckFile.readAsString()).trim());
-    } catch (_) {
-      return null;
-    }
+      mini = int.tryParse((await _miniCheckFile.readAsString()).trim());
+    } catch (_) {}
+    if (store.widgetMode) return mini;
+    // Große App: Was der Mini-Kalender inzwischen schon gezeigt hat, nicht noch einmal zeigen.
+    final own = store.prefs.getInt('lastReminderCheck');
+    if (own == null || mini == null) return own ?? mini;
+    return own > mini ? own : mini;
   }
 
   Future<void> _writeLastCheck(int ms) async {
