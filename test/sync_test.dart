@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,12 @@ class FakeRemote implements Remote {
   final failing = <String>{};
   int downloads = 0;
 
+  /// Ab diesem Download antwortet „Dropbox“ nicht mehr (null: nie).
+  int? timeoutAfter;
+  void _maybeTimeout() {
+    if (timeoutAfter != null && downloads > timeoutAfter!) throw TimeoutException('Dropbox antwortet nicht');
+  }
+
   @override
   Future<List<int>> download(String path) async {
     downloads++;
@@ -23,6 +30,7 @@ class FakeRemote implements Remote {
   @override
   Future<void> downloadTo(String path, File target) async {
     downloads++;
+    _maybeTimeout();
     await target.writeAsBytes(files[path]!.$1);
   }
 
@@ -75,6 +83,24 @@ void main() {
 
     final r3 = await device('handy').run();
     expect(r3.nothingChanged, isTrue);
+  });
+
+  test('Abbruch mitten im Abgleich: schon Heruntergeladenes steht im Ergebnis, nächster Lauf meldet es nicht neu', () async {
+    // So kam auf dem Linux-PC „Alles aktuell“, obwohl Kategorie und Board fehlten: Die Dateien waren
+    // schon geholt, die App hatte sie wegen des Abbruchs nur nicht neu eingelesen.
+    write('pc', 'categories/c1.json', '{"id":"c1","name":"Neu"}');
+    write('pc', 'boards/b1.json', '{"id":"b1","name":"Board"}');
+    write('pc', 'entries/e1/files/gross.bin', 'x');
+    await device('pc').run();
+
+    remote.timeoutAfter = 2;
+    final linux = device('linux');
+    await expectLater(linux.run(), throwsA(isA<TimeoutException>()));
+    expect(linux.result.downloaded, 2);
+
+    remote.timeoutAfter = null;
+    final again = await device('linux').run();
+    expect(again.downloaded, 1); // nur noch die fehlende Datei
   });
 
   test('Änderung auf einer Seite wird übertragen', () async {

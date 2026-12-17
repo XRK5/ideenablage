@@ -86,6 +86,27 @@ void main() {
     expect(free.cards['3']!.top > free.cards['2']!.top, isTrue);
   });
 
+  test('Angleichen füllt einen großen Abschnitt gleichmäßig', () {
+    final size = BoardCard.ideaSize;
+    final cards = [for (var i = 0; i < 4; i++) _c('$i', 60.0 + i * 10, 60.0 + i * 5, entry: 'e$i')];
+    const area = Rect.fromLTWH(0, 0, 1200, 800);
+    final r = arrangeCards(cards, area: area);
+    expect(r.area, area); // wächst nicht
+    final rects = r.cards.values.toList();
+    for (final c in rects) {
+      expect(area.deflate(boardGrid * 2).contains(c.topLeft), isTrue);
+      expect(c.size, size);
+    }
+    // 2 x 2, Abstände gleich: links = Mitte = rechts.
+    final xs = {for (final c in rects) c.left}.toList()..sort();
+    final ys = {for (final c in rects) c.top}.toList()..sort();
+    expect(xs.length, 2);
+    expect(ys.length, 2);
+    final inner = area.deflate(boardGrid * 2);
+    final gl = xs[0] - inner.left, gm = xs[1] - xs[0] - size.width, gr = inner.right - xs[1] - size.width;
+    expect((gl - gm).abs() <= 1 && (gm - gr).abs() <= 1, isTrue);
+  });
+
   test('Ideen im selben Abschnitt', () {
     final b = Board(id: 'b', name: 'B', groups: [_g('S', 0, 0)], cards: [
       _c('a', 10, 10, entry: 'e1'),

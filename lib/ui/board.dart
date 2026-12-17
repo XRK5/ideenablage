@@ -137,7 +137,7 @@ class _BoardPageState extends State<BoardPage> {
                 ),
               ),
             ),
-          if (filter.activeCount > 0 || filter.sort != EntrySort.newest)
+          if (filter.activeCount > 0 || filter.sort != EntrySort.category)
             SliverToBoxAdapter(
               child: Padding(
                 padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, 4, narrow ? 16 : 32, 4),
@@ -146,12 +146,12 @@ class _BoardPageState extends State<BoardPage> {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (filter.sort != EntrySort.newest)
+                    if (filter.sort != EntrySort.category)
                       InputChip(
                         avatar: const Icon(Icons.sort, size: 16),
                         label: Text(filter.sort.label),
                         onPressed: () => showFilterSheet(context),
-                        onDeleted: () => store.updateFilter((f) => f.sort = EntrySort.newest),
+                        onDeleted: () => store.updateFilter((f) => f.sort = EntrySort.category),
                       ),
                     for (final t in filter.tags)
                       InputChip(
@@ -248,9 +248,16 @@ class _BoardPageState extends State<BoardPage> {
   }
 }
 
-Future<void> openEntry(BuildContext context, Entry e, {bool isNew = false}) async {
+/// Öffnet eine Idee. Mit [replace] ersetzt sie die gerade offene Idee (verknüpfte Ideen öffnen sich
+/// so nicht immer weiter verschachtelt; „Zurück“ führt dorthin, wo die erste Idee geöffnet wurde).
+Future<void> openEntry(BuildContext context, Entry e, {bool isNew = false, bool replace = false}) async {
   final store = AppScope.of(context);
-  await Navigator.of(context).push(MaterialPageRoute(builder: (_) => EntryPage(entryId: e.id, isNew: isNew)));
+  final route = MaterialPageRoute<void>(builder: (_) => EntryPage(entryId: e.id, isNew: isNew));
+  if (replace) {
+    await Navigator.of(context).pushReplacement(route);
+    return;
+  }
+  await Navigator.of(context).push(route);
   // Leere neue Einträge nicht aufheben
   final cur = store.entry(e.id);
   if (cur != null && !cur.deleted && cur.isEmpty) await store.deleteEntry(cur);

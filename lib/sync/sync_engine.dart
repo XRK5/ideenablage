@@ -221,10 +221,14 @@ class SyncEngine {
     return c.encodedHash(f, rel);
   }
 
+  /// Ergebnis des laufenden (oder abgebrochenen) Abgleichs. Bricht der Abgleich mitten drin ab
+  /// (z. B. Dropbox antwortet nicht), steht hier, was bis dahin schon heruntergeladen wurde.
+  SyncResult result = SyncResult();
+
   /// [remoteList]: schon abgerufene Dateiliste der Dropbox (sonst wird sie hier geholt).
   Future<SyncResult> run({List<RemoteFile>? remoteList}) async {
+    final result = this.result = SyncResult();
     await _loadState();
-    final result = SyncResult();
     _skip.clear();
     final local = await _listLocal()
       ..remove(keyFileName);

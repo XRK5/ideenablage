@@ -365,7 +365,7 @@ class _LinksCard extends StatelessWidget {
                     leading: Icon(Icons.link, color: _catColor(context, l)),
                     title: Text(l.title.isEmpty ? tr('Ohne Titel') : l.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(store.category(l.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
-                    onTap: () => openEntry(context, l),
+                    onTap: () => openEntry(context, l, replace: true),
                     trailing: IconButton(
                       tooltip: tr('Verknüpfung entfernen'),
                       icon: const Icon(Icons.close, size: 18),
@@ -386,7 +386,7 @@ class _LinksCard extends StatelessWidget {
                     leading: Icon(Icons.crop_free, color: _catColor(context, l)),
                     title: Text(l.title.isEmpty ? tr('Ohne Titel') : l.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(tr('Im selben Abschnitt: {0}', {'0': where}), overflow: TextOverflow.ellipsis),
-                    onTap: () => openEntry(context, l),
+                    onTap: () => openEntry(context, l, replace: true),
                   ),
                 ),
               ),

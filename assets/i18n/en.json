@@ -750,5 +750,14 @@
   "Als Wecker": "As alarm",
   "Handy: klingelt wie ein Wecker, bis du reagierst.": "Phone: rings like an alarm until you respond.",
   "Nur ausschalten": "Just turn off",
-  "Im selben Abschnitt: {0}": "In the same section: {0}"
+  "Im selben Abschnitt: {0}": "In the same section: {0}",
+  "Qualität beim Bewegen": "Quality while moving",
+  "Beim Verschieben und Zoomen wird ein Bild des Boards bewegt. Schärfer braucht mehr Leistung.": "While panning and zooming, a picture of the board is moved. Sharper needs more power.",
+  "Schnell": "Fast",
+  "Normal": "Normal",
+  "Scharf": "Sharp",
+  "Änderungen werden beim Verlassen gespeichert (Strg+S speichert sofort).": "Changes are saved when you leave (Ctrl+S saves now).",
+  "Änderungen werden beim Verlassen verworfen.": "Changes are discarded when you leave.",
+  "Schaltet sich bei der ersten Änderung ein. Aus = beim Verlassen verwerfen.": "Turns on with the first change. Off = discard when leaving.",
+  "Verwerfen": "Discard"
 }

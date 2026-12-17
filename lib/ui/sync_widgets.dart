@@ -28,7 +28,7 @@ Future<void> runSync(BuildContext context, VoidCallback openSettings) async {
     openSettings();
     return;
   }
-  await sync.sync();
+  await sync.sync(reloadAlways: true);
   if (!context.mounted) return;
   if (sync.needsPassword) openSettings();
   final msg = sync.lastError ?? sync.lastResult ?? tr('Fertig');

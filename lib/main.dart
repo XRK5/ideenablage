@@ -55,6 +55,7 @@ Future<void> main(List<String> args) async {
     },
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
+      await store.discardHeldBoards();
       await store.commitBoards();
       await reminders.reschedule();
       return AppExitResponse.exit;

@@ -80,6 +80,23 @@ class SettingsPage extends StatelessWidget {
                 ),
               ]),
               section(tr('Feiertage'), [const _HolidaySettings()]),
+              section(tr('Storyboard'), [
+                Text(tr('Qualität beim Bewegen'), style: TextStyle(fontSize: 14, color: p.ink)),
+                const SizedBox(height: 4),
+                Text(tr('Beim Verschieben und Zoomen wird ein Bild des Boards bewegt. Schärfer braucht mehr Leistung.'),
+                    style: TextStyle(fontSize: 13, color: p.muted)),
+                const SizedBox(height: 8),
+                SegmentedButton<BoardQuality>(
+                  showSelectedIcon: false,
+                  segments: [
+                    ButtonSegment(value: BoardQuality.fast, label: Text(tr('Schnell'))),
+                    ButtonSegment(value: BoardQuality.normal, label: Text(tr('Normal'))),
+                    ButtonSegment(value: BoardQuality.sharp, label: Text(tr('Scharf'))),
+                  ],
+                  selected: {store.boardQuality},
+                  onSelectionChanged: (s) => store.boardQuality = s.first,
+                ),
+              ]),
               section(tr('Abonnierte Kalender'), [
                 Text(
                   tr('Z. B. Google Kalender (nur lesen): am PC unter Einstellungen → dein Kalender → „Geheime Adresse im iCal-Format“ kopieren.'),

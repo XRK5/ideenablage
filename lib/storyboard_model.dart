@@ -407,6 +407,10 @@ double distanceToSegment(Offset p, Offset a, Offset b) {
   var cols = rows.map((r) => r.length).reduce(math.max);
   const pad = boardGrid * 2;
   if (area != null) {
+    final even = _spreadInArea(ordered, size, area.deflate(pad), gap);
+    if (even != null) return (cards: even, area: area);
+  }
+  if (area != null) {
     final fit = ((area.width - 2 * pad + gap) / (size.width + gap)).floor();
     if (fit >= 1) cols = math.min(cols, fit);
   }
@@ -426,6 +430,37 @@ double distanceToSegment(Offset p, Offset a, Offset b) {
     grown = Rect.fromLTWH(area.left, area.top, math.max(area.width, needW), math.max(area.height, needH));
   }
   return (cards: out, area: grown);
+}
+
+/// Verteilt die Karten (gleiche [size]) gleichmäßig über [inner]: so viele Spalten und Zeilen, dass
+/// die Abstände möglichst groß und gleich sind. Null, wenn sie mit [gap] Mindestabstand nicht hineinpassen.
+Map<String, Rect>? _spreadInArea(List<BoardCard> ordered, Size size, Rect inner, double gap) {
+  final n = ordered.length;
+  ({int cols, int rows, double gx, double gy, double score})? best;
+  for (var cols = 1; cols <= n; cols++) {
+    final rows = (n / cols).ceil();
+    if ((rows - 1) * cols >= n) continue; // Spaltenzahl ergibt leere Zeile
+    final gx = (inner.width - cols * size.width) / (cols + 1);
+    final gy = (inner.height - rows * size.height) / (rows + 1);
+    if (cols > 1 && gx < gap / 2 || rows > 1 && gy < gap / 2) continue;
+    if (gx < 0 || gy < 0) continue;
+    // Bevorzugt: Abstände waagerecht und senkrecht möglichst ähnlich (füllt die Fläche gleichmäßig)
+    // und möglichst volle Zeilen (4 Karten lieber 2 × 2 als 3 + 1).
+    final score = (gx - gy).abs() + (cols * rows - n) * (size.width + size.height) / 2;
+    if (best == null || score < best.score) best = (cols: cols, rows: rows, gx: gx, gy: gy, score: score);
+  }
+  if (best == null) return null;
+  final out = <String, Rect>{};
+  for (final (i, c) in ordered.indexed) {
+    final col = i % best.cols, row = i ~/ best.cols;
+    // Letzte, nicht volle Zeile mittig unter den anderen.
+    final inRow = row == best.rows - 1 ? n - row * best.cols : best.cols;
+    final gx = (inner.width - inRow * size.width) / (inRow + 1);
+    final x = inner.left + gx + col * (size.width + gx);
+    final y = inner.top + best.gy + row * (size.height + best.gy);
+    out[c.id] = Rect.fromLTWH(x.roundToDouble(), y.roundToDouble(), size.width, size.height);
+  }
+  return out;
 }
 
 // ---- Vorlagen ----
