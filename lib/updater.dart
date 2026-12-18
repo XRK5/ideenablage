@@ -5,9 +5,11 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:path/path.dart' as p;
 
 import 'app_info.dart';
+import 'github_roots.dart';
 
 /// Wie diese Installation aktualisiert wird.
 enum UpdateKind {
@@ -78,6 +80,22 @@ class Updater {
     return UpdateKind.none;
   }
 
+  /// HTTP-Verbindung zu GitHub. Unter Windows mit eigenen Stammzertifikaten,
+  /// weil Windows sie Dart nicht immer bereitstellt („Keine Verbindung zu GitHub“).
+  static http.Client newClient() {
+    if (kIsWeb || !Platform.isWindows) return http.Client();
+    final ctx = SecurityContext(withTrustedRoots: true);
+    // Einzeln hinzufügen: ist eines schon vorhanden, bleiben die anderen trotzdem drin.
+    for (final m in RegExp(r'-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----').allMatches(githubRootCertificates)) {
+      try {
+        ctx.setTrustedCertificatesBytes(utf8.encode(m.group(0)!));
+      } catch (e) {
+        debugPrint('GitHub-Zertifikat übersprungen: $e');
+      }
+    }
+    return IOClient(HttpClient(context: ctx));
+  }
+
   static String? assetFor(UpdateKind k) => switch (k) {
         UpdateKind.appImage => appImageAsset,
         UpdateKind.windows => windowsAsset,
@@ -124,7 +142,7 @@ class Updater {
 
   /// Fragt GitHub nach dem neuesten Release (zum Testen umlenkbar mit `IDEENABLAGE_UPDATE_FEED=adresse`). `null` = nichts Neues (oder keine Verbindung, wenn [quiet]).
   static Future<UpdateInfo?> check({http.Client? client, bool quiet = true}) async {
-    final c = client ?? http.Client();
+    final c = client ?? newClient();
     try {
       final r = await c.get(
         Uri.parse(Platform.environment['IDEENABLAGE_UPDATE_FEED'] ?? 'https://api.github.com/repos/$repo/releases/latest'),
@@ -146,7 +164,7 @@ class Updater {
     final url = info.downloadUrl;
     if (url == null) throw const UpdateException('Keine passende Datei im Release.');
     final part = File('${target.path}.part');
-    final client = http.Client();
+    final client = newClient();
     IOSink? sink;
     try {
       final res = await client.send(http.Request('GET', Uri.parse(url))).timeout(const Duration(seconds: 30));
