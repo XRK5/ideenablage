@@ -876,6 +876,31 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _redraw();
   }
 
+  // ---- Touchpad-Gesten (zwei Finger) ----
+  double _padZoom0 = 1;
+  Offset _padAnchor = Offset.zero;
+
+  void _padStart(PointerPanZoomStartEvent e) {
+    _padZoom0 = zoom;
+    _padAnchor = _toCanvas(e.localPosition);
+    if (!_fast) _beginFast();
+    _wheelEnd?.cancel();
+  }
+
+  void _padUpdate(PointerPanZoomUpdateEvent e) {
+    // Zoomen um die Stelle unter dem Mauszeiger, dabei mitschieben (ohne Zoom: nur schieben).
+    zoom = (_padZoom0 * e.scale).clamp(0.25, 2.5).toDouble();
+    pan = e.localPosition + e.pan - _padAnchor * zoom;
+    _checkSnap();
+    _redraw();
+  }
+
+  void _padEnd(PointerPanZoomEndEvent e) {
+    if (drag == null && pointers.length < 2) _endFast();
+    _checkSnap();
+    _redraw();
+  }
+
   void _zoomBy(double f) => setState(() {
     final c = Offset(canvasSize.width / 2, canvasSize.height / 2);
     final anchor = _toCanvas(c);
@@ -1898,6 +1923,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     onPointerUp: (e) => _up(e, b),
                     onPointerCancel: (e) => _up(e, b),
                     onPointerSignal: _wheel,
+                    // Touchpad (vor allem Windows): zwei Finger auseinander/zusammen = zoomen, zwei Finger schieben = verschieben.
+                    onPointerPanZoomStart: _padStart,
+                    onPointerPanZoomUpdate: _padUpdate,
+                    onPointerPanZoomEnd: _padEnd,
                     child: MouseRegion(
                       cursor: connect ? SystemMouseCursors.precise : SystemMouseCursors.basic,
                       child: Stack(
