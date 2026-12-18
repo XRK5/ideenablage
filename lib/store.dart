@@ -439,10 +439,15 @@ class AppStore extends ChangeNotifier {
     if (await d.exists()) yield* d.list();
   }
 
+  /// Wie oft die Daten schon von der Platte gelesen wurden (die Hintergrundprüfung erkennt daran,
+  /// ob ihr Abgleich etwas geholt hat).
+  int loadCount = 0;
+
   /// Liest alle Daten neu von der Platte (z. B. nach dem Sync).
   /// Erst alles einlesen, dann auf einmal austauschen: so sieht die Oberfläche nie halb leere Daten
   /// (vorher flackerte der Mini-Kalender beim Aktualisieren).
   Future<void> reload() async {
+    loadCount++;
     final categories = <String, IdeaCategory>{};
     final entries = <String, Entry>{};
     final events = <String, CalEvent>{};

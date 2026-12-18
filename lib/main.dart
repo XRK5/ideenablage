@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'background_check.dart';
 import 'desktop.dart';
 import 'intake.dart';
 import 'linux_desktop.dart';
@@ -46,21 +47,43 @@ Future<void> main(List<String> args) async {
     runApp(MiniCalendarApp(store: store, reminders: reminders));
     return;
   }
+  // Handy: läuft gerade die Hintergrundprüfung, kurz abwarten (nicht beide gleichzeitig im Datenordner).
+  await BackgroundCheck.waitIfRunning(await SharedPreferences.getInstance());
   final store = AppStore();
   await store.init();
+  var loadedAt = DateTime.now().millisecondsSinceEpoch;
+  await BackgroundCheck.markActive(store.prefs);
   final reminders = Reminders(store);
   await reminders.init();
+  // Handy: alle 15 Minuten auch bei geschlossener App neue Stände holen und Erinnerungen neu planen.
+  unawaited(BackgroundCheck.register());
+  if (BackgroundCheck.supported) {
+    // Solange die App offen ist, bleibt die Hintergrundprüfung still.
+    Timer.periodic(const Duration(minutes: 4), (_) {
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) BackgroundCheck.markActive(store.prefs);
+    });
+  }
   runApp(App(store: store, reminders: reminders));
   _lifecycle = AppLifecycleListener(
     // App verschwindet (Handy: in den Hintergrund): offenes Storyboard speichern, Vorgemerktes noch abgleichen.
     onHide: () async {
+      unawaited(BackgroundCheck.markActive(store.prefs));
       await store.commitBoards();
       // Gerade geänderte Erinnerungen sofort planen (nicht erst nach 2 s, dann ist die App evtl. schon zu).
       await reminders.reschedule();
       store.sync.appPaused();
     },
     // Zurück in der App: abonnierte Kalender auffrischen, wenn sie älter als 30 Minuten sind.
-    onShow: () {
+    onShow: () async {
+      if (BackgroundCheck.supported) {
+        await BackgroundCheck.markActive(store.prefs);
+        // Hat die Hintergrundprüfung inzwischen etwas geholt? Dann neu einlesen.
+        await BackgroundCheck.waitIfRunning(store.prefs);
+        if (BackgroundCheck.changedSince(store.prefs, loadedAt)) {
+          loadedAt = DateTime.now().millisecondsSinceEpoch;
+          await store.reload();
+        }
+      }
       store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
       // Zurück in der App: Änderungen anderer Geräte holen, damit hier nicht am alten Stand weitergearbeitet wird.
       store.sync.pullIfStale();

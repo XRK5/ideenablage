@@ -54,6 +54,7 @@ dependencies:
   url_launcher: ^6.3.3
   archive: ^4.7.1
   pointycastle: ^4.0.0
+  workmanager: ^0.10.10
 
 dev_dependencies:
   flutter_test:
