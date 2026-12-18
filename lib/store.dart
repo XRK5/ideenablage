@@ -1035,6 +1035,73 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Kennung eines aus einer .ics-Datei übernommenen Termins (UID, bei Serien UID + Tag).
+  static const icsKeyField = 'icsKey';
+
+  /// Wie viele der Termine aus einer .ics-Datei gibt es hier schon (früher importiert)?
+  int alreadyImported(List<IcsEvent> list) {
+    final have = {for (final ev in _events.values) if (!ev.deleted && ev.extra[icsKeyField] is String) ev.extra[icsKeyField]};
+    return list.where((x) => have.contains(x.key)).length;
+  }
+
+  /// Übernimmt Termine aus einer .ics-Datei als eigene Termine (werden abgeglichen, können erinnern).
+  /// Schon früher importierte (gleiche Kennung) werden nur aktualisiert, nicht doppelt angelegt;
+  /// Haken und Verknüpfungen bleiben dabei erhalten. Gibt (neu, aktualisiert) zurück.
+  Future<(int, int)> importIcsEvents(List<IcsEvent> list, {int? reminderMinutes}) async {
+    final byKey = <String, CalEvent>{
+      for (final ev in _events.values)
+        if (!ev.deleted && ev.extra[icsKeyField] is String) ev.extra[icsKeyField] as String: ev,
+    };
+    var added = 0, updated = 0;
+    for (final x in list) {
+      // Ganztägig: In iCal ist das Ende der Tag danach, hier der letzte Tag selbst.
+      DateTime? end = x.end;
+      if (x.allDay && end != null) {
+        final last = DateTime(end.year, end.month, end.day).subtract(const Duration(days: 1));
+        end = last.isAfter(DateTime(x.start.year, x.start.month, x.start.day)) ? last : null;
+      } else if (end != null && !end.isAfter(x.start)) {
+        end = null;
+      }
+      final have = byKey[x.key];
+      if (have != null) {
+        if (have.title == x.title && have.start == x.start && have.end == end && have.allDay == x.allDay &&
+            have.location == x.location) {
+          continue;
+        }
+        have
+          ..title = x.title
+          ..start = x.start
+          ..end = end
+          ..allDay = x.allDay
+          ..location = x.location;
+        have.updatedAt = DateTime.now();
+        await _writeJson(p.join(root.path, 'events', '${have.id}.json'), have.toJson());
+        updated++;
+        continue;
+      }
+      final ev = CalEvent(
+        id: _uuid.v4(),
+        title: x.title,
+        start: x.start,
+        end: end,
+        allDay: x.allDay,
+        location: x.location,
+        note: x.description,
+        reminderMinutes: reminderMinutes,
+        extra: {icsKeyField: x.key},
+      );
+      _events[ev.id] = ev;
+      byKey[x.key] = ev;
+      await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
+      added++;
+    }
+    if (added + updated > 0) {
+      _changed();
+      notifyListeners();
+    }
+    return (added, updated);
+  }
+
   Future<void> deleteEvent(CalEvent ev) async {
     ev.deleted = true;
     ev.entryIds = [];
