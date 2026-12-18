@@ -328,6 +328,7 @@ class AppStore extends ChangeNotifier {
       await Directory(p.join(root.path, d)).create(recursive: true);
     }
     if (widgetMode) await _readFolderId();
+    if (!widgetMode) await repairAttachmentNames(root);
     await reload();
     if (!widgetMode) await restoreBoardRecovery();
     if (_categories.isEmpty && !widgetMode) {
@@ -464,7 +465,12 @@ class AppStore extends ChangeNotifier {
       if (e == null) continue;
       final filesDir = Directory(p.join(d.path, 'files'));
       if (await filesDir.exists()) {
-        e.files = await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()
+        e.files = await filesDir
+            .list()
+            .where((f) => f is File)
+            .map((f) => p.basename(f.path))
+            .where((n) => !isUnsyncedName(n))
+            .toList()
           ..sort();
       }
       entries[e.id] = e;
@@ -897,6 +903,68 @@ class AppStore extends ChangeNotifier {
     if (name.startsWith('.')) name = '_${name.substring(1)}';
     if (name.toLowerCase().endsWith('.tmp')) name = '${name.substring(0, name.length - 4)}_tmp';
     return name;
+  }
+
+  /// Dateinamen, die der Abgleich nie überträgt (Zwischendateien, versteckte Dateien): nicht als Anhang zeigen.
+  static bool isUnsyncedName(String name) => name.startsWith('.') || name.toLowerCase().endsWith('.tmp');
+
+  /// Repariert Anhänge aus älteren Versionen, die nicht abgeglichen werden konnten:
+  /// - Namen, die sich nur in Groß-/Kleinschreibung unterscheiden (Dropbox und Windows kennen den
+  ///   Unterschied nicht): die weiteren bekommen „ (2)“ usw.
+  /// - „.xyz“ (versteckt) wird „_xyz“, „notiz.tmp“ wird „notiz_tmp“.
+  /// - Liegengebliebene Zwischendateien eines abgebrochenen Abgleichs („bild.jpg.tmp“, älter als ein Tag) weg.
+  /// Gibt die Zahl der geänderten Dateien zurück.
+  static Future<int> repairAttachmentNames(Directory root) async {
+    var changed = 0;
+    final entriesDir = Directory(p.join(root.path, 'entries'));
+    if (!await entriesDir.exists()) return 0;
+    final old = DateTime.now().subtract(const Duration(days: 1));
+    await for (final d in entriesDir.list()) {
+      if (d is! Directory) continue;
+      final dir = Directory(p.join(d.path, 'files'));
+      if (!await dir.exists()) continue;
+      final files = await dir.list().where((f) => f is File).cast<File>().toList();
+      files.sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+      final taken = <String>{};
+      final toFix = <File>[];
+      for (final f in files) {
+        final name = p.basename(f.path);
+        if (isUnsyncedName(name)) {
+          toFix.add(f);
+        } else if (!taken.add(name.toLowerCase())) {
+          toFix.add(f);
+        }
+      }
+      for (final f in toFix) {
+        final name = p.basename(f.path);
+        try {
+          if (name.toLowerCase().endsWith('.tmp')) {
+            // Gerade in Arbeit (Abgleich läuft)? Dann nicht anfassen.
+            if ((await f.stat()).modified.isAfter(old)) continue;
+            final stem = name.substring(0, name.length - 4);
+            // Zwischendatei des Abgleichs: „bild.jpg.tmp“, „bild.jpg.r.tmp“ usw.
+            if (p.extension(stem).isNotEmpty && !name.startsWith('.')) {
+              await f.delete();
+              changed++;
+              continue;
+            }
+          }
+          var target = safeAttachmentName(name);
+          final base = p.basenameWithoutExtension(target);
+          final ext = p.extension(target);
+          var i = 2;
+          while (taken.contains(target.toLowerCase())) {
+            target = '$base ($i)$ext';
+            i++;
+          }
+          taken.add(target.toLowerCase());
+          // Unter Windows/macOS ist „Bild.png“ → „bild (2).png“ ein echtes Umbenennen, kein Überschreiben.
+          await f.rename(p.join(dir.path, target));
+          changed++;
+        } catch (_) {}
+      }
+    }
+    return changed;
   }
 
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
@@ -1341,7 +1409,7 @@ class AppStore extends ChangeNotifier {
         e.categoryId = catMap[e.categoryId] ?? (category(e.categoryId)?.id ?? quickNoteCategoryId);
         final filesDir = Directory(p.join(target.path, 'files'));
         e.files = await filesDir.exists()
-            ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()..sort())
+            ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).where((n) => !isUnsyncedName(n)).toList()..sort())
             : [];
         await saveEntry(e);
       }
