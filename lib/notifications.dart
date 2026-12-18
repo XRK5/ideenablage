@@ -78,7 +78,34 @@ class Reminders {
   /// Plant das System die Erinnerungen (auch bei geschlossener App)?
   bool _systemPlans = false;
 
+  /// Handy, Hintergrundprüfung (App zu): nur die Erinnerungen nach dem neuesten Stand neu planen.
+  Future<void> initBackground() async {
+    await _initPlugin(askPermission: false);
+    _systemPlans = _ready && Platform.isAndroid;
+    await reschedule();
+  }
+
   Future<void> init() async {
+    await _initPlugin(askPermission: true);
+    _systemPlans = _ready && (Platform.isAndroid || Platform.isWindows);
+    store.addListener(_scheduleSoon);
+    await reschedule();
+    if (_ready && Platform.isAndroid) {
+      // App über „Schlummern“/„Erledigt“ am Wecker gestartet?
+      try {
+        final launch = await _plugin.getNotificationAppLaunchDetails();
+        final r = launch?.notificationResponse;
+        if (launch?.didNotificationLaunchApp == true && r != null) await _onResponse(r);
+      } catch (_) {}
+      await checkRingingAlarm();
+    }
+    if (!_systemPlans) {
+      _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDue());
+      _checkDue();
+    }
+  }
+
+  Future<void> _initPlugin({required bool askPermission}) async {
     try {
       tzdata.initializeTimeZones();
       try {
@@ -97,7 +124,7 @@ class Reminders {
             ),
           ) ??
           false;
-      if (Platform.isAndroid) {
+      if (askPermission && Platform.isAndroid) {
         await _plugin
             .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
             ?.requestNotificationsPermission();
@@ -105,22 +132,6 @@ class Reminders {
     } catch (e) {
       debugPrint('Benachrichtigungen nicht verfügbar: $e');
       _ready = false;
-    }
-    _systemPlans = _ready && (Platform.isAndroid || Platform.isWindows);
-    store.addListener(_scheduleSoon);
-    await reschedule();
-    if (_ready && Platform.isAndroid) {
-      // App über „Schlummern“/„Erledigt“ am Wecker gestartet?
-      try {
-        final launch = await _plugin.getNotificationAppLaunchDetails();
-        final r = launch?.notificationResponse;
-        if (launch?.didNotificationLaunchApp == true && r != null) await _onResponse(r);
-      } catch (_) {}
-      await checkRingingAlarm();
-    }
-    if (!_systemPlans) {
-      _timer = Timer.periodic(const Duration(seconds: 30), (_) => _checkDue());
-      _checkDue();
     }
   }
 
@@ -163,7 +174,11 @@ class Reminders {
     }
     // Geschlummerte Wecker.
     if (alarms) {
+      final byId = {for (final ev in store.events) ev.id: ev};
       for (final (at, info) in _snoozes()) {
+        // Termin inzwischen abgehakt (auch auf einem anderen Gerät), gelöscht oder ohne Wecker: nicht mehr klingeln.
+        final ev = byId[info.eventId];
+        if (ev == null || !ev.alarm || ev.isDoneOn(info.start)) continue;
         if (at.isAfter(now.subtract(const Duration(hours: 1)))) {
           list.add((at, info.title, tr('Geschlummert'), info.payload));
         }
@@ -348,6 +363,7 @@ class Reminders {
       case 'done':
         await finishAlarm(info, done: true, notificationId: r.id);
       default:
+        if (await _stopIfDone(info, r.id)) return;
         alarmRinging.value = info.withId(r.id);
     }
   }
@@ -359,11 +375,23 @@ class Reminders {
       for (final n in await _plugin.getActiveNotifications()) {
         final info = AlarmInfo.parse(n.payload);
         if (info != null) {
+          if (await _stopIfDone(info, n.id)) continue;
           alarmRinging.value = info.withId(n.id);
           return;
         }
       }
     } catch (_) {}
+  }
+
+  /// Termin inzwischen abgehakt (z. B. auf einem anderen Gerät) oder gelöscht: Wecker still beenden.
+  Future<bool> _stopIfDone(AlarmInfo info, int? notificationId) async {
+    // Ohne geladene Termine (z. B. Datenordner fehlt) nichts entscheiden.
+    if (store.events.isEmpty) return false;
+    final ev = store.events.where((e) => e.id == info.eventId).firstOrNull;
+    if (ev != null && !ev.isDoneOn(info.start)) return false;
+    await _stopRinging(notificationId);
+    _removeSnooze(info);
+    return true;
   }
 
   /// Wecker aus: Benachrichtigung weg, auf Wunsch den Termin (an dem Tag) abhaken.

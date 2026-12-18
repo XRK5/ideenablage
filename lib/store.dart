@@ -328,6 +328,7 @@ class AppStore extends ChangeNotifier {
       await Directory(p.join(root.path, d)).create(recursive: true);
     }
     if (widgetMode) await _readFolderId();
+    if (!widgetMode) await repairAttachmentNames(root);
     await reload();
     if (!widgetMode) await restoreBoardRecovery();
     if (_categories.isEmpty && !widgetMode) {
@@ -439,10 +440,15 @@ class AppStore extends ChangeNotifier {
     if (await d.exists()) yield* d.list();
   }
 
+  /// Wie oft die Daten schon von der Platte gelesen wurden (die Hintergrundprüfung erkennt daran,
+  /// ob ihr Abgleich etwas geholt hat).
+  int loadCount = 0;
+
   /// Liest alle Daten neu von der Platte (z. B. nach dem Sync).
   /// Erst alles einlesen, dann auf einmal austauschen: so sieht die Oberfläche nie halb leere Daten
   /// (vorher flackerte der Mini-Kalender beim Aktualisieren).
   Future<void> reload() async {
+    loadCount++;
     final categories = <String, IdeaCategory>{};
     final entries = <String, Entry>{};
     final events = <String, CalEvent>{};
@@ -459,7 +465,12 @@ class AppStore extends ChangeNotifier {
       if (e == null) continue;
       final filesDir = Directory(p.join(d.path, 'files'));
       if (await filesDir.exists()) {
-        e.files = await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()
+        e.files = await filesDir
+            .list()
+            .where((f) => f is File)
+            .map((f) => p.basename(f.path))
+            .where((n) => !isUnsyncedName(n))
+            .toList()
           ..sort();
       }
       entries[e.id] = e;
@@ -894,6 +905,68 @@ class AppStore extends ChangeNotifier {
     return name;
   }
 
+  /// Dateinamen, die der Abgleich nie überträgt (Zwischendateien, versteckte Dateien): nicht als Anhang zeigen.
+  static bool isUnsyncedName(String name) => name.startsWith('.') || name.toLowerCase().endsWith('.tmp');
+
+  /// Repariert Anhänge aus älteren Versionen, die nicht abgeglichen werden konnten:
+  /// - Namen, die sich nur in Groß-/Kleinschreibung unterscheiden (Dropbox und Windows kennen den
+  ///   Unterschied nicht): die weiteren bekommen „ (2)“ usw.
+  /// - „.xyz“ (versteckt) wird „_xyz“, „notiz.tmp“ wird „notiz_tmp“.
+  /// - Liegengebliebene Zwischendateien eines abgebrochenen Abgleichs („bild.jpg.tmp“, älter als ein Tag) weg.
+  /// Gibt die Zahl der geänderten Dateien zurück.
+  static Future<int> repairAttachmentNames(Directory root) async {
+    var changed = 0;
+    final entriesDir = Directory(p.join(root.path, 'entries'));
+    if (!await entriesDir.exists()) return 0;
+    final old = DateTime.now().subtract(const Duration(days: 1));
+    await for (final d in entriesDir.list()) {
+      if (d is! Directory) continue;
+      final dir = Directory(p.join(d.path, 'files'));
+      if (!await dir.exists()) continue;
+      final files = await dir.list().where((f) => f is File).cast<File>().toList();
+      files.sort((a, b) => p.basename(a.path).compareTo(p.basename(b.path)));
+      final taken = <String>{};
+      final toFix = <File>[];
+      for (final f in files) {
+        final name = p.basename(f.path);
+        if (isUnsyncedName(name)) {
+          toFix.add(f);
+        } else if (!taken.add(name.toLowerCase())) {
+          toFix.add(f);
+        }
+      }
+      for (final f in toFix) {
+        final name = p.basename(f.path);
+        try {
+          if (name.toLowerCase().endsWith('.tmp')) {
+            // Gerade in Arbeit (Abgleich läuft)? Dann nicht anfassen.
+            if ((await f.stat()).modified.isAfter(old)) continue;
+            final stem = name.substring(0, name.length - 4);
+            // Zwischendatei des Abgleichs: „bild.jpg.tmp“, „bild.jpg.r.tmp“ usw.
+            if (p.extension(stem).isNotEmpty && !name.startsWith('.')) {
+              await f.delete();
+              changed++;
+              continue;
+            }
+          }
+          var target = safeAttachmentName(name);
+          final base = p.basenameWithoutExtension(target);
+          final ext = p.extension(target);
+          var i = 2;
+          while (taken.contains(target.toLowerCase())) {
+            target = '$base ($i)$ext';
+            i++;
+          }
+          taken.add(target.toLowerCase());
+          // Unter Windows/macOS ist „Bild.png“ → „bild (2).png“ ein echtes Umbenennen, kein Überschreiben.
+          await f.rename(p.join(dir.path, target));
+          changed++;
+        } catch (_) {}
+      }
+    }
+    return changed;
+  }
+
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
 
   Future<void> addFiles(Entry e, List<PlatformFile> picked) => _addFiles(e, [
@@ -960,6 +1033,73 @@ class AppStore extends ChangeNotifier {
     await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
     _changed();
     notifyListeners();
+  }
+
+  /// Kennung eines aus einer .ics-Datei übernommenen Termins (UID, bei Serien UID + Tag).
+  static const icsKeyField = 'icsKey';
+
+  /// Wie viele der Termine aus einer .ics-Datei gibt es hier schon (früher importiert)?
+  int alreadyImported(List<IcsEvent> list) {
+    final have = {for (final ev in _events.values) if (!ev.deleted && ev.extra[icsKeyField] is String) ev.extra[icsKeyField]};
+    return list.where((x) => have.contains(x.key)).length;
+  }
+
+  /// Übernimmt Termine aus einer .ics-Datei als eigene Termine (werden abgeglichen, können erinnern).
+  /// Schon früher importierte (gleiche Kennung) werden nur aktualisiert, nicht doppelt angelegt;
+  /// Haken und Verknüpfungen bleiben dabei erhalten. Gibt (neu, aktualisiert) zurück.
+  Future<(int, int)> importIcsEvents(List<IcsEvent> list, {int? reminderMinutes}) async {
+    final byKey = <String, CalEvent>{
+      for (final ev in _events.values)
+        if (!ev.deleted && ev.extra[icsKeyField] is String) ev.extra[icsKeyField] as String: ev,
+    };
+    var added = 0, updated = 0;
+    for (final x in list) {
+      // Ganztägig: In iCal ist das Ende der Tag danach, hier der letzte Tag selbst.
+      DateTime? end = x.end;
+      if (x.allDay && end != null) {
+        final last = DateTime(end.year, end.month, end.day).subtract(const Duration(days: 1));
+        end = last.isAfter(DateTime(x.start.year, x.start.month, x.start.day)) ? last : null;
+      } else if (end != null && !end.isAfter(x.start)) {
+        end = null;
+      }
+      final have = byKey[x.key];
+      if (have != null) {
+        if (have.title == x.title && have.start == x.start && have.end == end && have.allDay == x.allDay &&
+            have.location == x.location) {
+          continue;
+        }
+        have
+          ..title = x.title
+          ..start = x.start
+          ..end = end
+          ..allDay = x.allDay
+          ..location = x.location;
+        have.updatedAt = DateTime.now();
+        await _writeJson(p.join(root.path, 'events', '${have.id}.json'), have.toJson());
+        updated++;
+        continue;
+      }
+      final ev = CalEvent(
+        id: _uuid.v4(),
+        title: x.title,
+        start: x.start,
+        end: end,
+        allDay: x.allDay,
+        location: x.location,
+        note: x.description,
+        reminderMinutes: reminderMinutes,
+        extra: {icsKeyField: x.key},
+      );
+      _events[ev.id] = ev;
+      byKey[x.key] = ev;
+      await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
+      added++;
+    }
+    if (added + updated > 0) {
+      _changed();
+      notifyListeners();
+    }
+    return (added, updated);
   }
 
   Future<void> deleteEvent(CalEvent ev) async {
@@ -1336,7 +1476,7 @@ class AppStore extends ChangeNotifier {
         e.categoryId = catMap[e.categoryId] ?? (category(e.categoryId)?.id ?? quickNoteCategoryId);
         final filesDir = Directory(p.join(target.path, 'files'));
         e.files = await filesDir.exists()
-            ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).toList()..sort())
+            ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).where((n) => !isUnsyncedName(n)).toList()..sort())
             : [];
         await saveEntry(e);
       }

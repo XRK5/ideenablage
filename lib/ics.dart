@@ -4,8 +4,10 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 class IcsEvent {
-  IcsEvent(this.title, this.start, this.end, this.allDay, {this.key = ''});
+  IcsEvent(this.title, this.start, this.end, this.allDay, {this.key = '', this.location = '', this.description = ''});
   final String title;
+  final String location;
+  final String description;
   final DateTime start;
   final DateTime? end;
   final bool allDay;
@@ -271,7 +273,10 @@ List<IcsEvent> _expand(_Vevent ev, Set<String> skipDays, DateTime from, DateTime
     return rrule == null ? uid : '$uid|${_day(d)}';
   }
 
-  IcsEvent make(DateTime d) => IcsEvent(title, d, duration == null ? null : d.add(duration), startW.allDay, key: keyFor(d));
+  final location = _unescape(props['LOCATION']?.value ?? '').trim();
+  final description = _unescape(props['DESCRIPTION']?.value ?? '').trim();
+  IcsEvent make(DateTime d) => IcsEvent(title, d, duration == null ? null : d.add(duration), startW.allDay,
+      key: keyFor(d), location: location, description: description);
 
   if (rrule == null) {
     final endOf = duration == null ? start : start.add(duration);

@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../desktop.dart';
 import 'data_actions.dart';
 import 'encryption_settings.dart';
+import 'ics_import.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
@@ -130,6 +131,17 @@ class SettingsPage extends StatelessWidget {
                       TextButton(onPressed: store.refreshing ? null : store.refreshFeeds, child: Text(tr('Jetzt aktualisieren'))),
                   ],
                 ),
+                const SizedBox(height: 16),
+                Text(
+                  tr('Nur eine .ics-Datei (z. B. Abfuhrkalender)? Importieren: Die Termine werden eigene Termine, kommen auf alle Geräte und können erinnern.'),
+                  style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () => importIcsFile(context),
+                  icon: const Icon(Icons.file_upload_outlined, size: 18),
+                  label: Text(tr('.ics-Datei importieren')),
+                ),
                 if (store.feedError != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -138,7 +150,7 @@ class SettingsPage extends StatelessWidget {
               ]),
               section(tr('Benachrichtigungen'), [
                 Text(
-                  tr('Handy und Windows: auch bei geschlossener App. Linux: nur bei laufender App.'),
+                  tr('Handy und Windows: auch bei geschlossener App. Linux: solange App oder Mini-Kalender läuft.'),
                   style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
                 ),
                 const SizedBox(height: 12),

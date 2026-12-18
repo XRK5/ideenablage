@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Rect;
+import 'dart:ui' show Offset, Rect, Size;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ideenablage/board_transfer.dart';
@@ -64,47 +64,91 @@ void main() {
     });
   });
 
-  test('Angleichen: häufigste Größe, Reihenfolge zeilenweise, Abschnitt wächst', () {
+  test('Angleichen ohne Abschnitt: häufigste Größe, Reihenfolge zeilenweise', () {
     final cards = [
       _c('1', 300, 0, entry: 'e1'),
       _c('2', 10, 15, entry: 'e2'),
       _c('3', 0, 300, entry: 'e3')..w = 300,
       _c('4', 640, 5, entry: 'e4'),
     ];
-    final r = arrangeCards(cards, area: const Rect.fromLTWH(0, 0, 400, 200));
-    final size = BoardCard.ideaSize;
-    for (final c in r.cards.values) {
-      expect(c.size, size);
-    }
-    // Erste Zeile: 2, 1, 4 (nach x), dann 3. In 400 breit passt nur eine Spalte.
-    expect(r.cards['2']!.top < r.cards['1']!.top, isTrue);
-    expect(r.cards['1']!.top < r.cards['4']!.top, isTrue);
-    expect(r.area!.height >= 4 * size.height, isTrue);
     final free = arrangeCards(cards);
-    // Ohne Abschnitt: so viele Spalten wie die breiteste Zeile (3).
+    for (final c in free.cards.values) {
+      expect(c.size, BoardCard.ideaSize);
+    }
+    // So viele Spalten wie die breiteste Zeile (3): 2, 1, 4, dann 3.
     expect(free.cards['2']!.left < free.cards['1']!.left, isTrue);
     expect(free.cards['3']!.top > free.cards['2']!.top, isTrue);
+    expect(free.area, isNull);
   });
 
-  test('Angleichen füllt einen großen Abschnitt gleichmäßig', () {
-    final size = BoardCard.ideaSize;
-    final cards = [for (var i = 0; i < 4; i++) _c('$i', 60.0 + i * 10, 60.0 + i * 5, entry: 'e$i')];
+  test('Angleichen im Abschnitt: alle gleich groß, füllen ihn gleichmäßig', () {
+    final cards = [for (var i = 0; i < 4; i++) _c('$i', 60.0 + i * 10, 60.0 + i * 5, entry: 'e$i')..w = 150.0 + i * 40];
     const area = Rect.fromLTWH(0, 0, 1200, 800);
     final r = arrangeCards(cards, area: area);
-    expect(r.area, area); // wächst nicht
     final rects = r.cards.values.toList();
+    expect(rects.map((c) => c.size).toSet().length, 1);
+    final size = rects.first.size;
+    // 2 × 2, Karten deutlich größer als Standard, Abschnitt bleibt etwa gleich groß.
+    expect({for (final c in rects) c.left}.length, 2);
+    expect({for (final c in rects) c.top}.length, 2);
+    expect(size.width > BoardCard.ideaSize.width * 2, isTrue);
+    expect((r.area!.width - area.width).abs() <= boardGrid * 2, isTrue);
+    expect(r.area!.height <= area.height + boardGrid, isTrue);
     for (final c in rects) {
-      expect(area.deflate(boardGrid * 2).contains(c.topLeft), isTrue);
-      expect(c.size, size);
+      expect(r.area!.contains(c.topLeft) && r.area!.contains(c.bottomRight), isTrue);
     }
-    // 2 x 2, Abstände gleich: links = Mitte = rechts.
-    final xs = {for (final c in rects) c.left}.toList()..sort();
-    final ys = {for (final c in rects) c.top}.toList()..sort();
-    expect(xs.length, 2);
-    expect(ys.length, 2);
-    final inner = area.deflate(boardGrid * 2);
-    final gl = xs[0] - inner.left, gm = xs[1] - xs[0] - size.width, gr = inner.right - xs[1] - size.width;
-    expect((gl - gm).abs() <= 1 && (gm - gr).abs() <= 1, isTrue);
+    // Keine Überlappungen.
+    for (var i = 0; i < rects.length; i++) {
+      for (var j = i + 1; j < rects.length; j++) {
+        expect(rects[i].overlaps(rects[j]), isFalse);
+      }
+    }
+  });
+
+  test('Angleichen: zu kleiner Abschnitt wächst, zu großer schrumpft', () {
+    final many = [for (var i = 0; i < 9; i++) _c('$i', i * 10.0, 0, entry: 'e$i')];
+    final small = fillArea(many.map((c) => c.id).toList(), const Rect.fromLTWH(100, 100, 300, 200));
+    expect(small.area.topLeft, const Offset(100, 100));
+    expect(small.area.width > 300 && small.area.height > 200, isTrue);
+    expect(small.area.width < 3 * small.area.height, isTrue); // keine lange Zeile
+    for (final c in small.cards.values) {
+      expect(c.width >= BoardCard.minSize.width && c.height >= BoardCard.minSize.height, isTrue);
+      expect(small.area.contains(c.bottomRight), isTrue);
+    }
+    final one = fillArea(['x'], const Rect.fromLTWH(0, 0, 3000, 2000));
+    final c = one.cards['x']!;
+    expect(c.width <= BoardCard.maxSize.width && c.height <= BoardCard.maxSize.height, isTrue);
+    expect(one.area.width < 3000 && one.area.height < 2000, isTrue);
+  });
+
+  test('Freie Stelle: nicht auf Karten, nicht in Abschnitten, nah an der Mitte', () {
+    const size = Size(200, 112);
+    expect(freeSpot(size, const Offset(500, 500), []), const Offset(400, 440));
+    final taken = [const Rect.fromLTWH(200, 200, 600, 600), const Rect.fromLTWH(820, 400, 200, 100)];
+    final at = freeSpot(size, const Offset(500, 500), taken);
+    final r = at & size;
+    for (final t in taken) {
+      expect(r.overlaps(t.inflate(boardGrid * 2)), isFalse);
+    }
+    expect((r.center - const Offset(500, 500)).distance < 600, isTrue);
+  });
+
+  test('Karte rastet im Abschnitt auf freien Rasterplatz ein', () {
+    // Abschnitt mit zwei gleich großen Karten nebeneinander, dritte wird schief auf die erste fallen gelassen.
+    final a = _c('a', 40, 40)..w = 200..h = 120;
+    final b = _c('b', 270, 40)..w = 200..h = 120;
+    final n = _c('n', 60, 60);
+    const area = Rect.fromLTWH(0, 0, 760, 360);
+    final r = slotInSection(n, area, [a, b]);
+    expect(r.card.size, const Size(200, 120));
+    expect(r.card.overlaps(a.rect) || r.card.overlaps(b.rect), isFalse);
+    // Nächster freier Platz im Raster: unter a (gleiche Spalte) oder rechts neben b (gleiche Zeile).
+    expect(r.card.left == 40 || r.card.top == 40, isTrue);
+    expect(r.area, area);
+    // Abschnitt voll: neue Zeile, Abschnitt wächst nach unten.
+    final full = slotInSection(n, const Rect.fromLTWH(0, 0, 500, 200), [a, b]);
+    expect(full.card.top, 40 + 120 + fillGap);
+    expect(full.area.bottom >= full.card.bottom, isTrue);
   });
 
   test('Ideen im selben Abschnitt', () {

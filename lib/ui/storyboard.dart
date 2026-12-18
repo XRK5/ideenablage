@@ -29,7 +29,10 @@ bool Function()? storyboardBackHandler;
 
 enum _View { board, timeline }
 
-enum _DragKind { pan, card, group, resize, line, cardResize }
+enum _DragKind { pan, card, group, resize, line, cardResize, select }
+
+/// Kopierte Karten (über Boards hinweg): Karten als JSON und die Linien zwischen ihnen.
+({List<Map<String, dynamic>> cards, List<Map<String, dynamic>> lines})? _clipboard;
 
 class _Drag {
   _Drag(this.kind, this.id, this.downLocal);
@@ -40,6 +43,12 @@ class _Drag {
   Size size = Size.zero;
   final String? id;
   final Offset downLocal;
+
+  /// Bildschirmposition (für Menüs).
+  Offset downGlobal = Offset.zero;
+
+  /// Handy: Karte wurde durch Halten gepackt (Loslassen ohne Ziehen öffnet das Menü).
+  bool held = false;
   bool moved = false;
   bool released = false;
   String? home;
@@ -70,6 +79,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
   final Set<String> sel = {};
   String? selLine, selGroup, resist;
   _Drag? drag;
+
+  /// Auswahlrahmen beim Ziehen (Board-Koordinaten).
+  Rect? selRect;
   Size canvasSize = const Size(900, 600);
   final Map<int, Offset> pointers = {};
   double? pinchDist, pinchZoom;
@@ -519,10 +531,18 @@ class _StoryboardPageState extends State<StoryboardPage> {
       pinchPan = pan;
       return;
     }
+    if (pointers.length == 1 && e.kind == PointerDeviceKind.mouse && e.buttons == kSecondaryMouseButton) {
+      _secondary(b, e.localPosition, e.position);
+      return;
+    }
     if (pointers.length > 2 || (e.kind == PointerDeviceKind.mouse && e.buttons != kPrimaryButton)) return;
     final pos = _toCanvas(e.localPosition);
     final touch = e.kind == PointerDeviceKind.touch;
-    final h = _hit(b, pos, touch: touch);
+    var h = _hit(b, pos, touch: touch);
+    // Umschalt (am Handy: Mehrfachauswahl) + Ziehen auf freier Fläche: Auswahlrahmen.
+    if (h.kind == _DragKind.pan && !connect && (HardwareKeyboard.instance.isShiftPressed || multi)) {
+      h = (kind: _DragKind.select, id: null, fold: false);
+    }
     if (h.fold) {
       final g = b.group(h.id!)!;
       setState(() => g.collapsed = !g.collapsed);
@@ -530,6 +550,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
       return;
     }
     final d = _Drag(h.kind, h.id, e.localPosition)
+      ..downGlobal = e.position
       ..panStart = pan
       ..cards = {for (final c in b.cards) c.id: Offset(c.x, c.y)}
       ..groups = {for (final g in b.groups) g.id: g.rect};
@@ -544,6 +565,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
       Timer(const Duration(milliseconds: 300), () {
         if (drag != d || !d.waitHold || !mounted) return;
         d.waitHold = false;
+        d.held = true;
         HapticFeedback.mediumImpact();
         setState(() {
           _clearSelection();
@@ -652,6 +674,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
           final c = b.card(d.id!)!;
           c.w = (d.size.width + delta.dx).clamp(BoardCard.minSize.width, BoardCard.maxSize.width);
           c.h = (d.size.height + delta.dy).clamp(BoardCard.minSize.height, BoardCard.maxSize.height);
+        case _DragKind.select:
+          selRect = Rect.fromPoints(_toCanvas(d.downLocal), _toCanvas(e.localPosition));
         case _DragKind.line:
           break;
       }
@@ -679,7 +703,25 @@ class _StoryboardPageState extends State<StoryboardPage> {
       resist = null;
       _redraw();
     }
+    if (selRect != null) {
+      final r = selRect!;
+      selRect = null;
+      if (!cancel) {
+        setState(() {
+          if (!HardwareKeyboard.instance.isShiftPressed && !multi) _clearSelection();
+          selLine = null;
+          selGroup = null;
+          for (final c in b.cards) {
+            if (!b.isHidden(c) && c.rect.overlaps(r)) sel.add(c.id);
+          }
+        });
+      } else {
+        _redraw();
+      }
+      return;
+    }
     if (cancel) return;
+    if (d.kind == _DragKind.select) return;
     if (d.moved) {
       // Einrasten: alles landet auf einem 20er-Raster und steht so sauber in Reihe.
       setState(() {
@@ -690,6 +732,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
               c.x = snapToGrid(c.x);
               c.y = snapToGrid(c.y);
             }
+            if (ids.length == 1) _slotIn(b, b.card(d.id!));
           case _DragKind.group:
             final g = b.group(d.id!)!;
             final ox = snapToGrid(g.x) - g.x, oy = snapToGrid(g.y) - g.y;
@@ -712,7 +755,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
               c.w = null;
               c.h = null;
             }
-          case _DragKind.pan || _DragKind.line:
+          case _DragKind.pan || _DragKind.line || _DragKind.select:
             break;
         }
       });
@@ -756,10 +799,16 @@ class _StoryboardPageState extends State<StoryboardPage> {
               ..add(d.id!);
           }
           final c = b.card(d.id!);
-          // Einfaches Antippen wählt nur aus. Doppeltipp öffnet: Idee als Seite, Notiz im Bearbeitungsfeld.
-          // Doppelklick: Idee/Notiz im Bearbeitungsfeld (am PC ist es ohnehin offen), Sprungkarte springt.
-          panelOpen = double && c != null && !c.isJump;
-          if (double && c != null && c.isJump && c.targetBoardId != null) {
+          panelOpen = false;
+          if (c == null || shift) break;
+          if (d.held) {
+            // Handy: gehalten und ohne Ziehen losgelassen: Menü der Karte.
+            WidgetsBinding.instance.addPostFrameCallback((_) => _cardMenu(b, c, d.downGlobal));
+          } else if (!c.isJump) {
+            // Antippen bzw. Klick: Vorschau in der Mitte (Text scrollbar). Bearbeiten über Rechtsklick/Halten.
+            WidgetsBinding.instance.addPostFrameCallback((_) => _preview(b, c));
+          } else if (double && c.targetBoardId != null) {
+            // Sprungkarte: Doppelklick springt.
             WidgetsBinding.instance.addPostFrameCallback((_) => _jumpTo(c.targetBoardId!, c.targetCardId));
           }
         case _DragKind.group when connect:
@@ -768,7 +817,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
           _clearSelection();
           selGroup = d.id;
           panelOpen = true;
-        case _DragKind.cardResize:
+        case _DragKind.cardResize || _DragKind.select:
           break;
         case _DragKind.line:
           _clearSelection();
@@ -827,6 +876,31 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _redraw();
   }
 
+  // ---- Touchpad-Gesten (zwei Finger) ----
+  double _padZoom0 = 1;
+  Offset _padAnchor = Offset.zero;
+
+  void _padStart(PointerPanZoomStartEvent e) {
+    _padZoom0 = zoom;
+    _padAnchor = _toCanvas(e.localPosition);
+    if (!_fast) _beginFast();
+    _wheelEnd?.cancel();
+  }
+
+  void _padUpdate(PointerPanZoomUpdateEvent e) {
+    // Zoomen um die Stelle unter dem Mauszeiger, dabei mitschieben (ohne Zoom: nur schieben).
+    zoom = (_padZoom0 * e.scale).clamp(0.25, 2.5).toDouble();
+    pan = e.localPosition + e.pan - _padAnchor * zoom;
+    _checkSnap();
+    _redraw();
+  }
+
+  void _padEnd(PointerPanZoomEndEvent e) {
+    if (drag == null && pointers.length < 2) _endFast();
+    _checkSnap();
+    _redraw();
+  }
+
   void _zoomBy(double f) => setState(() {
     final c = Offset(canvasSize.width / 2, canvasSize.height / 2);
     final anchor = _toCanvas(c);
@@ -869,13 +943,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
       builder: (_) => _IdeaPicker(exclude: onBoard),
     );
     if (choice == newIdeaChoice) {
-      await _createIdeaAt(b, _center);
+      await _createIdeaAt(b, (_freeSpot(b, BoardCard.ideaSize) & BoardCard.ideaSize).center);
       return;
     }
     if (choice is! Entry) return;
     final picked = choice;
-    final c = _center;
-    final card = BoardCard(id: store.newId(), kind: CardKind.idea, entryId: picked.id, x: snapToGrid(c.dx - 100), y: snapToGrid(c.dy - 56));
+    final at = _freeSpot(b, BoardCard.ideaSize);
+    final card = BoardCard(id: store.newId(), kind: CardKind.idea, entryId: picked.id, x: at.dx, y: at.dy);
     setState(() {
       b.cards.add(card);
       _clearSelection();
@@ -918,8 +992,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   Future<void> _addNote(Board b) async {
     final store = AppScope.of(context);
-    final c = _center;
-    final card = BoardCard(id: store.newId(), kind: CardKind.note, text: tr('Neue Notiz'), x: snapToGrid(c.dx - 95), y: snapToGrid(c.dy - 48));
+    final at = _freeSpot(b, BoardCard.noteSize);
+    final card = BoardCard(id: store.newId(), kind: CardKind.note, text: tr('Neue Notiz'), x: at.dx, y: at.dy);
     setState(() {
       b.cards.add(card);
       _clearSelection();
@@ -944,7 +1018,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
         ? store.board(choice.boardId!)
         : await store.createBoard(choice.name ?? suggestion, BoardTemplate.empty);
     if (target == null || !mounted) return;
-    final at = from == null ? _center : Offset(from.center.dx, from.rect.bottom + 120);
+    final at = from == null
+        ? (_freeSpot(b, BoardCard.jumpSize) & BoardCard.jumpSize).center
+        : Offset(from.center.dx, from.rect.bottom + 120);
     final card = BoardCard(
       id: store.newId(),
       kind: CardKind.branch,
@@ -991,7 +1067,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
     );
     if (picked == null || !mounted) return;
     final from = sel.length == 1 ? b.card(sel.first) : null;
-    final at = from == null ? _center : Offset(from.rect.right + 160, from.center.dy);
+    final at = from == null
+        ? (_freeSpot(b, BoardCard.jumpSize) & BoardCard.jumpSize).center
+        : Offset(from.rect.right + 160, from.center.dy);
     final card = BoardCard(
       id: store.newId(),
       kind: CardKind.back,
@@ -1007,6 +1085,243 @@ class _StoryboardPageState extends State<StoryboardPage> {
       }
       _clearSelection();
       sel.add(card.id);
+    });
+    _touch(b);
+  }
+
+  // ---- Freie Stellen, Einrasten im Abschnitt ----
+  /// Freie Stelle für ein neues Element nahe der Bildmitte (oder [near]): nicht auf Karten, nicht in Abschnitten.
+  Offset _freeSpot(Board b, Size size, {Offset? near}) => freeSpot(size, near ?? _center, [
+        for (final c in b.cards)
+          if (!b.isHidden(c)) c.rect,
+        for (final g in b.groups) g.shownRect,
+      ]);
+
+  /// In einen Abschnitt gezogene Karte: bekommt die Größe der anderen und rutscht auf einen freien Rasterplatz.
+  void _slotIn(Board b, BoardCard? c) {
+    if (c == null) return;
+    final g = b.groupAt(c);
+    if (g == null || g.collapsed) return;
+    final r = slotInSection(c, g.rect, b.membersOf(g).where((o) => o.id != c.id).toList());
+    c.x = r.card.left;
+    c.y = r.card.top;
+    final same = (r.card.width - c.defaultSize.width).abs() < 1 && (r.card.height - c.defaultSize.height).abs() < 1;
+    c.w = same ? null : r.card.width;
+    c.h = same ? null : r.card.height;
+    g.x = r.area.left;
+    g.y = r.area.top;
+    g.w = r.area.width;
+    g.h = r.area.height;
+  }
+
+  // ---- Vorschau und Menüs ----
+  Future<void> _preview(Board b, BoardCard c) async {
+    if (!mounted) return;
+    final edit = await showDialog<bool>(context: context, builder: (_) => _CardPreview(card: c));
+    if (edit == true && mounted && b.card(c.id) != null) {
+      setState(() {
+        _clearSelection();
+        sel.add(c.id);
+        panelOpen = true;
+      });
+    }
+  }
+
+  Future<void> _cardMenu(Board b, BoardCard c, Offset global) async {
+    if (!sel.contains(c.id)) {
+      setState(() {
+        _clearSelection();
+        sel.add(c.id);
+      });
+    }
+    final many = sel.length > 1;
+    final v = await _menu(global, [
+      if (!many && !c.isJump) (key: 'preview', icon: Icons.visibility_outlined, label: tr('Vorschau')),
+      if (!many) (key: 'edit', icon: Icons.edit_outlined, label: tr('Bearbeiten')),
+      if (!many && c.isJump && c.targetBoardId != null) (key: 'jump', icon: Icons.open_in_new, label: tr('Board öffnen')),
+      (key: 'copy', icon: Icons.copy_outlined, label: tr('Kopieren (Strg+C)')),
+      (key: 'dup', icon: Icons.control_point_duplicate, label: tr('Duplizieren (Strg+D)')),
+      if (many) (key: 'arrange', icon: Icons.grid_view, label: tr('Angleichen (R)')),
+      if (many) (key: 'group', icon: Icons.crop_free, label: tr('Umranden')),
+      (key: 'remove', icon: Icons.delete_outline, label: tr('Vom Board nehmen')),
+    ]);
+    if (!mounted || v == null) return;
+    switch (v) {
+      case 'preview':
+        await _preview(b, c);
+      case 'edit':
+        setState(() => panelOpen = true);
+      case 'jump':
+        _jumpTo(c.targetBoardId!, c.targetCardId);
+      case 'copy':
+        _copy(b);
+      case 'dup':
+        await _duplicate(b);
+      case 'arrange':
+        _arrange(b);
+      case 'group':
+        await _makeGroup(b);
+      case 'remove':
+        await _deleteSelection(b);
+    }
+  }
+
+  /// Rechtsklick: Karte = ihr Menü, Abschnitt/Linie = bearbeiten, freie Fläche = Neues hier anlegen.
+  Future<void> _secondary(Board b, Offset local, Offset global) async {
+    if (connect) return;
+    final pos = _toCanvas(local);
+    final h = _hit(b, pos);
+    switch (h.kind) {
+      case _DragKind.card || _DragKind.cardResize:
+        final c = b.card(h.id!);
+        if (c != null) await _cardMenu(b, c, global);
+      case _DragKind.group || _DragKind.resize:
+        setState(() {
+          _clearSelection();
+          selGroup = h.id;
+          panelOpen = true;
+        });
+      case _DragKind.line:
+        setState(() {
+          _clearSelection();
+          selLine = h.id;
+          panelOpen = true;
+        });
+      default:
+        final v = await _menu(global, [
+          (key: 'idea', icon: Icons.lightbulb_outline, label: tr('Neue Idee hier')),
+          (key: 'note', icon: Icons.sticky_note_2_outlined, label: tr('Neue Notiz hier')),
+          if (_clipboard != null) (key: 'paste', icon: Icons.content_paste, label: tr('Einfügen (Strg+V)')),
+        ]);
+        if (!mounted || v == null) return;
+        switch (v) {
+          case 'idea':
+            await _createIdeaAt(b, pos);
+          case 'note':
+            final store = AppScope.of(context);
+            final s = BoardCard.noteSize;
+            final card = BoardCard(
+              id: store.newId(),
+              kind: CardKind.note,
+              text: tr('Neue Notiz'),
+              x: snapToGrid(pos.dx - s.width / 2),
+              y: snapToGrid(pos.dy - s.height / 2),
+            );
+            setState(() {
+              b.cards.add(card);
+              _clearSelection();
+              sel.add(card.id);
+              panelOpen = true;
+            });
+            _touch(b);
+          case 'paste':
+            await _paste(b, near: pos);
+        }
+    }
+  }
+
+  Future<String?> _menu(Offset global, List<({String key, IconData icon, String label})> items) {
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    return showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(global & Size.zero, Offset.zero & overlay.size),
+      items: [
+        for (final i in items)
+          PopupMenuItem(
+            value: i.key,
+            child: Row(children: [Icon(i.icon, size: 18), const SizedBox(width: 12), Text(i.label)]),
+          ),
+      ],
+    );
+  }
+
+  // ---- Kopieren, Einfügen, Duplizieren ----
+  /// Markierte Karten (ohne Einstiegskarten) samt den Linien zwischen ihnen.
+  ({List<Map<String, dynamic>> cards, List<Map<String, dynamic>> lines})? _clipOf(Board b) {
+    final cards = b.cards.where((c) => sel.contains(c.id) && c.kind != CardKind.entry).toList();
+    if (cards.isEmpty) return null;
+    final ids = cards.map((c) => c.id).toSet();
+    return (
+      cards: [for (final c in cards) jsonDecode(jsonEncode(c.toJson())) as Map<String, dynamic>],
+      lines: [
+        for (final l in b.lines)
+          if (ids.contains(l.from) && ids.contains(l.to)) jsonDecode(jsonEncode(l.toJson())) as Map<String, dynamic>,
+      ],
+    );
+  }
+
+  void _copy(Board b) {
+    final clip = _clipOf(b);
+    if (clip == null) return;
+    _clipboard = clip;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(countLabel(clip.cards.length, tr('1 Karte kopiert.'), tr('{n} Karten kopiert.'))),
+      duration: const Duration(seconds: 2),
+    ));
+  }
+
+  Future<void> _paste(Board b, {Offset? near}) async {
+    final clip = _clipboard;
+    if (clip != null) await _insertClip(b, clip, near: near);
+  }
+
+  /// Duplizieren: Kopie neben den markierten Karten (Zwischenablage bleibt, wie sie ist).
+  Future<void> _duplicate(Board b) async {
+    final clip = _clipOf(b);
+    if (clip == null) return;
+    final rects = b.cards.where((c) => sel.contains(c.id)).map((c) => c.rect);
+    final box = rects.reduce((a, r) => a.expandToInclude(r));
+    await _insertClip(b, clip, near: box.center);
+  }
+
+  /// Legt die Karten aus [clip] an einer freien Stelle ab (Anordnung bleibt). Liegt eine Idee schon auf
+  /// diesem Board, entsteht eine Kopie der Idee (Titel, Text, Tags; ohne Anhänge).
+  Future<void> _insertClip(
+    Board b,
+    ({List<Map<String, dynamic>> cards, List<Map<String, dynamic>> lines}) clip, {
+    Offset? near,
+  }) async {
+    final store = AppScope.of(context);
+    final cards = [for (final j in clip.cards) ?BoardCard.fromJson(jsonDecode(jsonEncode(j)))];
+    if (cards.isEmpty) return;
+    final box = cards.map((c) => c.rect).reduce((a, r) => a.expandToInclude(r));
+    final at = _freeSpot(b, box.size, near: near);
+    final move = at - box.topLeft;
+    final onBoard = b.cards.map((c) => c.entryId).whereType<String>().toSet();
+    final newIds = <String, String>{};
+    final added = <BoardCard>[];
+    for (final c in cards) {
+      var entryId = c.entryId;
+      final e = entryId == null ? null : store.entry(entryId);
+      if (c.kind == CardKind.idea && e != null && !e.deleted && onBoard.contains(entryId)) {
+        final copy = await store.createEntry(e.categoryId);
+        copy
+          ..title = e.title.trim().isEmpty ? '' : tr('{0} (Kopie)', {'0': e.title})
+          ..text = e.text
+          ..tags = [...e.tags];
+        await store.saveEntry(copy);
+        entryId = copy.id;
+      }
+      final id = store.newId();
+      newIds[c.id] = id;
+      final j = c.toJson()
+        ..['id'] = id
+        ..['x'] = c.x + move.dx
+        ..['y'] = c.y + move.dy;
+      if (entryId != null) j['entryId'] = entryId;
+      added.add(BoardCard.fromJson(j)!);
+    }
+    if (!mounted) return;
+    setState(() {
+      b.cards.addAll(added);
+      for (final lj in clip.lines) {
+        final l = BoardLine.fromJson(jsonDecode(jsonEncode(lj)));
+        final from = newIds[l?.from], to = newIds[l?.to];
+        if (l == null || from == null || to == null) continue;
+        b.lines.add(BoardLine.fromJson({...l.toJson(), 'id': store.newId(), 'from': from, 'to': to})!);
+      }
+      _clearSelection();
+      sel.addAll(added.map((c) => c.id));
     });
     _touch(b);
   }
@@ -1037,11 +1352,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   /// Leeren Abschnitt anlegen (ohne vorher Karten zu markieren).
   void _addGroup(Board b) {
-    final c = _center;
+    final at = _freeSpot(b, const Size(440, 300));
     final g = BoardGroup(
       id: AppScope.of(context).newId(),
-      x: snapToGrid(c.dx - 220),
-      y: snapToGrid(c.dy - 150),
+      x: at.dx,
+      y: at.dy,
       w: 440,
       h: 300,
       color: color,
@@ -1060,7 +1375,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   void _arrange(Board b) {
     final g = sel.length < 2 && selGroup != null ? b.group(selGroup!) : null;
     final cards = g != null ? b.membersOf(g) : b.cards.where((c) => sel.contains(c.id)).toList();
-    if (cards.length < 2) {
+    if (cards.length < (g != null ? 1 : 2)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(tr('Zum Angleichen mehrere Karten oder einen Abschnitt auswählen.'))),
       );
@@ -1077,6 +1392,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
         c.h = same ? null : r.height;
       }
       if (g != null && layout.area != null) {
+        g.x = layout.area!.left;
+        g.y = layout.area!.top;
         g.w = layout.area!.width;
         g.h = layout.area!.height;
       }
@@ -1119,6 +1436,22 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (k == LogicalKeyboardKey.keyS && ctrl) {
       _save();
       return KeyEventResult.handled;
+    }
+    if (ctrl && view == _View.board) {
+      final action = switch (k) {
+        LogicalKeyboardKey.keyC => () => _copy(b),
+        LogicalKeyboardKey.keyV => () => _paste(b),
+        LogicalKeyboardKey.keyD => () => _duplicate(b),
+        LogicalKeyboardKey.keyA => () => setState(() {
+              _clearSelection();
+              sel.addAll(b.cards.where((c) => !b.isHidden(c)).map((c) => c.id));
+            }),
+        _ => null,
+      };
+      if (action != null) {
+        action();
+        return KeyEventResult.handled;
+      }
     }
     if (!ctrl && !kb.isAltPressed && view == _View.board) {
       final action = _shortcuts(b)[k];
@@ -1187,7 +1520,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     if (sel.isEmpty && selLine == null && selGroup == null) panelOpen = false;
     // In der Zeitleiste kein Bearbeitungsfeld (es ließe sich dort nicht schließen).
-    final panel = view == _View.board && (wide || panelOpen || promptOpen) ? _panel(b, store) : null;
+    // Karten bearbeiten nur auf Wunsch (Rechtsklick bzw. Halten: „Bearbeiten“); am PC bleibt die Leiste
+    // für mehrere markierte Karten offen.
+    final panel = view == _View.board && (panelOpen || promptOpen || (wide && sel.length > 1)) ? _panel(b, store) : null;
     final content = view == _View.board
         ? _canvas(b, store, p, wide)
         : _TimelineView(
@@ -1547,9 +1882,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
         ? tr('Leg mit „Idee“ oder „Notiz“ die ersten Karten an.')
         : canvasSize.width < 600
         ? (sel.length == 1
-            ? tr('Ziehen: verschieben · Punkt rechts unten: Größe · Doppeltipp: bearbeiten')
+            ? tr('Tippen: Vorschau · Halten: Menü · Punkt rechts unten: Größe')
             : tr('Halten + ziehen: verschieben · Doppeltipp: neue Idee · zwei Finger: zoomen'))
-        : tr('Ziehen: verschieben · Doppelklick: neue Idee · Punkt rechts unten: Größe · Mausrad: zoomen');
+        : tr('Klick: Vorschau · Rechtsklick: Menü · Umschalt + Ziehen: Rahmen · Mausrad: zoomen');
   }
 
   Widget _canvas(Board b, AppStore store, Palette p, bool wide) {
@@ -1588,6 +1923,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     onPointerUp: (e) => _up(e, b),
                     onPointerCancel: (e) => _up(e, b),
                     onPointerSignal: _wheel,
+                    // Touchpad (vor allem Windows): zwei Finger auseinander/zusammen = zoomen, zwei Finger schieben = verschieben.
+                    onPointerPanZoomStart: _padStart,
+                    onPointerPanZoomUpdate: _padUpdate,
+                    onPointerPanZoomEnd: _padEnd,
                     child: MouseRegion(
                       cursor: connect ? SystemMouseCursors.precise : SystemMouseCursors.basic,
                       child: Stack(
@@ -1600,6 +1939,29 @@ class _StoryboardPageState extends State<StoryboardPage> {
                               child: ValueListenableBuilder(
                                 valueListenable: _tick,
                                 builder: (context, _, _) => _content(b, store, p),
+                              ),
+                            ),
+                          ),
+                          // Auswahlrahmen (Umschalt + Ziehen).
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: ValueListenableBuilder(
+                                valueListenable: _tick,
+                                builder: (context, _, _) {
+                                  final r = selRect;
+                                  if (r == null) return const SizedBox.shrink();
+                                  return Stack(children: [
+                                    Positioned.fromRect(
+                                      rect: Rect.fromPoints(pan + r.topLeft * zoom, pan + r.bottomRight * zoom),
+                                      child: DecoratedBox(
+                                        decoration: BoxDecoration(
+                                          color: p.accent.withValues(alpha: .08),
+                                          border: Border.all(color: p.accent),
+                                        ),
+                                      ),
+                                    ),
+                                  ]);
+                                },
                               ),
                             ),
                           ),
@@ -2752,6 +3114,72 @@ class _DotsPainter extends CustomPainter {
 }
 
 // ---- Seitenleiste rechts ----
+/// Vorschau einer Karte in der Bildmitte: Titel und ganzer Text, scrollbar. „Bearbeiten“ gibt true zurück.
+class _CardPreview extends StatelessWidget {
+  const _CardPreview({required this.card});
+  final BoardCard card;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final c = card;
+    final e = c.entryId == null ? null : store.entry(c.entryId!);
+    final cat = e == null ? null : store.category(e.categoryId);
+    final note = c.kind == CardKind.note;
+    final title = note ? tr('Notiz') : (e == null || e.deleted ? tr('Idee wurde gelöscht') : (e.title.trim().isEmpty ? tr('Ohne Titel') : e.title.trim()));
+    final text = note ? c.text.trim() : (e?.text.trim() ?? '');
+    final size = MediaQuery.sizeOf(context);
+    return Dialog(
+      insetPadding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 600, maxHeight: size.height * .75),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (cat != null) ...[CategoryChip(name: cat.name, color: p.category(cat.color)), const SizedBox(height: 10)],
+              Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.25)),
+              if (e != null && e.tags.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(spacing: 4, runSpacing: 4, children: [for (final t in e.tags) TagChip(tag: t)]),
+              ],
+              const SizedBox(height: 12),
+              Flexible(
+                child: Scrollbar(
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: SelectableText(
+                      text.isEmpty ? tr('Kein Text.') : text,
+                      style: TextStyle(fontSize: 15, height: 1.45, color: text.isEmpty ? p.muted : p.ink),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(onPressed: () => Navigator.pop(context, false), child: Text(tr('Schließen'))),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(context, true),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: Text(tr('Bearbeiten')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PanelFrame extends StatelessWidget {
   const _PanelFrame({required this.children});
   final List<Widget> children;
