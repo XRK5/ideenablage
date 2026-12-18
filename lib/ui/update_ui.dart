@@ -149,7 +149,11 @@ class _UpdateSettingsState extends State<UpdateSettings> {
       setState(() => status = info == null ? tr('Du hast die neueste Version.') : null);
       if (info != null && mounted) await showUpdateDialog(context, info);
     } catch (e) {
-      if (mounted) setState(() => status = tr('Keine Verbindung zu GitHub.'));
+      if (mounted) {
+        // Grund kurz mit anzeigen, damit Fehler gemeldet werden können.
+        final why = e.toString().split('\n').first;
+        setState(() => status = '${tr('Keine Verbindung zu GitHub.')}\n${why.length > 120 ? '${why.substring(0, 120)}…' : why}');
+      }
     } finally {
       if (mounted) setState(() => checking = false);
     }
