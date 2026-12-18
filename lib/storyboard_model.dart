@@ -380,9 +380,9 @@ double distanceToSegment(Offset p, Offset a, Offset b) {
 }
 
 // ---- Angleichen ----
-/// Ordnet [cards] in einem Raster an: alle in der häufigsten Größe, Reihenfolge zeilenweise wie bisher,
-/// so viele Spalten wie die breiteste bisherige Zeile. Mit [area] (Abschnitt) beginnt das Raster dort
-/// und der Abschnitt wächst, falls nötig ([area] im Ergebnis = neue Größe).
+/// Ordnet [cards] in einem Raster an. Ohne [area]: alle in der häufigsten Größe, Reihenfolge zeilenweise
+/// wie bisher, so viele Spalten wie die breiteste bisherige Zeile. Mit [area] (Abschnitt): alle Karten
+/// bekommen dieselbe Größe und füllen den Abschnitt gleichmäßig ([fillArea]); [area] im Ergebnis = neue Größe.
 ({Map<String, Rect> cards, Rect? area}) arrangeCards(List<BoardCard> cards, {Rect? area, double gap = boardGrid}) {
   final counts = <Size, int>{};
   for (final c in cards) {
@@ -404,63 +404,183 @@ double distanceToSegment(Offset p, Offset a, Offset b) {
     r.sort((a, b) => a.center.dx.compareTo(b.center.dx));
   }
   final ordered = [for (final r in rows) ...r];
-  var cols = rows.map((r) => r.length).reduce(math.max);
-  const pad = boardGrid * 2;
   if (area != null) {
-    final even = _spreadInArea(ordered, size, area.deflate(pad), gap);
-    if (even != null) return (cards: even, area: area);
+    final f = fillArea(ordered.map((c) => c.id).toList(), area);
+    return (cards: f.cards, area: f.area);
   }
-  if (area != null) {
-    final fit = ((area.width - 2 * pad + gap) / (size.width + gap)).floor();
-    if (fit >= 1) cols = math.min(cols, fit);
-  }
-  final left = snapToGrid(area != null ? area.left + pad : cards.map((c) => c.x).reduce(math.min));
-  final top = snapToGrid(area != null ? area.top + pad : cards.map((c) => c.y).reduce(math.min));
+  final cols = rows.map((r) => r.length).reduce(math.max);
+  final left = snapToGrid(cards.map((c) => c.x).reduce(math.min));
+  final top = snapToGrid(cards.map((c) => c.y).reduce(math.min));
   final out = <String, Rect>{};
   for (final (i, c) in ordered.indexed) {
     final x = left + (i % cols) * (size.width + gap);
     final y = top + (i ~/ cols) * (size.height + gap);
     out[c.id] = Rect.fromLTWH(x, y, size.width, size.height);
   }
-  Rect? grown;
-  if (area != null) {
-    final nRows = (ordered.length / cols).ceil();
-    final needW = snapToGrid(2 * pad + cols * size.width + (cols - 1) * gap + boardGrid / 2);
-    final needH = snapToGrid(2 * pad + nRows * size.height + (nRows - 1) * gap + boardGrid / 2);
-    grown = Rect.fromLTWH(area.left, area.top, math.max(area.width, needW), math.max(area.height, needH));
-  }
-  return (cards: out, area: grown);
+  return (cards: out, area: null);
 }
 
-/// Verteilt die Karten (gleiche [size]) gleichmäßig über [inner]: so viele Spalten und Zeilen, dass
-/// die Abstände möglichst groß und gleich sind. Null, wenn sie mit [gap] Mindestabstand nicht hineinpassen.
-Map<String, Rect>? _spreadInArea(List<BoardCard> ordered, Size size, Rect inner, double gap) {
-  final n = ordered.length;
-  ({int cols, int rows, double gx, double gy, double score})? best;
+/// Seitenverhältnis (Breite : Höhe), in dem Karten beim Füllen eines Abschnitts bleiben.
+const _minRatio = 1.2, _maxRatio = 2.6;
+
+/// Abstand zwischen den Karten und zum Rand, wenn ein Abschnitt gefüllt wird.
+const fillGap = boardGrid * 1.5;
+
+/// Füllt [area] mit den Karten [ids] (in dieser Reihenfolge, zeilenweise): alle gleich groß, so groß,
+/// dass sie den Abschnitt möglichst gleichmäßig ausfüllen. Werden die Karten dabei zu klein, zu groß
+/// oder zu lang gezogen, wächst bzw. schrumpft der Abschnitt (linke obere Ecke bleibt).
+({Map<String, Rect> cards, Rect area}) fillArea(List<String> ids, Rect area, {double gap = fillGap}) {
+  final n = ids.length;
+  const pad = boardGrid * 2;
+  final inner = area.deflate(pad);
+  const minS = BoardCard.minSize, maxS = BoardCard.maxSize;
+  ({int cols, int rows, double w, double h, double score})? best;
   for (var cols = 1; cols <= n; cols++) {
     final rows = (n / cols).ceil();
     if ((rows - 1) * cols >= n) continue; // Spaltenzahl ergibt leere Zeile
-    final gx = (inner.width - cols * size.width) / (cols + 1);
-    final gy = (inner.height - rows * size.height) / (rows + 1);
-    if (cols > 1 && gx < gap / 2 || rows > 1 && gy < gap / 2) continue;
-    if (gx < 0 || gy < 0) continue;
-    // Bevorzugt: Abstände waagerecht und senkrecht möglichst ähnlich (füllt die Fläche gleichmäßig)
-    // und möglichst volle Zeilen (4 Karten lieber 2 × 2 als 3 + 1).
-    final score = (gx - gy).abs() + (cols * rows - n) * (size.width + size.height) / 2;
-    if (best == null || score < best.score) best = (cols: cols, rows: rows, gx: gx, gy: gy, score: score);
+    var w = ((inner.width - (cols - 1) * gap) / cols).clamp(minS.width, maxS.width);
+    var h = ((inner.height - (rows - 1) * gap) / rows).clamp(minS.height, maxS.height);
+    if (w / h > _maxRatio) w = math.max(minS.width, h * _maxRatio);
+    if (w / h < _minRatio) h = math.max(minS.height, w / _minRatio);
+    w = math.max(minS.width, (w / 10).floorToDouble() * 10);
+    h = math.max(minS.height, (h / 10).floorToDouble() * 10);
+    final needW = cols * w + (cols - 1) * gap, needH = rows * h + (rows - 1) * gap;
+    // Anteil der (ggf. gewachsenen) Fläche, den die Karten bedecken, je mehr, desto besser; und muss
+    // der Abschnitt wachsen, dann möglichst wenig (sonst würde er z. B. zu einer langen Zeile).
+    final big = math.max(inner.width, needW) * math.max(inner.height, needH);
+    final score = n * w * h / big * (inner.width * inner.height / big);
+    if (best == null || score > best.score + 1e-9) best = (cols: cols, rows: rows, w: w, h: h, score: score);
   }
-  if (best == null) return null;
+  final b = best!;
+  final needW = b.cols * b.w + (b.cols - 1) * gap, needH = b.rows * b.h + (b.rows - 1) * gap;
+  // Abschnitt passt sich den Karten an (aufs Raster gerundet, nie kleiner als nötig).
+  double up(double v) => (v / boardGrid).ceilToDouble() * boardGrid;
+  final newArea = Rect.fromLTWH(area.left, area.top, up(needW + 2 * pad), up(needH + 2 * pad));
+  final box = newArea.deflate(pad);
+  // Rest vom Aufrunden gleichmäßig verteilen: Karten mittig im Abschnitt.
+  final left = box.left + (box.width - needW) / 2, top = box.top + (box.height - needH) / 2;
   final out = <String, Rect>{};
-  for (final (i, c) in ordered.indexed) {
-    final col = i % best.cols, row = i ~/ best.cols;
+  for (final (i, id) in ids.indexed) {
+    final col = i % b.cols, row = i ~/ b.cols;
     // Letzte, nicht volle Zeile mittig unter den anderen.
-    final inRow = row == best.rows - 1 ? n - row * best.cols : best.cols;
-    final gx = (inner.width - inRow * size.width) / (inRow + 1);
-    final x = inner.left + gx + col * (size.width + gx);
-    final y = inner.top + best.gy + row * (size.height + best.gy);
-    out[c.id] = Rect.fromLTWH(x.roundToDouble(), y.roundToDouble(), size.width, size.height);
+    final inRow = row == b.rows - 1 ? n - row * b.cols : b.cols;
+    final shift = (b.cols - inRow) * (b.w + gap) / 2;
+    final x = left + shift + col * (b.w + gap);
+    final y = top + row * (b.h + gap);
+    out[id] = Rect.fromLTWH(x.roundToDouble(), y.roundToDouble(), b.w, b.h);
   }
-  return out;
+  return (cards: out, area: newArea);
+}
+
+// ---- Freie Stellen ----
+/// Freie Stelle für ein neues Element der Größe [size], möglichst nah an [near] (Mitte): überdeckt keine
+/// der Flächen [taken] (Karten, Abschnitte) und hält [margin] Abstand. Ergebnis = linke obere Ecke auf dem Raster.
+Offset freeSpot(Size size, Offset near, Iterable<Rect> taken, {double margin = boardGrid * 2}) {
+  final blocked = [for (final r in taken) r.inflate(margin)];
+  Offset at(Offset c) => Offset(snapToGrid(c.dx - size.width / 2), snapToGrid(c.dy - size.height / 2));
+  bool free(Offset tl) => !blocked.any((r) => r.overlaps(tl & size));
+  const step = boardGrid * 2;
+  for (var ring = 0; ring <= 200; ring++) {
+    Offset? found;
+    var bestD = double.infinity;
+    void check(int i, int j) {
+      final tl = at(near + Offset(i * step, j * step));
+      if (!free(tl)) return;
+      final d = ((tl & size).center - near).distanceSquared;
+      if (d < bestD) {
+        bestD = d;
+        found = tl;
+      }
+    }
+
+    if (ring == 0) {
+      check(0, 0);
+    } else {
+      for (var k = -ring; k <= ring; k++) {
+        check(k, -ring);
+        check(k, ring);
+        if (k != -ring && k != ring) {
+          check(-ring, k);
+          check(ring, k);
+        }
+      }
+    }
+    if (found != null) return found!;
+  }
+  // Notfall: unter allem anderen.
+  final bottom = blocked.isEmpty ? near.dy : blocked.map((r) => r.bottom).reduce(math.max);
+  return Offset(snapToGrid(near.dx - size.width / 2), snapToGrid(bottom + margin));
+}
+
+/// Karte [card] wurde im Abschnitt [area] losgelassen, in dem schon [others] liegen. Sind die anderen
+/// gleich groß, bekommt sie deren Größe und rutscht auf den nächsten freien Platz in ihrem Raster;
+/// sonst nur auf eine freie Stelle im Abschnitt. Ist kein Platz frei, wächst der Abschnitt nach unten.
+({Rect card, Rect area}) slotInSection(BoardCard card, Rect area, List<BoardCard> others) {
+  const pad = boardGrid;
+  final inner = area.deflate(pad);
+  final sizes = others.map((c) => c.size).toSet();
+  final size = sizes.length == 1 ? sizes.first : card.size;
+  final want = Offset(card.x, card.y);
+  bool clear(Rect r) => !others.any((o) => o.rect.deflate(1).overlaps(r));
+  if (others.isEmpty || sizes.length != 1) {
+    // Kein gemeinsames Raster: nur in den Abschnitt holen und Überdeckungen vermeiden.
+    final r0 = Offset(
+          snapToGrid(want.dx.clamp(inner.left, math.max(inner.left, inner.right - size.width))),
+          snapToGrid(want.dy.clamp(inner.top, math.max(inner.top, inner.bottom - size.height))),
+        ) &
+        size;
+    if (clear(r0)) return (card: r0, area: area);
+    final tl = freeSpot(size, r0.center, others.map((o) => o.rect), margin: boardGrid / 2);
+    final r = tl & size;
+    return (card: r, area: area.expandToInclude(r.inflate(pad)));
+  }
+  // Raster der anderen: ihre Spalten und Zeilen, nach beiden Seiten fortgesetzt.
+  double stepOf(Iterable<double> vs, double len) {
+    final s = vs.toSet().toList()..sort();
+    var step = double.infinity;
+    for (var i = 1; i < s.length; i++) {
+      final d = s[i] - s[i - 1];
+      if (d >= len * .9 && d < step) step = d;
+    }
+    return step.isFinite ? step : len + fillGap;
+  }
+
+  final sx = stepOf(others.map((o) => o.x), size.width), sy = stepOf(others.map((o) => o.y), size.height);
+  List<double> line(Iterable<double> vs, double step, double lo, double hi, double len) {
+    final out = vs.toSet();
+    final base = vs.reduce(math.min);
+    for (var v = base - step; v >= lo - .5; v -= step) {
+      out.add(v);
+    }
+    for (var v = vs.reduce(math.max) + step; v + len <= hi + .5; v += step) {
+      out.add(v);
+    }
+    return out.toList();
+  }
+
+  final xs = line(others.map((o) => o.x), sx, inner.left, inner.right, size.width);
+  final ys = line(others.map((o) => o.y), sy, inner.top, inner.bottom, size.height);
+  Rect? bestR;
+  var bestD = double.infinity;
+  for (final x in xs) {
+    for (final y in ys) {
+      final r = Offset(x, y) & size;
+      if (r.right > area.right + .5 || r.bottom > area.bottom + .5 || r.left < area.left - .5 || r.top < area.top - .5) continue;
+      if (!clear(r)) continue;
+      final d = (Offset(x, y) - want).distanceSquared;
+      if (d < bestD) {
+        bestD = d;
+        bestR = r;
+      }
+    }
+  }
+  if (bestR != null) return (card: bestR, area: area);
+  // Kein Platz: neue Zeile unter den anderen, in der Spalte, die am nächsten liegt.
+  final y = others.map((o) => o.y).reduce(math.max) + sy;
+  final x = xs.reduce((a, b) => (a - want.dx).abs() <= (b - want.dx).abs() ? a : b);
+  final r = Offset(x, y) & size;
+  final grown = Rect.fromLTRB(area.left, area.top, area.right, math.max(area.bottom, ((r.bottom + boardGrid * 2) / boardGrid).ceilToDouble() * boardGrid));
+  return (card: r, area: grown);
 }
 
 // ---- Vorlagen ----

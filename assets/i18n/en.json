@@ -768,5 +768,17 @@
   "Wurde er verschoben, such ihn. Sonst lege ihn neu an, dann startet die App leer.": "If you moved it, find it. Otherwise create it again and the app starts empty.",
   "Ordner suchen …": "Find folder …",
   "Neu aus Dropbox laden": "Reload from Dropbox",
-  "Neu anfangen": "Start fresh"
+  "Neu anfangen": "Start fresh",
+  "Vorschau": "Preview",
+  "Bearbeiten": "Edit",
+  "Kopieren (Strg+C)": "Copy (Ctrl+C)",
+  "Duplizieren (Strg+D)": "Duplicate (Ctrl+D)",
+  "Neue Idee hier": "New idea here",
+  "Neue Notiz hier": "New note here",
+  "Einfügen (Strg+V)": "Paste (Ctrl+V)",
+  "1 Karte kopiert.": "1 card copied.",
+  "{n} Karten kopiert.": "{n} cards copied.",
+  "Tippen: Vorschau · Halten: Menü · Punkt rechts unten: Größe": "Tap: preview · Hold: menu · Dot bottom right: size",
+  "Klick: Vorschau · Rechtsklick: Menü · Umschalt + Ziehen: Rahmen · Mausrad: zoomen": "Click: preview · Right-click: menu · Shift + drag: select · Wheel: zoom",
+  "Kein Text.": "No text."
 }
