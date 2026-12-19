@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -45,8 +47,49 @@ class MainActivity : FlutterActivity() {
                 result.notImplemented()
             }
         }
+        // Update aus der App: APK an den Installer geben und die alte Version ganz schließen.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ideenablage/update").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "canInstall" -> result.success(
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()
+                )
+                "allowInstall" -> {
+                    // Einstellung „Unbekannte Apps installieren“ für diese App öffnen.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        startActivity(
+                            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                        )
+                    }
+                    result.success(null)
+                }
+                "installApk" -> {
+                    try {
+                        installApk(File(call.arguments as String))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("install", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         pending = readIntent(intent)
         if (isAlarmIntent(intent)) showOnLockScreen(true)
+    }
+
+    /**
+     * Öffnet den Paket-Installer für [apk] in einer eigenen Aufgabe und schließt diese App samt
+     * Eintrag in den „Zuletzt verwendet“-Apps. Sonst bleibt dort die alte Version stehen,
+     * und „Öffnen“ im Installer startet die neue Version daneben.
+     */
+    private fun installApk(apk: File) {
+        val uri = FileProvider.getUriForFile(this, "$packageName.updates", apk)
+        val install = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(install)
+        finishAndRemoveTask()
     }
 
     /** Vom Wecker (Vollbild-Benachrichtigung) geöffnet? */

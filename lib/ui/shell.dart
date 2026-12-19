@@ -9,13 +9,19 @@ import '../store.dart';
 import 'board.dart';
 import 'calendar.dart';
 import 'done_page.dart';
+import 'lexicon.dart';
+import 'relations.dart';
 import 'settings_page.dart';
 import 'storyboard.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
+import 'worlds_ui.dart';
 import '../i18n.dart';
+import '../worldbuilding.dart';
 
-enum Section { board, calendar, storyboard, done, settings }
+/// Bereiche der App. Lexikon und Beziehungsnetz (ab 1.20.0) stehen hinten, damit die
+/// Handy-Leiste (erste fünf) gleich bleibt.
+enum Section { board, calendar, storyboard, done, settings, lexicon, relations }
 
 /// Grundgerüst: Seitenleiste am PC, untere Navigationsleiste am Handy.
 class Shell extends StatefulWidget {
@@ -127,6 +133,7 @@ class _ShellState extends State<Shell> {
       Section.board => BoardPage(
           categoryId: categoryId,
           onCategory: _pickCategory,
+          onSection: (s) => setState(() => section = s),
           showCategoryChips: !wide,
           openSettings: () => setState(() => section = Section.settings),
         ),
@@ -134,6 +141,8 @@ class _ShellState extends State<Shell> {
       Section.storyboard => StoryboardPage(boardId: boardId, onBoard: (id) => setState(() => boardId = id)),
       Section.done => const DonePage(),
       Section.settings => const SettingsPage(),
+      Section.lexicon => const LexiconPage(),
+      Section.relations => const RelationsPage(),
     };
 
     if (wide) {
@@ -163,7 +172,7 @@ class _ShellState extends State<Shell> {
         data: NavigationBarTheme.of(context).copyWith(
             labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11, fontWeight: FontWeight.w500))),
         child: NavigationBar(
-        selectedIndex: section.index,
+        selectedIndex: section.index < 5 ? section.index : 0,
         onDestinationSelected: (i) => setState(() => section = Section.values[i]),
         destinations: [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: tr('Pinnwand')),
@@ -178,7 +187,7 @@ class _ShellState extends State<Shell> {
   }
 }
 
-class _Sidebar extends StatelessWidget {
+class _Sidebar extends StatefulWidget {
   const _Sidebar({
     required this.section,
     required this.categoryId,
@@ -195,11 +204,42 @@ class _Sidebar extends StatelessWidget {
   final ValueChanged<String?> onBoard;
 
   @override
+  State<_Sidebar> createState() => _SidebarState();
+}
+
+class _SidebarState extends State<_Sidebar> {
+  /// Aufgeklappte Welten (die gewählte ist immer offen, außer man klappt sie zu).
+  final Set<String> _open = {};
+  final Set<String> _closed = {};
+
+  bool _isOpen(AppStore store, String id) =>
+      _open.contains(id) || (id == store.currentWorldId && !_closed.contains(id));
+
+  void _toggle(AppStore store, String id) => setState(() {
+        if (_isOpen(store, id)) {
+          _open.remove(id);
+          _closed.add(id);
+        } else {
+          _closed.remove(id);
+          _open.add(id);
+        }
+      });
+
+  void _selectWorld(AppStore store, String id, {String? categoryId}) {
+    if (store.currentWorldId != id) store.currentWorldId = id;
+    _closed.remove(id);
+    widget.onCategory(categoryId);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
-    final entries = store.entries;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final section = widget.section;
+    final worldEntries = store.worldEntries();
+    final all = store.entries;
+    final typed = worldEntries.where((e) => store.typeOf(e) != null).length;
 
     return Container(
       decoration: BoxDecoration(color: p.card, border: Border(right: BorderSide(color: p.line))),
@@ -230,93 +270,235 @@ class _Sidebar extends StatelessWidget {
           _NavTile(
             icon: Icons.dashboard_outlined,
             label: tr('Pinnwand'),
-            selected: section == Section.board && categoryId == null,
-            onTap: () => onCategory(null),
-            trailing: '${entries.length}',
+            selected: section == Section.board && widget.categoryId == null,
+            onTap: () => widget.onCategory(null),
+            trailing: '${worldEntries.length}',
           ),
           _NavTile(
             icon: Icons.calendar_month_outlined,
             label: tr('Kalender'),
             selected: section == Section.calendar,
-            onTap: () => onSection(Section.calendar),
+            onTap: () => widget.onSection(Section.calendar),
           ),
           _NavTile(
             icon: Icons.account_tree_outlined,
             label: tr('Storyboard'),
             selected: section == Section.storyboard,
-            onTap: () => onBoard(boardId),
+            onTap: () => widget.onBoard(widget.boardId),
             trailing: '${store.boards.length}',
+          ),
+          _NavTile(
+            icon: Icons.menu_book_outlined,
+            label: tr('Lexikon'),
+            selected: section == Section.lexicon,
+            onTap: () => widget.onSection(Section.lexicon),
+            trailing: typed == 0 ? null : '$typed',
+          ),
+          _NavTile(
+            icon: Icons.hub_outlined,
+            label: tr('Beziehungsnetz'),
+            selected: section == Section.relations,
+            onTap: () => widget.onSection(Section.relations),
           ),
           _NavTile(
             icon: Icons.task_alt_outlined,
             label: tr('Erledigt'),
             selected: section == Section.done,
-            onTap: () => onSection(Section.done),
+            onTap: () => widget.onSection(Section.done),
             trailing: '${store.doneItems.length}',
           ),
-          const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: Text(tr('Kategorien').toUpperCase(),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: .8, color: p.muted)),
-          ),
+          const SizedBox(height: 12),
           Expanded(
-            // Kategorien: gedrückt halten und ziehen ändert die Reihenfolge (Handy und PC).
-            child: ReorderableListView(
-              buildDefaultDragHandles: false,
-              onReorderItem: (from, to) {
-                final list = [...store.categories];
-                final moved = list.removeAt(from);
-                list.insert(to, moved);
-                store.reorderCategories([for (final c in list) c.id]);
-              },
-              footer: Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: TextButton.icon(
-                    style: TextButton.styleFrom(
-                      alignment: Alignment.centerLeft,
-                      foregroundColor: p.muted,
-                      minimumSize: const Size(44, 40),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onPressed: () async {
-                      final c = await showCategoryDialog(context);
-                      if (c != null) onCategory(c.id);
-                    },
-                    icon: const Icon(Icons.add, size: 18),
-                    label: Text(tr('Neue Kategorie')),
-                  ),
-                ),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: -16),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+              decoration: BoxDecoration(
+                color: p.ground.withValues(alpha: .5),
+                border: Border(top: BorderSide(color: p.line), bottom: BorderSide(color: p.line)),
               ),
-              children: [
-                for (final (i, c) in store.categories.indexed)
-                  ReorderableDelayedDragStartListener(
-                    key: ValueKey(c.id),
-                    index: i,
-                    child: _NavTile(
-                      dot: p.category(c.color),
-                      label: c.name,
-                      selected: section == Section.board && categoryId == c.id,
-                      onTap: () => onCategory(c.id),
-                      onEdit: () => showCategoryDialog(context, existing: c),
-                      // Langes Drücken verschiebt (bearbeiten über „…“ oder Rechtsklick).
-                      editOnLongPress: false,
-                      trailing: '${entries.where((e) => e.categoryId == c.id).length}',
+              child: ListView(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 0, 0, 6),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(tr('Welten'),
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted)),
+                        ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(0, 32),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            visualDensity: VisualDensity.compact,
+                            foregroundColor: p.accentText,
+                            side: BorderSide(color: p.accent.withValues(alpha: .5)),
+                            backgroundColor: p.hover,
+                          ),
+                          onPressed: () async {
+                            final w = await showWorldDialog(context);
+                            if (w != null) _selectWorld(store, w.id);
+                          },
+                          icon: const Icon(Icons.add, size: 16),
+                          label: Text(tr('Neue Welt'), style: const TextStyle(fontSize: 13)),
+                        ),
+                      ],
                     ),
                   ),
-              ],
+                  for (final w in store.worlds) ...[
+                    _WorldTile(
+                      world: w,
+                      open: _isOpen(store, w.id),
+                      selected: w.id == store.currentWorldId,
+                      count: all.where((e) => store.worldOfEntry(e) == w.id).length,
+                      onToggle: () => _toggle(store, w.id),
+                      onTap: () => _selectWorld(store, w.id),
+                      onEdit: () => showWorldDialog(context, existing: w),
+                    ),
+                    if (_isOpen(store, w.id)) _categories(context, store, w),
+                  ],
+                ],
+              ),
             ),
           ),
-          SyncCard(openSettings: () => onSection(Section.settings)),
+          const SizedBox(height: 12),
+          SyncCard(openSettings: () => widget.onSection(Section.settings)),
           _NavTile(
             icon: Icons.settings_outlined,
             label: tr('Einstellungen'),
             selected: section == Section.settings,
-            onTap: () => onSection(Section.settings),
+            onTap: () => widget.onSection(Section.settings),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Kategorien einer Welt (gedrückt halten und ziehen ändert die Reihenfolge).
+  Widget _categories(BuildContext context, AppStore store, World w) {
+    final p = Palette.of(context);
+    final cats = store.categoriesIn(w.id);
+    final current = w.id == store.currentWorldId;
+    return Padding(
+      padding: const EdgeInsets.only(left: 18, bottom: 6),
+      child: ReorderableListView(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        onReorderItem: (from, to) {
+          final list = [...cats];
+          final moved = list.removeAt(from);
+          list.insert(to, moved);
+          store.reorderCategories([for (final c in list) c.id]);
+        },
+        footer: Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            style: TextButton.styleFrom(
+              alignment: Alignment.centerLeft,
+              foregroundColor: p.muted,
+              minimumSize: const Size(44, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: () async {
+              if (!current) store.currentWorldId = w.id;
+              final c = await showCategoryDialog(context);
+              if (c != null) widget.onCategory(c.id);
+            },
+            icon: const Icon(Icons.add, size: 16),
+            label: Text(tr('Neue Kategorie'), style: const TextStyle(fontSize: 13)),
+          ),
+        ),
+        children: [
+          for (final (i, c) in cats.indexed)
+            ReorderableDelayedDragStartListener(
+              key: ValueKey(c.id),
+              index: i,
+              child: _NavTile(
+                dot: p.category(c.color),
+                round: true,
+                label: c.name,
+                selected: current && widget.section == Section.board && widget.categoryId == c.id,
+                onTap: () => _selectWorld(store, w.id, categoryId: c.id),
+                onEdit: () => showCategoryDialog(context, existing: c),
+                editOnLongPress: false,
+                trailing: '${store.entries.where((e) => e.categoryId == c.id).length}',
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Zeile einer Welt: Pfeil zum Auf-/Zuklappen, Farbpunkt, Name, Anzahl Ideen.
+class _WorldTile extends StatelessWidget {
+  const _WorldTile({
+    required this.world,
+    required this.open,
+    required this.selected,
+    required this.count,
+    required this.onToggle,
+    required this.onTap,
+    required this.onEdit,
+  });
+  final World world;
+  final bool open, selected;
+  final int count;
+  final VoidCallback onToggle, onTap, onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected ? p.hover : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          onSecondaryTap: onEdit,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 32,
+                  child: IconButton(
+                    tooltip: open ? tr('Zuklappen') : tr('Aufklappen'),
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    onPressed: onToggle,
+                    icon: AnimatedRotation(
+                      turns: open ? .25 : 0,
+                      duration: const Duration(milliseconds: 150),
+                      child: Icon(Icons.chevron_right, color: p.muted),
+                    ),
+                  ),
+                ),
+                WorldDot(world: world),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(world.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: selected ? p.accentText : p.ink)),
+                ),
+                Text('$count', style: TextStyle(fontSize: 12, color: p.muted)),
+                SizedBox(
+                  width: 28,
+                  child: IconButton(
+                    tooltip: tr('Welt bearbeiten'),
+                    padding: EdgeInsets.zero,
+                    iconSize: 16,
+                    onPressed: onEdit,
+                    icon: Icon(Icons.more_horiz, color: p.muted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -332,8 +514,10 @@ class _NavTile extends StatelessWidget {
     this.onEdit,
     this.trailing,
     this.editOnLongPress = true,
+    this.round = false,
   });
   final bool editOnLongPress;
+  final bool round;
   final IconData? icon;
   final Color? dot;
   final String label;
@@ -364,7 +548,7 @@ class _NavTile extends StatelessWidget {
                 children: [
                   if (icon != null) Icon(icon, size: 18, color: fg),
                   if (dot != null)
-                    Container(width: 10, height: 10, decoration: BoxDecoration(color: dot, borderRadius: BorderRadius.circular(3))),
+                    Container(width: round ? 8 : 10, height: round ? 8 : 10, decoration: BoxDecoration(color: dot, borderRadius: BorderRadius.circular(round ? 4 : 3))),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(label,
@@ -398,6 +582,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
   final store = AppScope.of(context);
   final name = TextEditingController(text: existing?.name ?? '');
   var color = existing?.color ?? categoryColors[store.categories.length % categoryColors.length];
+  var worldId = existing == null ? store.currentWorldId : worldOfCategory(existing);
   String? nameError;
 
   return showDialog<IdeaCategory>(
@@ -408,7 +593,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
         Future<void> save() async {
           final n = name.text.trim();
           if (n.isEmpty) return;
-          final taken = store.categories.any((c) =>
+          final taken = store.categoriesIn(worldId).any((c) =>
               c.id != existing?.id && normalizeCategoryName(c.name) == normalizeCategoryName(n));
           if (taken && existing != null) {
             setState(() => nameError = tr('Diesen Namen gibt es schon.'));
@@ -417,7 +602,11 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
           if (existing != null) {
             existing.name = n;
             existing.color = color;
-            await store.saveCategory(existing);
+            if (worldOfCategory(existing) != worldId) {
+              await store.moveCategoryToWorld(existing, worldId);
+            } else {
+              await store.saveCategory(existing);
+            }
             if (ctx.mounted) Navigator.pop(ctx, existing);
           } else {
             final c = await store.addCategory(n, color);
@@ -439,6 +628,24 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                   decoration: InputDecoration(labelText: tr('Name'), errorText: nameError),
                   onSubmitted: (_) => save(),
                 ),
+                if (existing != null && store.hasSeveralWorlds) ...[
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: worldId,
+                    decoration: InputDecoration(labelText: tr('Welt')),
+                    items: [
+                      for (final w in store.worlds)
+                        DropdownMenuItem(value: w.id, child: Row(children: [WorldDot(world: w), const SizedBox(width: 8), Text(w.name)])),
+                    ],
+                    onChanged: (v) => setState(() => worldId = v ?? worldId),
+                  ),
+                  if (worldId != worldOfCategory(existing))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(tr('Die Kategorie zieht mit allen Ideen in diese Welt um.'),
+                          style: TextStyle(fontSize: 12, color: p.muted)),
+                    ),
+                ],
                 const SizedBox(height: 16),
                 Wrap(
                   spacing: 8,
@@ -468,10 +675,12 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
             ),
           ),
           actions: [
-            if (existing != null && store.categories.length > 1)
+            if (existing != null && store.allCategories.length > 1)
               TextButton(
                 onPressed: () async {
-                  final others = store.categories.where((c) => c.id != existing.id).toList();
+                  // Erst Kategorien derselben Welt, sonst irgendeine.
+                  final same = store.categoriesIn(worldOfCategory(existing)).where((c) => c.id != existing.id).toList();
+                  final others = same.isNotEmpty ? same : store.allCategories.where((c) => c.id != existing.id).toList();
                   final ok = await showDialog<bool>(
                     context: ctx,
                     builder: (c2) => AlertDialog(

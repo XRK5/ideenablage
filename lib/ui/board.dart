@@ -11,13 +11,25 @@ import 'entry_page.dart';
 import 'shell.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
+import 'worlds_ui.dart';
 import '../i18n.dart';
+import '../worldbuilding.dart';
 
 /// Pinnwand: Karten aller Ideen, gefiltert nach Kategorie und Suche.
 class BoardPage extends StatefulWidget {
-  const BoardPage({super.key, required this.categoryId, required this.onCategory, required this.showCategoryChips, required this.openSettings});
+  const BoardPage({
+    super.key,
+    required this.categoryId,
+    required this.onCategory,
+    required this.showCategoryChips,
+    required this.openSettings,
+    this.onSection,
+  });
   final String? categoryId;
   final ValueChanged<String?> onCategory;
+
+  /// Bereich wechseln (Handy: Lexikon und Beziehungsnetz über das Welt-Menü).
+  final ValueChanged<Section>? onSection;
   final bool showCategoryChips;
   final VoidCallback openSettings;
 
@@ -28,8 +40,16 @@ class BoardPage extends StatefulWidget {
 class _BoardPageState extends State<BoardPage> {
   String query = '';
 
+  /// Filter nach Ideen-Typ (null = alle).
+  String? _type;
+
   Future<void> _newEntry() async {
     final store = AppScope.of(context);
+    if (store.categories.isEmpty) {
+      final c = await showCategoryDialog(context);
+      if (c == null) return;
+    }
+    if (!mounted) return;
     final cat = widget.categoryId ?? store.categories.first.id;
     final e = await store.createEntry(cat);
     if (!mounted) return;
@@ -40,10 +60,15 @@ class _BoardPageState extends State<BoardPage> {
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
-    final cat = widget.categoryId == null ? null : store.category(widget.categoryId!);
+    var cat = widget.categoryId == null ? null : store.category(widget.categoryId!);
+    // Kategorie aus einer anderen Welt (z. B. nach Weltwechsel): ganze Welt zeigen.
+    if (cat != null && worldOfCategory(cat) != store.currentWorldId) cat = null;
     final q = query.trim().toLowerCase();
     final filter = store.filter;
-    final list = filter.apply(store.entries, categoryId: cat?.id, query: q);
+    final typeCounts = store.typeCounts();
+    if (_type != null && !typeCounts.containsKey(_type)) _type = null;
+    var list = filter.apply(store.worldEntries(), categoryId: cat?.id, query: q);
+    if (_type != null) list = list.where((e) => e.typeId == _type).toList();
     final groups = groupEntries(list, filter.sort, store.categories);
     final narrow = MediaQuery.sizeOf(context).width < 600;
 
@@ -67,8 +92,11 @@ class _BoardPageState extends State<BoardPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(cat?.name ?? tr('Alle Ideen'),
-                          style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+                      if (widget.showCategoryChips)
+                        _worldMenu(context, store, cat?.name ?? (store.hasSeveralWorlds ? store.currentWorld.name : tr('Alle Ideen')), narrow)
+                      else
+                        Text(cat?.name ?? (store.hasSeveralWorlds ? store.currentWorld.name : tr('Alle Ideen')),
+                            style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
                       const SizedBox(height: 4),
                       Text(countLabel(list.length, tr('1 Eintrag'), tr('{n} Einträge')),
                           style: TextStyle(fontSize: 14, color: p.muted)),
@@ -133,6 +161,38 @@ class _BoardPageState extends State<BoardPage> {
                         },
                       ),
                     ),
+                  ],
+                ),
+              ),
+            ),
+          if (typeCounts.isNotEmpty)
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: 48,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 32),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: Text(tr('Alle Typen')),
+                        selected: _type == null,
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _type = null),
+                      ),
+                    ),
+                    for (final t in store.types.where((t) => typeCounts.containsKey(t.id)))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          avatar: Icon(typeIcon(t), size: 16, color: typeColor(context, t)),
+                          label: Text('${t.name} ${typeCounts[t.id]}'),
+                          selected: _type == t.id,
+                          showCheckmark: false,
+                          onSelected: (_) => setState(() => _type = _type == t.id ? null : t.id),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -230,6 +290,54 @@ class _BoardPageState extends State<BoardPage> {
         const SizedBox(width: 12),
         Expanded(child: Divider(color: p.line, height: 1)),
       ],
+    );
+  }
+
+  /// Handy: Titel mit Welt-Menü (Welt wechseln, neue Welt, Lexikon, Beziehungsnetz).
+  Widget _worldMenu(BuildContext context, AppStore store, String title, bool narrow) {
+    final p = Palette.of(context);
+    return PopupMenuButton<String>(
+      tooltip: tr('Welt wechseln'),
+      position: PopupMenuPosition.under,
+      onSelected: (v) async {
+        if (v == '+') {
+          final w = await showWorldDialog(context);
+          if (w != null) {
+            store.currentWorldId = w.id;
+            widget.onCategory(null);
+          }
+        } else if (v == 'lex') {
+          widget.onSection?.call(Section.lexicon);
+        } else if (v == 'net') {
+          widget.onSection?.call(Section.relations);
+        } else if (v == 'edit') {
+          await showWorldDialog(context, existing: store.currentWorld);
+        } else {
+          store.currentWorldId = v;
+          widget.onCategory(null);
+        }
+      },
+      itemBuilder: (c) => [
+        for (final w in store.worlds)
+          CheckedPopupMenuItem(value: w.id, checked: w.id == store.currentWorldId, child: Text(w.name)),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: '+', child: ListTile(leading: const Icon(Icons.add), title: Text(tr('Neue Welt')))),
+        PopupMenuItem(value: 'edit', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(tr('Welt bearbeiten')))),
+        const PopupMenuDivider(),
+        PopupMenuItem(value: 'lex', child: ListTile(leading: const Icon(Icons.menu_book_outlined), title: Text(tr('Lexikon')))),
+        PopupMenuItem(value: 'net', child: ListTile(leading: const Icon(Icons.hub_outlined), title: Text(tr('Beziehungsnetz')))),
+      ],
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: Text(title,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+          ),
+          Icon(Icons.expand_more, color: p.muted),
+        ],
+      ),
     );
   }
 
@@ -350,7 +458,8 @@ class EntryCard extends StatelessWidget {
     final p = Palette.of(context);
     final cat = store.category(entry.categoryId);
     final color = cat == null ? p.muted : p.category(cat.color);
-    final image = entry.files.where(isImageFile).firstOrNull;
+    final type = store.typeOf(entry);
+    final image = type != null ? portraitOf(store, entry) : entry.files.where(isImageFile).firstOrNull;
     final n = entry.files.length;
     final links = store.linkedEntries(entry).length;
 
@@ -370,13 +479,18 @@ class EntryCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   image != null
-                      ? Image.file(
-                          File(store.filePath(entry, image)),
+                      ? Image(
+                          image: thumbnailImage(store.filePath(entry, image), 800),
                           fit: BoxFit.cover,
-                          cacheWidth: 600,
                           errorBuilder: (_, _, _) => _placeholder(color),
                         )
-                      : _placeholder(color),
+                      : type != null
+                          ? Container(
+                              color: Color(type.color).withValues(alpha: .14),
+                              alignment: Alignment.center,
+                              child: EntryAvatar(entry: entry, size: 64),
+                            )
+                          : _placeholder(color),
                   if (entry.done)
                     Positioned(
                       top: 8,
@@ -417,7 +531,15 @@ class EntryCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (cat != null) CategoryChip(name: cat.name, color: color),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      clipBehavior: Clip.hardEdge,
+                      children: [
+                        if (cat != null) CategoryChip(name: cat.name, color: color),
+                        if (type != null) TypeChip(type: type),
+                      ],
+                    ),
                     const SizedBox(height: 8),
                     Text(
                       entry.title.isEmpty ? tr('Ohne Titel') : entry.title,
@@ -521,6 +643,13 @@ class EntryCard extends StatelessWidget {
 }
 
 /// Farbfilter für Erledigtes: nimmt die Farben heraus.
+/// Vorschaubild, das in beiden Richtungen höchstens [max] Pixel groß geladen wird.
+/// Nur die Breite zu begrenzen reicht nicht: ein sehr langes Bild (z. B. Bildschirmfoto einer
+/// ganzen Webseite) wird sonst zehntausende Pixel hoch, was auf manchen Handys die Grafik
+/// überfordert (ganzer Bildschirm schwarz).
+ImageProvider thumbnailImage(String path, int max) =>
+    ResizeImage(FileImage(File(path)), width: max, height: max, policy: ResizeImagePolicy.fit);
+
 const greyscale = ColorFilter.matrix(<double>[
   0.2126, 0.7152, 0.0722, 0, 0, //
   0.2126, 0.7152, 0.0722, 0, 0, //

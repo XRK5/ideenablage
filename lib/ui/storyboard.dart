@@ -19,6 +19,8 @@ import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
 import 'prompt_panel.dart';
 import 'entry_page.dart';
 import 'theme.dart';
+import 'worlds_ui.dart';
+import '../worldbuilding.dart';
 import '../i18n.dart';
 
 /// Wunsch, ein bestimmtes Board zu zeigen (z. B. aus dem Rückverweis in einer Idee). Die Shell hört darauf.
@@ -2301,6 +2303,34 @@ class _BoardMenu extends StatelessWidget {
           case '+import':
             final id = await importBoardFlow(context);
             if (id != null) onBoard(id);
+          case '+world':
+            final w = await showDialog<String>(
+              context: context,
+              builder: (c) => SimpleDialog(
+                title: Text(tr('Board in Welt verschieben')),
+                children: [
+                  for (final w in store.worlds)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(c, w.id),
+                      child: Row(children: [
+                        WorldDot(world: w),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(w.name)),
+                        if (w.id == store.boardWorld(board)) const Icon(Icons.check, size: 18),
+                      ]),
+                    ),
+                ],
+              ),
+            );
+            if (w != null && w != store.boardWorld(board)) {
+              if (w == defaultWorldId) {
+                board.extra.remove('worldId');
+              } else {
+                board.extra['worldId'] = w;
+              }
+              await store.saveBoard(board);
+              store.currentWorldId = w;
+            }
           case '+rename':
             final name = await _askName(context, tr('Board umbenennen'), board.name);
             if (name != null && name.trim().isNotEmpty) {
@@ -2345,6 +2375,7 @@ class _BoardMenu extends StatelessWidget {
         PopupMenuItem(value: '+export', child: Text(tr('Exportieren …'))),
         PopupMenuItem(value: '+import', child: Text(tr('Importieren …'))),
         PopupMenuItem(value: '+rename', child: Text(tr('Umbenennen …'))),
+        if (store.hasSeveralWorlds) PopupMenuItem(value: '+world', child: Text(tr('In andere Welt …'))),
         PopupMenuItem(value: '+delete', child: Text(tr('Board löschen …'))),
       ],
       child: Padding(
@@ -3455,8 +3486,8 @@ class _CardPanelState extends State<_CardPanel> {
           isExpanded: true,
           decoration: InputDecoration(labelText: tr('Kategorie'), isDense: true),
           items: [
-            for (final c in store.categories)
-              DropdownMenuItem(value: c.id, child: CategoryChip(name: c.name, color: p.category(c.color))),
+            for (final c in store.allCategories)
+              DropdownMenuItem(value: c.id, child: CategoryChip(name: categoryLabel(store, c), color: p.category(c.color))),
           ],
           onChanged: (id) {
             if (id == null) return;
@@ -3756,7 +3787,7 @@ class _IdeaPickerState extends State<_IdeaPicker> {
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
-    final list = store.entries
+    final list = store.worldEntries()
         .where((e) => !widget.exclude.contains(e.id))
         .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
         .toList();

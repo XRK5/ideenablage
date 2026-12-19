@@ -43,7 +43,7 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
   String? error;
 
   Future<void> run(StateSetter setState) async {
-    if (kind == UpdateKind.android || info.downloadUrl == null) {
+    if (info.downloadUrl == null) {
       await launchUrl(Uri.parse(info.downloadUrl ?? info.pageUrl), mode: LaunchMode.externalApplication);
       if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
       return;
@@ -59,7 +59,18 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
       await reminders.reschedule();
       await store.sync.finishPending().timeout(const Duration(seconds: 90), onTimeout: () {});
       void onProgress(double v) => setState(() => progress = v);
-      if (kind == UpdateKind.appImage) {
+      if (kind == UpdateKind.android) {
+        // Ohne Erlaubnis „Unbekannte Apps installieren“ erst dorthin schicken.
+        if (!await AndroidUpdate.canInstall()) {
+          await AndroidUpdate.allowInstall();
+          setState(() {
+            busy = false;
+            error = tr('Bitte „Unbekannte Apps installieren“ für Ideenablage erlauben und dann erneut auf „Aktualisieren“ tippen.');
+          });
+          return;
+        }
+        await AndroidUpdate.install(info, onProgress: onProgress);
+      } else if (kind == UpdateKind.appImage) {
         await Updater.installAppImage(info, onProgress: onProgress);
       } else {
         await Updater.installWindows(info, onProgress: onProgress);
@@ -88,7 +99,9 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
               children: [
                 Text(
                   kind == UpdateKind.android
-                      ? tr('Die APK wird im Browser geladen. Öffnen, um zu installieren.')
+                      ? busy
+                          ? tr('Wird geladen. Danach „Installieren“ tippen.')
+                          : tr('Die App lädt das Update und öffnet die Installation. Deine Daten bleiben.')
                       : busy
                           ? tr('Wird geladen. Die App startet danach neu.')
                           : tr('Die App lädt das Update und startet neu. Deine Daten bleiben.'),
@@ -116,7 +129,7 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
             TextButton(onPressed: busy ? null : () => Navigator.pop(c), child: Text(tr('Später'))),
             FilledButton(
               onPressed: busy ? null : () => run(setState),
-              child: Text(kind == UpdateKind.android ? tr('Herunterladen') : tr('Aktualisieren')),
+              child: Text(tr('Aktualisieren')),
             ),
           ],
         );

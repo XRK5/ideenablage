@@ -18,6 +18,8 @@ import 'ics_import.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
 import 'sync_widgets.dart';
 import 'theme.dart';
+import 'type_settings.dart';
+import 'worlds_ui.dart';
 import 'update_ui.dart';
 import '../i18n.dart';
 
@@ -71,6 +73,7 @@ class SettingsPage extends StatelessWidget {
                 ),
               ]),
               section(tr('Tags'), [const _TagSettings()]),
+              section(tr('Ideen-Typen'), [const TypeSettings()]),
               section(tr('Kalender'), [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -183,7 +186,7 @@ class SettingsPage extends StatelessWidget {
                     value: store.quickNoteCategoryId,
                     isExpanded: true,
                     items: [
-                      for (final c in store.categories) DropdownMenuItem(value: c.id, child: Text(c.name)),
+                      for (final c in store.allCategories) DropdownMenuItem(value: c.id, child: Text(categoryLabel(store, c))),
                     ],
                     onChanged: (id) {
                       if (id != null) store.quickNoteCategoryId = id;

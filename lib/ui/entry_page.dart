@@ -1,6 +1,5 @@
 import 'data_actions.dart';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
@@ -14,7 +13,10 @@ import '../storyboard_model.dart';
 import 'board.dart';
 import 'calendar.dart';
 import 'event_dialog.dart';
+import 'steckbrief.dart';
 import 'storyboard.dart';
+import 'worlds_ui.dart';
+import '../worldbuilding.dart';
 import 'theme.dart';
 import '../i18n.dart';
 
@@ -30,7 +32,32 @@ class EntryPage extends StatefulWidget {
 
 class _EntryPageState extends State<EntryPage> {
   late final TextEditingController title;
-  late final TextEditingController text;
+  late final NameHighlightController text;
+  final _textFocus = FocusNode();
+
+  /// Text für Gliederung und erkannte Namen (beim Tippen kurz verzögert aktualisiert).
+  String _liveText = '';
+  Timer? _liveTimer;
+
+  void _textChanged() {
+    if (text.text == _liveText) return;
+    _liveTimer?.cancel();
+    _liveTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) setState(() => _liveText = text.text);
+    });
+  }
+
+  void _jumpTo(OutlineItem it) {
+    _textFocus.requestFocus();
+    text.selection = TextSelection.collapsed(offset: it.offset.clamp(0, text.text.length));
+  }
+
+  Future<void> _chooseType(Entry e) async {
+    final id = await pickType(context, current: e.typeId);
+    if (id == null) return;
+    e.typeId = id;
+    await store.saveEntry(e);
+  }
   Timer? _debounce;
   late AppStore store;
   bool _init = false;
@@ -42,9 +69,19 @@ class _EntryPageState extends State<EntryPage> {
     if (!_init) {
       final e = store.entry(widget.entryId)!;
       title = TextEditingController(text: e.title);
-      text = TextEditingController(text: e.text);
+      text = NameHighlightController(
+        text: e.text,
+        color: Palette.of(context).accentText,
+        hits: (t) {
+          final cur = entry;
+          if (cur == null || cur.noAutoNames) return const [];
+          return store.nameMatcher(store.worldOfEntry(cur)).find(t, exceptId: cur.id);
+        },
+      );
+      text.addListener(_textChanged);
       _knownTitle = e.title;
       _knownText = e.text;
+      _liveText = e.text;
       _init = true;
       store.sync.editorOpened();
     } else {
@@ -89,10 +126,12 @@ class _EntryPageState extends State<EntryPage> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _liveTimer?.cancel();
     // Erst nach dem letzten Speichern abgleichen lassen.
     _save().whenComplete(store.sync.editorClosed);
     title.dispose();
     text.dispose();
+    _textFocus.dispose();
     super.dispose();
   }
 
@@ -144,7 +183,10 @@ class _EntryPageState extends State<EntryPage> {
     final e = entry;
     if (e == null) return const Scaffold();
     final cat = store.category(e.categoryId);
+    final type = store.typeOf(e);
     final wide = MediaQuery.sizeOf(context).width >= 900;
+    text.color = p.accentText;
+    final outline = outlineOf(_liveText);
 
     final article = Card(
       child: Padding(
@@ -152,20 +194,36 @@ class _EntryPageState extends State<EntryPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            DropdownButton<String>(
-              value: cat?.id,
-              hint: Text(tr('Kategorie wählen')),
-              underline: const SizedBox(),
-              borderRadius: BorderRadius.circular(10),
-              items: [
-                for (final c in store.categories)
-                  DropdownMenuItem(value: c.id, child: CategoryChip(name: c.name, color: p.category(c.color))),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<String>(
+                  value: cat?.id,
+                  hint: Text(tr('Kategorie wählen')),
+                  underline: const SizedBox(),
+                  borderRadius: BorderRadius.circular(10),
+                  items: [
+                    for (final c in store.allCategories)
+                      DropdownMenuItem(value: c.id, child: CategoryChip(name: categoryLabel(store, c), color: p.category(c.color))),
+                  ],
+                  onChanged: (id) {
+                    if (id == null) return;
+                    e.categoryId = id;
+                    store.saveEntry(e);
+                  },
+                ),
+                if (type != null)
+                  InkWell(borderRadius: BorderRadius.circular(99), onTap: () => _chooseType(e), child: TypeChip(type: type))
+                else
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: p.muted, visualDensity: VisualDensity.compact),
+                    onPressed: () => _chooseType(e),
+                    icon: const Icon(Icons.badge_outlined, size: 16),
+                    label: Text(tr('Typ'), style: const TextStyle(fontSize: 13)),
+                  ),
               ],
-              onChanged: (id) {
-                if (id == null) return;
-                e.categoryId = id;
-                store.saveEntry(e);
-              },
             ),
             TextField(
               controller: title,
@@ -190,6 +248,7 @@ class _EntryPageState extends State<EntryPage> {
             const SizedBox(height: 8),
             TextField(
               controller: text,
+              focusNode: _textFocus,
               onChanged: (_) => _changed(),
               maxLines: null,
               minLines: 10,
@@ -203,14 +262,20 @@ class _EntryPageState extends State<EntryPage> {
                 filled: false,
               ),
             ),
+            RecognizedNames(entry: e, text: _liveText),
           ],
         ),
       ),
     );
 
+    final hasParts = e.parentId != null || store.partsOf(e).isNotEmpty;
     final side = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (type != null) ...[SteckbriefCard(entry: e, type: type), const SizedBox(height: 16)],
+        if (outline.length >= 2) ...[OutlineCard(items: outline, onJump: _jumpTo), const SizedBox(height: 16)],
+        if (type != null || store.relationsOf(e).isNotEmpty) ...[RelationsCard(entry: e), const SizedBox(height: 16)],
+        if (type != null || hasParts) ...[PartsCard(entry: e), const SizedBox(height: 16)],
         _LinksCard(entry: e),
         const SizedBox(height: 16),
         _EventsCard(entry: e),
@@ -643,8 +708,12 @@ Color _catColor(BuildContext context, Entry e) {
 
 /// Auswahl einer Idee zum Verknüpfen, mit Suche nach Titel und Text. [exclude]: nicht anbieten.
 class EntryPicker extends StatefulWidget {
-  const EntryPicker({super.key, this.exclude = const {}});
+  const EntryPicker({super.key, this.exclude = const {}, this.only, this.title});
   final Set<String> exclude;
+
+  /// Nur diese Ideen zur Auswahl (z. B. die einer Welt oder eines Typs).
+  final List<Entry>? only;
+  final String? title;
 
   @override
   State<EntryPicker> createState() => _EntryPickerState();
@@ -659,12 +728,12 @@ class _EntryPickerState extends State<EntryPicker> {
     final p = Palette.of(context);
     final taken = widget.exclude;
     final q = query.trim().toLowerCase();
-    final options = store.entries
+    final options = (widget.only ?? store.entries)
         .where((e) => !taken.contains(e.id) && !e.isEmpty)
         .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q))
         .toList();
     return AlertDialog(
-      title: Text(tr('Idee verknüpfen')),
+      title: Text(widget.title ?? tr('Idee verknüpfen')),
       content: SizedBox(
         width: 460,
         height: 420,
@@ -870,7 +939,7 @@ class ImagePreviewGrid extends StatelessWidget {
               child: InkWell(
                 onTap: () => openFileExternally(context, store.filePath(entry, img)),
                 child: Ink.image(
-                  image: ResizeImage(FileImage(File(store.filePath(entry, img))), width: 300),
+                  image: thumbnailImage(store.filePath(entry, img), 600),
                   fit: BoxFit.cover,
                 ),
               ),
@@ -935,7 +1004,7 @@ class _FilesView extends StatelessWidget {
                       onLongPress: () => _remove(context, img),
                       onSecondaryTap: () => _remove(context, img),
                       child: Ink.image(
-                        image: ResizeImage(FileImage(File(store.filePath(entry, img))), width: 500),
+                        image: thumbnailImage(store.filePath(entry, img), 1000),
                         fit: BoxFit.cover,
                       ),
                     ),

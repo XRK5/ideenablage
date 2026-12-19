@@ -196,7 +196,7 @@ Future<BackupInfo> _restoreBackup(String rootPath, String zipPath, _BackupTexts 
             await out.close();
           }
         }
-        for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards']) {
+        for (final d in ['categories', 'entries', 'events', 'tags', 'done', 'boards', 'worlds', 'types']) {
           await Directory(p.join(staging.path, d)).create(recursive: true);
         }
         // Tauschen: alter Ordner beiseite, neuer an seine Stelle, alter weg.
