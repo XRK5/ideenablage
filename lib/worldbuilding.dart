@@ -366,14 +366,6 @@ class RelationView {
     final own = outgoing ? relation.back : relation.label;
     return own.isNotEmpty ? own : relationKindLabel(relation.kind);
   }
-
-  /// Beschriftung für eine Linie im Netz: beide Richtungen, wenn sie sich unterscheiden.
-  String get lineLabel {
-    final a = relation.label, b = relation.back;
-    if (a.isEmpty && b.isEmpty) return relationKindLabel(relation.kind);
-    if (a.isEmpty || b.isEmpty || a == b) return a.isEmpty ? b : a;
-    return '$a ⇄ $b';
-  }
 }
 
 // ---- Steckbrief-Werte in der Idee (entry.json: „typeId“, „fields“, „parentId“, „relations“, „noAutoNames“) ----

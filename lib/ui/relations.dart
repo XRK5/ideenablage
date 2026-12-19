@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
@@ -10,6 +11,7 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
+import 'storyboard.dart' show SaveSwitch;
 import 'theme.dart';
 import 'worlds_ui.dart';
 
@@ -29,6 +31,40 @@ class _RelationsPageState extends State<RelationsPage> {
   Offset pan = const Offset(40, 40);
   double zoom = 1;
   final Set<String> _hiddenKinds = {};
+
+  // Schalter „Speichern“ wie im Storyboard: null = schaltet sich bei der ersten Änderung ein,
+  // false = Änderungen am Netz (Positionen, wer drin ist) beim Verlassen verwerfen.
+  bool? _saveMode;
+  String? _shown;
+  AppStore? _store;
+
+  void _touch(AppStore store, Board b) {
+    store.touchBoard(b, notify: true);
+    _saveMode ??= true;
+    if (mounted) setState(() {});
+  }
+
+  void _setSaveMode(AppStore store, Board b, bool on) {
+    setState(() => _saveMode = on);
+    store.holdBoard(b.id, !on);
+  }
+
+  void _leave(AppStore store, String id) {
+    final discard = _saveMode == false;
+    _saveMode = null;
+    if (discard) {
+      unawaited(store.discardBoard(id));
+    } else {
+      unawaited(store.commitBoards());
+    }
+  }
+
+  @override
+  void dispose() {
+    final store = _store, id = _shown;
+    if (store != null && id != null) _leave(store, id);
+    super.dispose();
+  }
 
   // Zeiger
   final Map<int, Offset> _pointers = {};
@@ -72,7 +108,7 @@ class _RelationsPageState extends State<RelationsPage> {
       final at = _freeSpot(b);
       b.cards.add(BoardCard(id: store.newId(), kind: CardKind.idea, entryId: e.id, x: at.dx, y: at.dy));
     }
-    await store.saveBoard(b);
+    _touch(store, b);
   }
 
   Future<void> _addFigures(AppStore store, Board b) async {
@@ -148,7 +184,7 @@ class _RelationsPageState extends State<RelationsPage> {
       if (r != null) await showRelationDialog(context, e, existing: r);
     } else if (choice == 'remove') {
       b.cards.remove(c);
-      await store.saveBoard(b);
+      _touch(store, b);
     }
   }
 
@@ -201,7 +237,7 @@ class _RelationsPageState extends State<RelationsPage> {
     final drag = _drag;
     _drag = null;
     if (drag != null && _moved) {
-      store.saveBoard(b);
+      _touch(store, b);
     } else if (ev is PointerUpEvent && !_moved && _downAt != null) {
       final c = _hit(b, _toWorld(ev.localPosition));
       if (c != null) _nodeMenu(store, b, c, ev.position);
@@ -225,6 +261,15 @@ class _RelationsPageState extends State<RelationsPage> {
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final net = _net(store);
     final nets = store.relationNets;
+    _store = store;
+    if (net?.id != _shown) {
+      // Anderes Netz gezeigt: das vorige nach Schalterstellung speichern oder verwerfen.
+      final prev = _shown;
+      _shown = net?.id;
+      if (prev != null && store.board(prev) != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _leave(store, prev));
+      }
+    }
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
@@ -239,6 +284,13 @@ class _RelationsPageState extends State<RelationsPage> {
               underline: const SizedBox.shrink(),
               items: [for (final b in nets) DropdownMenuItem(value: b.id, child: Text(b.name))],
               onChanged: (v) => setState(() => _netId = v),
+            ),
+          if (net != null)
+            SaveSwitch(
+              on: _saveMode ?? false,
+              dirty: store.isBoardDirty(net.id),
+              compact: narrow,
+              onChanged: (v) => _setSaveMode(store, net, v),
             ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
@@ -413,23 +465,59 @@ class _LinesPainter extends CustomPainter {
         ..moveTo(pa.dx, pa.dy)
         ..quadraticBezierTo(ctrl.dx, ctrl.dy, pb.dx, pb.dy);
       canvas.drawPath(path, paint);
-      // Beschriftung in der Mitte.
-      final mid = (pa + pb) / 2 + shift;
-      final tp = TextPainter(
-        text: TextSpan(text: r.lineLabel, style: textStyle.copyWith(fontSize: 11 * zoom, color: p.ink)),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-        ellipsis: '…',
-      )..layout(maxWidth: 160 * zoom);
-      final box = Rect.fromCenter(center: mid, width: tp.width + 12 * zoom, height: tp.height + 6 * zoom);
-      canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(99)), Paint()..color = p.card);
-      canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(99)),
-          Paint()
-            ..color = color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1);
-      tp.paint(canvas, box.topLeft + Offset(6 * zoom, 3 * zoom));
+      // Beschriftungen: Jedes Schild nennt die Rolle der Idee, auf die sein Pfeil zeigt
+      // („label“ = was der Besitzer ist, „back“ = was die andere Idee ist).
+      Offset at(double t) => pa * ((1 - t) * (1 - t)) + ctrl * (2 * (1 - t) * t) + pb * (t * t);
+      Offset dirAt(double t) {
+        final d = (ctrl - pa) * (2 * (1 - t)) + (pb - ctrl) * (2 * t);
+        return d.distance < .001 ? Offset.zero : d / d.distance;
+      }
+
+      final lb = r.relation.label.trim(), bk = r.relation.back.trim();
+      if (lb.isNotEmpty && bk.isNotEmpty && lb != bk) {
+        _tag(canvas, lb, at(.3), -dirAt(.3), color);
+        _tag(canvas, bk, at(.7), dirAt(.7), color);
+      } else if (lb.isNotEmpty || bk.isNotEmpty) {
+        _tag(canvas, lb.isNotEmpty ? lb : bk, at(.5), lb.isNotEmpty ? -dirAt(.5) : dirAt(.5), color);
+      } else {
+        _tag(canvas, relationKindLabel(r.relation.kind), at(.5), null, color);
+      }
     }
+  }
+
+  /// Schild mit Text an [center]; mit [dir] zeigt ein Pfeil dahinter in diese Richtung.
+  void _tag(Canvas canvas, String text, Offset center, Offset? dir, Color color) {
+    final tp = TextPainter(
+      text: TextSpan(text: text, style: textStyle.copyWith(fontSize: 11 * zoom, color: p.ink)),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: 140 * zoom);
+    final box = Rect.fromCenter(center: center, width: tp.width + 12 * zoom, height: tp.height + 6 * zoom);
+    if (dir != null && dir != Offset.zero) {
+      // Pfeilspitze knapp außerhalb des Schilds, auf der Linie.
+      final reach = (dir.dx.abs() * box.width / 2 + dir.dy.abs() * box.height / 2) + 9 * zoom;
+      final tip = center + dir * reach;
+      final n = Offset(-dir.dy, dir.dx);
+      final base = tip - dir * (8 * zoom);
+      canvas.drawPath(
+        Path()
+          ..moveTo(tip.dx, tip.dy)
+          ..lineTo(base.dx + n.dx * 4.5 * zoom, base.dy + n.dy * 4.5 * zoom)
+          ..lineTo(base.dx - n.dx * 4.5 * zoom, base.dy - n.dy * 4.5 * zoom)
+          ..close(),
+        Paint()..color = color,
+      );
+    }
+    final rr = RRect.fromRectAndRadius(box, const Radius.circular(99));
+    canvas.drawRRect(rr, Paint()..color = p.card);
+    canvas.drawRRect(
+        rr,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+    tp.paint(canvas, box.topLeft + Offset(6 * zoom, 3 * zoom));
   }
 
   @override

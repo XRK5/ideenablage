@@ -1594,7 +1594,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
               _clearSelection();
             }),
           ),
-          _SaveSwitch(
+          SaveSwitch(
             on: _saveMode ?? false,
             dirty: store.isBoardDirty(b.id),
             compact: !wide,
@@ -3254,8 +3254,8 @@ class _PanelFrame extends StatelessWidget {
 
 /// Schalter „Speichern“: schaltet sich bei der ersten Änderung ein. Ausgeschaltet werden die
 /// Änderungen beim Verlassen verworfen (das Board bleibt, wie es beim Öffnen war).
-class _SaveSwitch extends StatelessWidget {
-  const _SaveSwitch({required this.on, required this.dirty, required this.compact, required this.onChanged});
+class SaveSwitch extends StatelessWidget {
+  const SaveSwitch({super.key, required this.on, required this.dirty, required this.compact, required this.onChanged});
   final bool on, dirty, compact;
   final ValueChanged<bool> onChanged;
 
