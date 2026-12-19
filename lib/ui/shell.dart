@@ -18,10 +18,12 @@ import 'theme.dart';
 import 'worlds_ui.dart';
 import '../i18n.dart';
 import '../worldbuilding.dart';
+import 'world_maps.dart';
+import 'world_timeline.dart';
 
 /// Bereiche der App. Lexikon und Beziehungsnetz (ab 1.20.0) stehen hinten, damit die
 /// Handy-Leiste (erste fünf) gleich bleibt.
-enum Section { board, calendar, storyboard, done, settings, lexicon, relations }
+enum Section { board, calendar, storyboard, done, settings, lexicon, relations, timeline, maps }
 
 /// Grundgerüst: Seitenleiste am PC, untere Navigationsleiste am Handy.
 class Shell extends StatefulWidget {
@@ -77,6 +79,7 @@ class _ShellState extends State<Shell> {
   void initState() {
     super.initState();
     storyboardRequest.addListener(_onBoardRequest);
+    mapRequest.addListener(_onMapRequest);
     calendarRequest.addListener(_onCalendarRequest);
   }
 
@@ -94,6 +97,7 @@ class _ShellState extends State<Shell> {
   @override
   void dispose() {
     storyboardRequest.removeListener(_onBoardRequest);
+    mapRequest.removeListener(_onMapRequest);
     calendarRequest.removeListener(_onCalendarRequest);
     super.dispose();
   }
@@ -105,6 +109,22 @@ class _ShellState extends State<Shell> {
     setState(() {
       boardId = id;
       section = Section.storyboard;
+    });
+  }
+
+  String? _mapId;
+
+  void _onMapRequest() {
+    final id = mapRequest.value;
+    if (id == null) return;
+    mapRequest.value = null;
+    final store = AppScope.of(context);
+    final m = store.map(id);
+    if (m == null) return;
+    if (store.world(m.worldId) != null) store.currentWorldId = m.worldId;
+    setState(() {
+      _mapId = id;
+      section = Section.maps;
     });
   }
 
@@ -143,6 +163,8 @@ class _ShellState extends State<Shell> {
       Section.settings => const SettingsPage(),
       Section.lexicon => const LexiconPage(),
       Section.relations => const RelationsPage(),
+      Section.timeline => const WorldTimelinePage(),
+      Section.maps => WorldMapsPage(mapId: _mapId),
     };
 
     if (wide) {
@@ -299,6 +321,19 @@ class _SidebarState extends State<_Sidebar> {
             label: tr('Beziehungsnetz'),
             selected: section == Section.relations,
             onTap: () => widget.onSection(Section.relations),
+          ),
+          _NavTile(
+            icon: Icons.timeline_outlined,
+            label: tr('Zeitleiste'),
+            selected: section == Section.timeline,
+            onTap: () => widget.onSection(Section.timeline),
+          ),
+          _NavTile(
+            icon: Icons.map_outlined,
+            label: tr('Landkarten'),
+            selected: section == Section.maps,
+            onTap: () => widget.onSection(Section.maps),
+            trailing: store.maps.isEmpty ? null : '${store.maps.length}',
           ),
           _NavTile(
             icon: Icons.task_alt_outlined,

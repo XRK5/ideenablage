@@ -20,7 +20,7 @@ String safeFileName(String name, {String? fallback}) {
 
 /// Eine Idee als lesbarer Markdown-Text (Anhänge liegen daneben im selben Ordner).
 String entryToMarkdown(Entry e,
-    {String? categoryName, Map<String, String> linkTitles = const {}, EntryType? type, List<String> relations = const []}) {
+    {String? categoryName, Map<String, String> linkTitles = const {}, EntryType? type, List<String> relations = const [], World? world}) {
   final d = DateFormat(tr('d.M.yyyy'));
   final b = StringBuffer()..writeln('# ${e.title.trim().isEmpty ? tr('Ohne Titel') : e.title.trim()}')..writeln();
   final meta = <String>[
@@ -36,7 +36,9 @@ String entryToMarkdown(Entry e,
     for (final f in type.fields) {
       final v = f.kind == FieldKind.ref
           ? [for (final id in e.fieldRefs(f.id)) ?linkTitles[id]].join(', ')
-          : e.fieldText(f.id);
+          : f.kind == FieldKind.worldDate
+              ? worldDateText(e.fieldText(f.id), world)
+              : e.fieldText(f.id);
       if (v.isNotEmpty) rows.add('- **${f.name}:** $v');
     }
     b

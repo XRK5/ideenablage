@@ -15,6 +15,7 @@ import 'calendar.dart';
 import 'event_dialog.dart';
 import 'steckbrief.dart';
 import 'storyboard.dart';
+import 'world_maps.dart';
 import 'worlds_ui.dart';
 import '../worldbuilding.dart';
 import 'theme.dart';
@@ -279,7 +280,7 @@ class _EntryPageState extends State<EntryPage> {
         _LinksCard(entry: e),
         const SizedBox(height: 16),
         _EventsCard(entry: e),
-        if (store.boardsOfEntry(e.id).isNotEmpty) ...[
+        if (store.boardsOfEntry(e.id).isNotEmpty || store.mapsOfEntry(e).isNotEmpty) ...[
           const SizedBox(height: 16),
           _BoardsCard(entry: e),
         ],
@@ -500,6 +501,24 @@ class _BoardsCard extends StatelessWidget {
                     onTap: () {
                       Navigator.of(context).popUntil((r) => r.isFirst);
                       storyboardRequest.value = b.id;
+                    },
+                  ),
+                ),
+              ),
+            for (final m in store.mapsOfEntry(entry))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Material(
+                  color: Colors.transparent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: p.line)),
+                  child: ListTile(
+                    dense: true,
+                    leading: Icon(Icons.map_outlined, color: p.accent),
+                    title: Text(m.name, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(tr('Karte'), overflow: TextOverflow.ellipsis),
+                    onTap: () {
+                      Navigator.of(context).popUntil((r) => r.isFirst);
+                      mapRequest.value = m.id;
                     },
                   ),
                 ),

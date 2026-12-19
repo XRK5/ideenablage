@@ -365,7 +365,8 @@ List<Widget> steckbriefFacts(BuildContext context, Entry e, void Function(Entry 
           );
         }
       } else if (e.fieldText(f.id).isNotEmpty) {
-        value = Text(e.fieldText(f.id), style: TextStyle(color: p.ink, height: 1.4));
+        final v = f.kind == FieldKind.worldDate ? worldDateText(e.fieldText(f.id), store.world(store.worldOfEntry(e))) : e.fieldText(f.id);
+        value = Text(v, style: TextStyle(color: p.ink, height: 1.4));
       }
       if (value == null) continue;
       facts.add(

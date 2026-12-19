@@ -58,6 +58,7 @@ bool isImageFile(String name) => imageExtensions.contains(p.extension(name).toLo
 ///   `boards/<id>.json`   (Storyboards und Beziehungsnetze)
 ///   `worlds/<id>.json`   (Welten, ab 1.20.0)
 ///   `types/<id>.json`    (eigene oder geänderte Ideen-Typen, ab 1.20.0)
+///   `maps/<id>.json`     (Landkarten, Bild in `maps/<id>/`, ab 1.21.0)
 /// Qualität beim Bewegen im Storyboard: schnell (kleines Bild), normal, scharf (volle Bildschirmauflösung).
 enum BoardQuality { fast, normal, sharp }
 
@@ -85,6 +86,7 @@ class AppStore extends ChangeNotifier {
   final Map<String, Board> _boards = {};
   final Map<String, World> _worlds = {};
   final Map<String, EntryType> _typeFiles = {};
+  final Map<String, WorldMap> _maps = {};
   List<ExternalEvent> externalEvents = [];
   DateTime? lastFeedRefresh;
   String? feedError;
@@ -275,7 +277,7 @@ class AppStore extends ChangeNotifier {
   static const dataFolderName = 'Ideenablage';
 
   /// Unterordner des Datenordners (werden beim Öffnen angelegt).
-  static const dataSubfolders = ['categories', 'entries', 'events', 'tags', 'done', 'boards', 'worlds', 'types'];
+  static const dataSubfolders = ['categories', 'entries', 'events', 'tags', 'done', 'boards', 'worlds', 'types', 'maps'];
 
   /// Versteckte Datei mit der Kennung des Datenordners (wird nicht abgeglichen und nicht gesichert).
   static const folderIdFileName = '.ordner-id';
@@ -465,6 +467,12 @@ class AppStore extends ChangeNotifier {
     final boards = <String, Board>{};
     final worlds = <String, World>{};
     final types = <String, EntryType>{};
+    final maps = <String, WorldMap>{};
+    await for (final f in _listIfExists('maps')) {
+      if (f is! File || !f.path.endsWith('.json')) continue;
+      final m = await _readJson(f, WorldMap.fromJson);
+      if (m != null) maps[m.id] = m;
+    }
     await for (final f in _listIfExists('worlds')) {
       final w = await _readJson(f, World.fromJson);
       if (w != null) worlds[w.id] = w;
@@ -539,6 +547,9 @@ class AppStore extends ChangeNotifier {
     _worlds
       ..clear()
       ..addAll(worlds);
+    _maps
+      ..clear()
+      ..addAll(maps);
     _typeFiles
       ..clear()
       ..addAll(types);
@@ -679,6 +690,7 @@ class AppStore extends ChangeNotifier {
           unique[i],
           entryToMarkdown(sorted[i], categoryName: category(sorted[i].categoryId)?.name, linkTitles: titles,
               type: typeOf(sorted[i]),
+              world: world(worldOfEntry(sorted[i])),
               relations: [for (final r in relationsOf(sorted[i])) '${r.label}: ${r.other.title}']),
           {for (final f in sorted[i].files) f: filePath(sorted[i], f)},
         ),
@@ -1013,6 +1025,76 @@ class AppStore extends ChangeNotifier {
     await saveBoard(b);
     return b;
   }
+
+  // ---- Landkarten ----
+  /// Karten der gewählten Welt.
+  List<WorldMap> get maps => allMaps.where((m) => m.worldId == currentWorldId || (world(m.worldId) == null && currentWorldId == defaultWorldId)).toList();
+
+  List<WorldMap> get allMaps => _maps.values.where((m) => !m.deleted).toList()
+    ..sort((a, b) => a.order != b.order ? a.order.compareTo(b.order) : a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  WorldMap? map(String? id) {
+    final m = _maps[id];
+    return m == null || m.deleted ? null : m;
+  }
+
+  String? mapImagePath(WorldMap m) => m.image == null ? null : p.join(root.path, 'maps', m.id, m.image);
+
+  Future<void> saveMap(WorldMap m) async {
+    m.updatedAt = DateTime.now();
+    _maps[m.id] = m;
+    await _writeJson(p.join(root.path, 'maps', '${m.id}.json'), m.toJson());
+    _changed();
+    notifyListeners();
+  }
+
+  /// Neue Karte in der gewählten Welt; das Bild wird in den Datenordner kopiert.
+  Future<WorldMap> createMap(String name, PlatformFile? image) async {
+    final order = allMaps.isEmpty ? 0 : allMaps.map((m) => m.order).reduce(max) + 1;
+    final m = WorldMap(id: _uuid.v4(), name: name.trim().isEmpty ? tr('Neue Karte') : name.trim(), worldId: currentWorldId, order: order);
+    if (image != null) await setMapImage(m, image);
+    await saveMap(m);
+    return m;
+  }
+
+  Future<void> setMapImage(WorldMap m, PlatformFile image) async {
+    final dir = Directory(p.join(root.path, 'maps', m.id));
+    await dir.create(recursive: true);
+    final name = safeAttachmentName(image.name);
+    final target = File(p.join(dir.path, name));
+    if (image.path != null) {
+      await File(image.path!).copy(target.path);
+    } else {
+      await target.writeAsBytes(await image.readAsBytes());
+    }
+    final old = m.image;
+    m.image = name;
+    if (old != null && old != name) {
+      final f = File(p.join(dir.path, old));
+      if (await f.exists()) await f.delete();
+    }
+  }
+
+  Future<void> deleteMap(WorldMap m) async {
+    final dir = Directory(p.join(root.path, 'maps', m.id));
+    if (await dir.exists()) await dir.delete(recursive: true);
+    m
+      ..deleted = true
+      ..pins = []
+      ..image = null;
+    for (final o in allMaps) {
+      if (o.pins.any((x) => x.mapId == m.id)) {
+        for (final x in o.pins.where((x) => x.mapId == m.id)) {
+          x.mapId = null;
+        }
+        await saveMap(o);
+      }
+    }
+    await saveMap(m);
+  }
+
+  /// Karten, auf denen ein Pin zu [e] liegt (Rückverweis „liegt auf Karte …“).
+  List<WorldMap> mapsOfEntry(Entry e) => allMaps.where((m) => m.pins.any((x) => x.entryId == e.id)).toList();
 
   // ---- Einträge ----
   List<Entry> get entries =>

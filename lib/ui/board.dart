@@ -310,6 +310,10 @@ class _BoardPageState extends State<BoardPage> {
           widget.onSection?.call(Section.lexicon);
         } else if (v == 'net') {
           widget.onSection?.call(Section.relations);
+        } else if (v == 'time') {
+          widget.onSection?.call(Section.timeline);
+        } else if (v == 'maps') {
+          widget.onSection?.call(Section.maps);
         } else if (v == 'edit') {
           await showWorldDialog(context, existing: store.currentWorld);
         } else {
@@ -326,6 +330,8 @@ class _BoardPageState extends State<BoardPage> {
         const PopupMenuDivider(),
         PopupMenuItem(value: 'lex', child: ListTile(leading: const Icon(Icons.menu_book_outlined), title: Text(tr('Lexikon')))),
         PopupMenuItem(value: 'net', child: ListTile(leading: const Icon(Icons.hub_outlined), title: Text(tr('Beziehungsnetz')))),
+        PopupMenuItem(value: 'time', child: ListTile(leading: const Icon(Icons.timeline_outlined), title: Text(tr('Zeitleiste')))),
+        PopupMenuItem(value: 'maps', child: ListTile(leading: const Icon(Icons.map_outlined), title: Text(tr('Landkarten')))),
       ],
       child: Row(
         mainAxisSize: MainAxisSize.min,
