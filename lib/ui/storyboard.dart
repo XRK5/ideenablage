@@ -17,6 +17,7 @@ import '../storyboard_model.dart';
 import 'board.dart';
 import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
 import 'prompt_panel.dart';
+import 'shell.dart' show Section;
 import 'entry_page.dart';
 import 'theme.dart';
 import 'worlds_ui.dart';
@@ -64,9 +65,12 @@ class _Drag {
 
 /// Storyboard: Karten frei verschieben, mit farbigen Linien verbinden, mit Abschnitten umranden.
 class StoryboardPage extends StatefulWidget {
-  const StoryboardPage({super.key, required this.boardId, required this.onBoard});
+  const StoryboardPage({super.key, required this.boardId, required this.onBoard, this.onSection});
   final String? boardId;
   final ValueChanged<String?> onBoard;
+
+  /// Öffnet Beziehungsnetz, Welt-Zeitleiste oder Landkarten (Zurück führt wieder hierher).
+  final ValueChanged<Section>? onSection;
 
   @override
   State<StoryboardPage> createState() => _StoryboardPageState();
@@ -1484,7 +1488,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final b = _board(store);
-    if (b == null) return _EmptyBoards(onCreated: (id) => widget.onBoard(id));
+    if (b == null) return _EmptyBoards(onCreated: (id) => widget.onBoard(id), onSection: widget.onSection);
     _histFor(b);
     if (_shownBoard != b.id) {
       // Board von außen gewechselt: das vorige nach Schalterstellung behandeln.
@@ -1737,6 +1741,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
               ],
             ),
           ],
+          if (widget.onSection != null) WorldViewButtons(onSection: widget.onSection!),
         ],
       ),
     );
@@ -2499,8 +2504,9 @@ Future<String?> showNewBoardDialog(BuildContext context) async {
 }
 
 class _EmptyBoards extends StatelessWidget {
-  const _EmptyBoards({required this.onCreated});
+  const _EmptyBoards({required this.onCreated, this.onSection});
   final ValueChanged<String> onCreated;
+  final ValueChanged<Section>? onSection;
 
   @override
   Widget build(BuildContext context) {
@@ -2545,6 +2551,10 @@ class _EmptyBoards extends StatelessWidget {
                   icon: const Icon(Icons.file_open_outlined),
                   label: Text(tr('Storyboard-Datei importieren')),
                 ),
+                if (onSection != null) ...[
+                  const SizedBox(height: 16),
+                  WorldViewButtons(onSection: onSection!),
+                ],
               ],
             ),
           ),
@@ -4405,4 +4415,32 @@ double fitTitleSize(String text, Size box, TextStyle style,
     fs *= .9;
   }
   return fs.clamp(min, max);
+}
+
+
+/// Knöpfe zu Beziehungsnetz, Welt-Zeitleiste und Landkarten (früher in der Seitenleiste).
+class WorldViewButtons extends StatelessWidget {
+  const WorldViewButtons({super.key, required this.onSection});
+  final ValueChanged<Section> onSection;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    Widget b(Section s, IconData icon, String label) => IconButton.outlined(
+          tooltip: label,
+          onPressed: () => onSection(s),
+          icon: Icon(icon),
+        );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 1, height: 28, color: p.line, margin: const EdgeInsets.only(right: 8)),
+        b(Section.relations, Icons.hub_outlined, tr('Beziehungsnetz')),
+        const SizedBox(width: 6),
+        b(Section.timeline, Icons.timeline_outlined, tr('Welt-Zeitleiste')),
+        const SizedBox(width: 6),
+        b(Section.maps, Icons.map_outlined, tr('Landkarten')),
+      ],
+    );
+  }
 }

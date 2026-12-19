@@ -72,6 +72,23 @@ class _ShellState extends State<Shell> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(tr('Nochmal zurück zum Beenden')), duration: Duration(seconds: 2)));
   }
+  static const _worldViews = {Section.relations, Section.timeline, Section.maps};
+
+  /// Beziehungsnetz, Welt-Zeitleiste und Landkarten verlassen: dorthin zurück, woher man kam
+  /// (meist das Storyboard), sonst ins Storyboard.
+  void _leaveWorldView() => setState(() {
+        _section = _history.isNotEmpty ? _history.removeLast() : Section.storyboard;
+      });
+
+  /// Esc in Beziehungsnetz, Welt-Zeitleiste und Landkarten = zurück (nicht, solange ein Dialog offen ist).
+  bool _onKey(KeyEvent e) {
+    if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return false;
+    if (!mounted || !_worldViews.contains(section)) return false;
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    _leaveWorldView();
+    return true;
+  }
+
   String? categoryId; // null = alle Ideen
   String? boardId; // gewähltes Storyboard
 
@@ -81,6 +98,7 @@ class _ShellState extends State<Shell> {
     storyboardRequest.addListener(_onBoardRequest);
     mapRequest.addListener(_onMapRequest);
     calendarRequest.addListener(_onCalendarRequest);
+    HardwareKeyboard.instance.addHandler(_onKey);
   }
 
   void _onCalendarRequest() {
@@ -99,6 +117,7 @@ class _ShellState extends State<Shell> {
     storyboardRequest.removeListener(_onBoardRequest);
     mapRequest.removeListener(_onMapRequest);
     calendarRequest.removeListener(_onCalendarRequest);
+    HardwareKeyboard.instance.removeHandler(_onKey);
     super.dispose();
   }
 
@@ -158,13 +177,17 @@ class _ShellState extends State<Shell> {
           openSettings: () => setState(() => section = Section.settings),
         ),
       Section.calendar => CalendarPage(key: _calendarKey),
-      Section.storyboard => StoryboardPage(boardId: boardId, onBoard: (id) => setState(() => boardId = id)),
+      Section.storyboard => StoryboardPage(
+          boardId: boardId,
+          onBoard: (id) => setState(() => boardId = id),
+          onSection: (s) => setState(() => section = s),
+        ),
       Section.done => const DonePage(),
       Section.settings => const SettingsPage(),
       Section.lexicon => const LexiconPage(),
-      Section.relations => const RelationsPage(),
-      Section.timeline => const WorldTimelinePage(),
-      Section.maps => WorldMapsPage(mapId: _mapId),
+      Section.relations => RelationsPage(onBack: _leaveWorldView),
+      Section.timeline => WorldTimelinePage(onBack: _leaveWorldView),
+      Section.maps => WorldMapsPage(mapId: _mapId, onBack: _leaveWorldView),
     };
 
     if (wide) {
@@ -194,7 +217,7 @@ class _ShellState extends State<Shell> {
         data: NavigationBarTheme.of(context).copyWith(
             labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11, fontWeight: FontWeight.w500))),
         child: NavigationBar(
-        selectedIndex: section.index < 5 ? section.index : 0,
+        selectedIndex: section.index < 5 ? section.index : (_worldViews.contains(section) ? Section.storyboard.index : 0),
         onDestinationSelected: (i) => setState(() => section = Section.values[i]),
         destinations: [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: tr('Pinnwand')),
@@ -305,7 +328,11 @@ class _SidebarState extends State<_Sidebar> {
           _NavTile(
             icon: Icons.account_tree_outlined,
             label: tr('Storyboard'),
-            selected: section == Section.storyboard,
+            // Beziehungsnetz, Welt-Zeitleiste und Landkarten liegen im Storyboard.
+            selected: section == Section.storyboard ||
+                section == Section.relations ||
+                section == Section.timeline ||
+                section == Section.maps,
             onTap: () => widget.onBoard(widget.boardId),
             trailing: '${store.boards.length}',
           ),
@@ -315,25 +342,6 @@ class _SidebarState extends State<_Sidebar> {
             selected: section == Section.lexicon,
             onTap: () => widget.onSection(Section.lexicon),
             trailing: typed == 0 ? null : '$typed',
-          ),
-          _NavTile(
-            icon: Icons.hub_outlined,
-            label: tr('Beziehungsnetz'),
-            selected: section == Section.relations,
-            onTap: () => widget.onSection(Section.relations),
-          ),
-          _NavTile(
-            icon: Icons.timeline_outlined,
-            label: tr('Zeitleiste'),
-            selected: section == Section.timeline,
-            onTap: () => widget.onSection(Section.timeline),
-          ),
-          _NavTile(
-            icon: Icons.map_outlined,
-            label: tr('Landkarten'),
-            selected: section == Section.maps,
-            onTap: () => widget.onSection(Section.maps),
-            trailing: store.maps.isEmpty ? null : '${store.maps.length}',
           ),
           _NavTile(
             icon: Icons.task_alt_outlined,

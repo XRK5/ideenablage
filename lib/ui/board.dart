@@ -329,9 +329,6 @@ class _BoardPageState extends State<BoardPage> {
         PopupMenuItem(value: 'edit', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(tr('Welt bearbeiten')))),
         const PopupMenuDivider(),
         PopupMenuItem(value: 'lex', child: ListTile(leading: const Icon(Icons.menu_book_outlined), title: Text(tr('Lexikon')))),
-        PopupMenuItem(value: 'net', child: ListTile(leading: const Icon(Icons.hub_outlined), title: Text(tr('Beziehungsnetz')))),
-        PopupMenuItem(value: 'time', child: ListTile(leading: const Icon(Icons.timeline_outlined), title: Text(tr('Zeitleiste')))),
-        PopupMenuItem(value: 'maps', child: ListTile(leading: const Icon(Icons.map_outlined), title: Text(tr('Landkarten')))),
       ],
       child: Row(
         mainAxisSize: MainAxisSize.min,

@@ -42,7 +42,10 @@ enum _Rows { category, type }
 
 /// Welt-Zeitleiste: die Geschichte der Welt nach Zeitalter und Jahr (nicht die Reihenfolge der Erzählung).
 class WorldTimelinePage extends StatefulWidget {
-  const WorldTimelinePage({super.key});
+  const WorldTimelinePage({super.key, this.onBack});
+
+  /// Zurück zum Storyboard (Knopf links neben dem Titel).
+  final VoidCallback? onBack;
 
   @override
   State<WorldTimelinePage> createState() => _WorldTimelinePageState();
@@ -72,7 +75,16 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     final header = Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(tr('Welt-Zeitleiste'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+        Row(children: [
+          if (widget.onBack != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: IconButton(tooltip: tr('Zurück (Esc)'), onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
+            ),
+          Expanded(
+            child: Text(tr('Welt-Zeitleiste'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+          ),
+        ]),
         const SizedBox(height: 4),
         Text(
           w.eras.isEmpty
