@@ -10,7 +10,6 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
-import 'entry_page.dart';
 import 'theme.dart';
 import 'worlds_ui.dart';
 
@@ -83,15 +82,39 @@ class _RelationsPageState extends State<RelationsPage> {
   }
 
   Future<void> _pick(AppStore store, Board b) async {
-    final e = await showDialog<Entry>(
+    final choice = await showDialog<Object>(
       context: context,
-      builder: (_) => EntryPicker(
-        title: tr('Idee ins Netz holen'),
-        exclude: {for (final c in b.cards) ?c.entryId},
-        only: store.worldEntries(),
-      ),
+      builder: (_) => _NetPicker(exclude: {for (final c in b.cards) ?c.entryId}),
     );
-    if (e != null) await _add(store, b, [e]);
+    if (!mounted || choice == null) return;
+    if (choice is Entry) {
+      await _add(store, b, [choice]);
+    } else if (choice is String && choice.trim().isNotEmpty) {
+      await _add(store, b, [await _createFigure(store, choice.trim())]);
+    }
+  }
+
+  /// Neue Figur in der gewählten Welt: in die Kategorie, in der schon die meisten Figuren liegen.
+  Future<Entry> _createFigure(AppStore store, String name) async {
+    final counts = <String, int>{};
+    for (final e in store.worldEntries().where((e) => e.typeId == 'figur')) {
+      counts[e.categoryId] = (counts[e.categoryId] ?? 0) + 1;
+    }
+    final cats = store.categories;
+    String catId;
+    if (counts.isNotEmpty) {
+      catId = (counts.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key;
+    } else if (cats.isNotEmpty) {
+      catId = cats.first.id;
+    } else {
+      catId = (await store.addCategory(tr('Figuren'), categoryColors.first)).id;
+    }
+    final e = await store.createEntry(catId);
+    e
+      ..title = name
+      ..typeId = 'figur';
+    await store.saveEntry(e);
+    return e;
   }
 
   Future<void> _nodeMenu(AppStore store, Board b, BoardCard c, Offset global) async {
@@ -258,7 +281,7 @@ class _RelationsPageState extends State<RelationsPage> {
             OutlinedButton.icon(
               onPressed: () => _pick(store, net),
               icon: const Icon(Icons.add, size: 18),
-              label: Text(tr('Idee holen')),
+              label: Text(tr('Idee hinzufügen')),
             ),
             const SizedBox(width: 6),
           ],
@@ -411,4 +434,95 @@ class _LinesPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}
+
+/// Wie „Idee aufs Board legen“ im Storyboard: neue Figur anlegen oder vorhandene Idee holen.
+/// Gibt eine [Entry] zurück oder den Namen der neuen Figur.
+class _NetPicker extends StatefulWidget {
+  const _NetPicker({required this.exclude});
+  final Set<String> exclude;
+
+  @override
+  State<_NetPicker> createState() => _NetPickerState();
+}
+
+class _NetPickerState extends State<_NetPicker> {
+  String q = '';
+  final name = TextEditingController();
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final list = store.worldEntries()
+        .where((e) => !widget.exclude.contains(e.id) && !e.isEmpty)
+        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
+        .toList()
+      // Figuren zuerst.
+      ..sort((a, b) => (a.typeId == 'figur' ? 0 : 1).compareTo(b.typeId == 'figur' ? 0 : 1));
+    void create() {
+      if (name.text.trim().isNotEmpty) Navigator.pop(context, name.text.trim());
+    }
+
+    return AlertDialog(
+      title: Text(tr('Idee ins Netz holen')),
+      content: SizedBox(
+        width: 440,
+        height: 480,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: name,
+                  autofocus: true,
+                  decoration: InputDecoration(hintText: tr('Name der neuen Figur'), prefixIcon: const Icon(Icons.person_add_alt)),
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => create(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                onPressed: name.text.trim().isEmpty ? null : create,
+                child: Text(tr('Neue Figur erstellen')),
+              ),
+            ]),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
+              child: Text(tr('Oder eine bestehende Idee ins Netz holen:'),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+            ),
+            TextField(
+              decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: tr('Ideen durchsuchen …')),
+              onChanged: (v) => setState(() => q = v.trim()),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: list.isEmpty
+                  ? Center(child: Text(tr('Keine passende Idee, die noch nicht im Netz ist.'), style: TextStyle(color: p.muted)))
+                  : ListView(
+                      children: [
+                        for (final e in list)
+                          ListTile(
+                            leading: EntryAvatar(entry: e, size: 28),
+                            title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title),
+                            subtitle: Text(store.typeOf(e)?.name ?? store.category(e.categoryId)?.name ?? ''),
+                            onTap: () => Navigator.pop(context, e),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
+    );
+  }
 }

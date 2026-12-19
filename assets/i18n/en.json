@@ -946,5 +946,10 @@
   "Bitte „Unbekannte Apps installieren“ für Ideenablage erlauben und dann erneut auf „Aktualisieren“ tippen.": "Please allow “Install unknown apps” for Ideenablage, then tap “Update” again.",
   "Kultur": "Culture",
   "Beschreibung": "Description",
-  "Teil dieser Kultur": "Part of this culture"
+  "Teil dieser Kultur": "Part of this culture",
+  "Name der neuen Figur": "Name of the new character",
+  "Neue Figur erstellen": "Create new character",
+  "Oder eine bestehende Idee ins Netz holen:": "Or add an existing idea to the web:",
+  "Keine passende Idee, die noch nicht im Netz ist.": "No matching idea that is not in the web yet.",
+  "Figuren": "Characters"
 }
