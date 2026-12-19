@@ -50,10 +50,27 @@ class SteckbriefCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette.of(context);
     return SideCard(
       title: tr('Steckbrief'),
       action: TypeChip(type: type),
+      children: [
+        SteckbriefFields(entry: entry, type: type),
+      ],
+    );
+  }
+}
+
+/// Die Eingabefelder des Steckbriefs (ohne Karte, z. B. für das Storyboard-Panel).
+class SteckbriefFields extends StatelessWidget {
+  const SteckbriefFields({super.key, required this.entry, required this.type});
+  final Entry entry;
+  final EntryType type;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (type.fields.isEmpty)
           Text(tr('Dieser Typ hat noch keine Felder. Felder legst du in den Einstellungen unter „Ideen-Typen“ an.'),
@@ -241,12 +258,21 @@ class RelationsCard extends StatelessWidget {
   final Entry entry;
 
   @override
+  Widget build(BuildContext context) => SideCard(title: tr('Beziehungen'), children: [RelationsList(entry: entry)]);
+}
+
+/// Liste der Beziehungen mit Knopf zum Hinzufügen.
+class RelationsList extends StatelessWidget {
+  const RelationsList({super.key, required this.entry});
+  final Entry entry;
+
+  @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final rels = store.relationsOf(entry);
-    return SideCard(
-      title: tr('Beziehungen'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (rels.isEmpty)
           Text(tr('Noch keine. Beziehungen erscheinen auch im Beziehungsnetz.'),
