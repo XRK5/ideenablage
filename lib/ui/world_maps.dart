@@ -328,6 +328,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final map = _map(store);
+    if (map != null) _mapId = map.id;
     final maps = store.maps;
     final path = map == null ? null : store.mapImagePath(map);
     if (path != null) _loadSize(path);

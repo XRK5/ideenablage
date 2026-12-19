@@ -13,10 +13,13 @@ import 'worlds_ui.dart';
 
 /// Eintrag auf der Welt-Zeitleiste: Ereignis (Punkt oder Spanne) oder Lebensbalken einer Figur.
 class TimelineItem {
-  TimelineItem(this.entry, this.start, this.end);
+  TimelineItem(this.entry, this.start, this.end, {this.open = false});
   final Entry entry;
   final WorldDate start;
   final WorldDate? end;
+
+  /// Figur ohne Tod: Lebensbalken läuft bis zum jüngsten Datum der Zeitleiste.
+  final bool open;
 }
 
 /// Ideen einer Welt mit Weltdatum: das erste ausgefüllte Datumsfeld ist der Beginn, das nächste das Ende.
@@ -29,7 +32,8 @@ List<TimelineItem> timelineItems(AppStore store, String worldId) {
       for (final f in t.fields.where((f) => f.kind == FieldKind.worldDate)) ?WorldDate.parse(e.fieldText(f.id)),
     ];
     if (dates.isEmpty) continue;
-    out.add(TimelineItem(e, dates.first, dates.length > 1 ? dates[1] : null));
+    final open = dates.length == 1 && t.id == 'figur' && WorldDate.parse(e.fieldText('geburt')) != null;
+    out.add(TimelineItem(e, dates.first, dates.length > 1 ? dates[1] : null, open: open));
   }
   return out;
 }
@@ -139,7 +143,9 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
 
   double _scaleNow = 1;
 
-  static const _labelW = 150.0, _laneH = 34.0, _eraGap = 48.0, _pad = 40.0;
+  static const _labelW = 150.0, _laneH = 34.0, _eraGap = 48.0, _pad = 40.0, _tail = 150.0;
+
+  static double _textW(String t) => t.length * 7.2 + 18;
 
   Widget _chart(BuildContext context, AppStore store, World w, List<TimelineItem> items, double width) {
     final p = Palette.of(context);
@@ -157,7 +163,7 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     }
     final order = [...eraIds.where(used.containsKey), ...used.keys.where((k) => !eraIds.contains(k))];
     final totalYears = order.fold<int>(0, (a, k) => a + math.max(1, used[k]!.$2 - used[k]!.$1));
-    final avail = math.max(200.0, width - _labelW - _pad * 2 - _eraGap * (order.length - 1));
+    final avail = math.max(200.0, width - _labelW - _pad * 2 - _tail - _eraGap * (order.length - 1));
     _scaleNow = scale ?? (avail / totalYears).clamp(.01, 400);
     final s = _scaleNow;
     final eraStart = <String, double>{};
@@ -166,7 +172,8 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
       eraStart[k] = x;
       x += math.max(1, used[k]!.$2 - used[k]!.$1) * s + _eraGap;
     }
-    final contentW = x - _eraGap + _pad;
+    final lastX = x - _eraGap;
+    final contentW = lastX + _pad + _tail;
     double xOf(WorldDate d) => (eraStart[d.eraId] ?? _pad) + (d.year - (used[d.eraId]?.$1 ?? d.year)) * s;
 
     // Zeilen
@@ -198,8 +205,9 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
       final out = <(TimelineItem, int, double, double)>[];
       for (final it in list) {
         final x0 = xOf(it.start);
-        final x1 = it.end == null ? x0 : math.max(x0, xOf(it.end!));
-        final need = math.max(x1, x0 + 14 + it.entry.title.length * 7.2) + 12;
+        final x1 = it.open ? math.max(x0 + 24, lastX) : (it.end == null ? x0 : math.max(x0, xOf(it.end!)));
+        final inside = x1 - x0 >= _textW(it.entry.title);
+        final need = (x1 - x0 > 4 && inside ? x1 : x1 + 8 + _textW(it.entry.title)) + 12;
         var lane = ends.indexWhere((e) => e <= x0);
         if (lane < 0) {
           lane = ends.length;
@@ -276,7 +284,10 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
         final y = top + 8 + lane * _laneH;
         final color = rowColor[k]!;
         final span = x1 - x0 > 4;
-        final tip = it.end == null ? it.start.format(w) : '${it.start.format(w)} – ${it.end!.format(w)}';
+        final inside = span && x1 - x0 >= _textW(it.entry.title);
+        final tip = it.end == null
+            ? (it.open ? '${it.start.format(w)} – …' : it.start.format(w))
+            : '${it.start.format(w)} – ${it.end!.format(w)}';
         children.add(Positioned(
           left: x0 - (span ? 0 : 6),
           top: y,
@@ -287,20 +298,30 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
               borderRadius: BorderRadius.circular(99),
               onTap: () => openEntry(context, it.entry),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (span)
+                if (span) ...[
                   Container(
                     width: x1 - x0,
                     height: 22,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                     alignment: Alignment.centerLeft,
                     decoration: BoxDecoration(
-                      color: color.withValues(alpha: .25),
-                      border: Border.all(color: color),
-                      borderRadius: BorderRadius.circular(99),
+                      color: it.open ? null : color.withValues(alpha: .25),
+                      gradient: it.open
+                          ? LinearGradient(colors: [color.withValues(alpha: .35), color.withValues(alpha: .04)])
+                          : null,
+                      border: it.open ? Border(left: BorderSide(color: color, width: 3)) : Border.all(color: color),
+                      borderRadius: it.open ? null : BorderRadius.circular(99),
                     ),
-                    child: Text(it.entry.title, maxLines: 1, overflow: TextOverflow.clip, style: TextStyle(fontSize: 12, color: p.ink)),
-                  )
-                else ...[
+                    child: inside
+                        ? Text(it.entry.title, maxLines: 1, overflow: TextOverflow.clip,
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink))
+                        : null,
+                  ),
+                  if (!inside) ...[
+                    const SizedBox(width: 6),
+                    Text(it.entry.title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink)),
+                  ],
+                ] else ...[
                   Container(width: 12, height: 12, decoration: BoxDecoration(color: color, shape: BoxShape.circle, border: Border.all(color: p.card, width: 2))),
                   const SizedBox(width: 6),
                   Text(it.entry.title, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink)),
