@@ -207,7 +207,7 @@ class EntryType {
       );
 }
 
-const builtInTypeIds = ['figur', 'ort', 'volk', 'organisation', 'kreatur', 'gegenstand', 'ereignis', 'regelwerk'];
+const builtInTypeIds = ['figur', 'ort', 'volk', 'organisation', 'kreatur', 'gegenstand', 'ereignis', 'regelwerk', 'kultur'];
 
 /// Die acht Standard-Typen. Namen werden beim Aufruf übersetzt.
 List<EntryType> builtInTypes() {
@@ -276,6 +276,13 @@ List<EntryType> builtInTypes() {
       f('kosten', tr('Kosten')),
       f('grenzen', tr('Grenzen'), FieldKind.longText),
       f('wer', tr('Wer kann es')),
+    ]),
+    // Vorlage von Rick (v1.21.0).
+    EntryType(id: 'kultur', name: tr('Kultur'), color: 0xFFFDBA74, icon: 'language', order: 8, updatedAt: old, fields: [
+      f('bild', tr('Bild'), FieldKind.image),
+      f('name', tr('Name')),
+      f('beschreibung', tr('Beschreibung'), FieldKind.longText),
+      f('teil', tr('Teil dieser Kultur'), FieldKind.ref),
     ]),
   ];
 }

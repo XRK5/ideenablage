@@ -845,9 +845,16 @@ class AppStore extends ChangeNotifier {
   /// Alle Typen: die Standard-Typen (ggf. geändert) und eigene, sortiert.
   List<EntryType> get types {
     final out = <EntryType>[];
+    // Eigene Typen, die es inzwischen als Standard-Typ gibt (z. B. selbst angelegte „Kultur“):
+    // Dann bleibt der eigene, damit seine Werte passen, und der Standard-Typ erscheint nicht doppelt.
+    final ownNames = {
+      for (final t in _typeFiles.values)
+        if (!t.deleted && !t.isBuiltIn) t.name.trim().toLowerCase(),
+    };
     for (final t in builtInTypes()) {
       final f = _typeFiles[t.id];
       if (f == null) {
+        if (_sameAsOwn(t, ownNames)) continue;
         out.add(t);
       } else if (!f.deleted) {
         out.add(f);
@@ -857,6 +864,16 @@ class AppStore extends ChangeNotifier {
     out.sort((a, b) => a.order.compareTo(b.order));
     return out;
   }
+
+  /// Heißt ein eigener Typ wie dieser Standard-Typ (deutsch oder englisch)?
+  static bool _sameAsOwn(EntryType builtIn, Set<String> ownNames) {
+    final names = {builtIn.name.toLowerCase(), ...?_builtInAliases[builtIn.id]};
+    return names.any(ownNames.contains);
+  }
+
+  static const _builtInAliases = {
+    'kultur': {'kultur', 'culture'},
+  };
 
   EntryType? type(String? id) {
     if (id == null) return null;
