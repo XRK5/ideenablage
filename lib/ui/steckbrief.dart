@@ -50,10 +50,27 @@ class SteckbriefCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette.of(context);
     return SideCard(
       title: tr('Steckbrief'),
       action: TypeChip(type: type),
+      children: [
+        SteckbriefFields(entry: entry, type: type),
+      ],
+    );
+  }
+}
+
+/// Die Eingabefelder des Steckbriefs (ohne Karte, z. B. für das Storyboard-Panel).
+class SteckbriefFields extends StatelessWidget {
+  const SteckbriefFields({super.key, required this.entry, required this.type});
+  final Entry entry;
+  final EntryType type;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (type.fields.isEmpty)
           Text(tr('Dieser Typ hat noch keine Felder. Felder legst du in den Einstellungen unter „Ideen-Typen“ an.'),
@@ -168,6 +185,8 @@ class _FieldEditorState extends State<_FieldEditor> {
     Widget label() => Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(f.name, style: labelStyle));
 
     switch (f.kind) {
+      case FieldKind.worldDate:
+        return _WorldDateEditor(key: ValueKey('wd/${e.id}/${f.id}'), entry: e, field: f);
       case FieldKind.text:
       case FieldKind.longText:
       case FieldKind.number:
@@ -241,12 +260,21 @@ class RelationsCard extends StatelessWidget {
   final Entry entry;
 
   @override
+  Widget build(BuildContext context) => SideCard(title: tr('Beziehungen'), children: [RelationsList(entry: entry)]);
+}
+
+/// Liste der Beziehungen mit Knopf zum Hinzufügen.
+class RelationsList extends StatelessWidget {
+  const RelationsList({super.key, required this.entry});
+  final Entry entry;
+
+  @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final rels = store.relationsOf(entry);
-    return SideCard(
-      title: tr('Beziehungen'),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (rels.isEmpty)
           Text(tr('Noch keine. Beziehungen erscheinen auch im Beziehungsnetz.'),
@@ -395,6 +423,105 @@ class RecognizedNames extends StatelessWidget {
         icon: Icon(entry.noAutoNames ? Icons.toggle_off_outlined : Icons.toggle_on, size: 20),
         label: Text(tr('Namen erkennen'), style: const TextStyle(fontSize: 12)),
       ),
+    ]);
+  }
+}
+
+/// Weltdatum: Zeitalter wählen + Jahr eintippen. Zeitalter legt man pro Welt fest.
+class _WorldDateEditor extends StatefulWidget {
+  const _WorldDateEditor({super.key, required this.entry, required this.field});
+  final Entry entry;
+  final TypeField field;
+
+  @override
+  State<_WorldDateEditor> createState() => _WorldDateEditorState();
+}
+
+class _WorldDateEditorState extends State<_WorldDateEditor> {
+  late final raw = widget.entry.fieldText(widget.field.id);
+  late final parsed = WorldDate.parse(raw);
+  late final year = TextEditingController(text: parsed?.year.toString() ?? '');
+  late String? eraId = parsed?.eraId;
+  Timer? _debounce;
+
+  @override
+  void dispose() {
+    if (_debounce?.isActive ?? false) {
+      _debounce!.cancel();
+      _save();
+    }
+    year.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final store = AppScope.of(context);
+    final y = int.tryParse(year.text.trim());
+    final e = widget.entry;
+    if (y == null) {
+      // Leeres Jahr: Feld leeren; alter freier Text bleibt, solange nichts eingegeben wurde.
+      if (year.text.trim().isEmpty && WorldDate.parse(e.fieldText(widget.field.id)) != null) {
+        e.setField(widget.field.id, null);
+        store.saveEntry(e);
+      }
+      return;
+    }
+    final v = WorldDate(eraId ?? '', y).raw;
+    if (v == e.fieldText(widget.field.id)) return;
+    e.setField(widget.field.id, v);
+    store.saveEntry(e);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final w = store.world(store.worldOfEntry(widget.entry));
+    final eras = w?.eras ?? const <Era>[];
+    final oldText = parsed == null && raw.isNotEmpty ? raw : null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(widget.field.name, style: TextStyle(fontSize: 12, color: p.muted)),
+      const SizedBox(height: 4),
+      Row(children: [
+        SizedBox(
+          width: 110,
+          child: TextField(
+            controller: year,
+            keyboardType: const TextInputType.numberWithOptions(signed: true),
+            decoration: InputDecoration(labelText: tr('Jahr'), isDense: true),
+            onChanged: (_) {
+              _debounce?.cancel();
+              _debounce = Timer(const Duration(milliseconds: 600), _save);
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            initialValue: eras.any((x) => x.id == eraId) ? eraId : null,
+            isExpanded: true,
+            decoration: InputDecoration(labelText: tr('Zeitalter'), isDense: true),
+            items: [
+              for (final x in eras) DropdownMenuItem(value: x.id, child: Text(x.short.isEmpty ? x.name : '${x.name} (${x.short})')),
+              DropdownMenuItem(value: '+', child: Text(tr('Zeitalter bearbeiten …'))),
+            ],
+            onChanged: (v) async {
+              if (v == '+') {
+                if (w != null) await showErasDialog(context, w);
+                if (mounted) setState(() {});
+                return;
+              }
+              eraId = v;
+              _save();
+            },
+          ),
+        ),
+      ]),
+      if (oldText != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(tr('Bisher: {0}', {'0': oldText}), style: TextStyle(fontSize: 12, color: p.muted)),
+        ),
     ]);
   }
 }

@@ -35,6 +35,16 @@ class World {
   DateTime updatedAt;
   bool deleted;
 
+  /// Zeitalter der Welt in ihrer Reihenfolge (für die Welt-Zeitleiste, gespeichert in „eras“).
+  List<Era> get eras => [
+        if (extra['eras'] is List)
+          for (final e in extra['eras'] as List) ?Era.fromJson(e),
+      ];
+
+  set eras(List<Era> list) => list.isEmpty ? extra.remove('eras') : extra['eras'] = [for (final e in list) e.toJson()];
+
+  Era? era(String? id) => eras.where((e) => e.id == id).firstOrNull;
+
   /// Die erste Welt ohne eigene Datei (Name noch nie geändert).
   static World standard() => World(id: defaultWorldId, name: tr('Meine Ideen'), color: 0xFF818CF8, order: 0, updatedAt: DateTime(2000));
 
@@ -78,7 +88,7 @@ void setWorldOfCategory(IdeaCategory c, String worldId) {
 }
 
 /// Arten von Steckbrief-Feldern.
-enum FieldKind { text, longText, number, choice, ref, image }
+enum FieldKind { text, longText, number, choice, ref, image, worldDate }
 
 extension FieldKindLabel on FieldKind {
   String get label => switch (this) {
@@ -88,6 +98,7 @@ extension FieldKindLabel on FieldKind {
         FieldKind.choice => tr('Auswahl'),
         FieldKind.ref => tr('Verweis auf Idee'),
         FieldKind.image => tr('Bild aus den Dateien'),
+        FieldKind.worldDate => tr('Weltdatum (Zeitalter + Jahr)'),
       };
 }
 
@@ -207,7 +218,7 @@ class EntryType {
       );
 }
 
-const builtInTypeIds = ['figur', 'ort', 'volk', 'organisation', 'kreatur', 'gegenstand', 'ereignis', 'regelwerk'];
+const builtInTypeIds = ['figur', 'ort', 'volk', 'organisation', 'kreatur', 'gegenstand', 'ereignis', 'regelwerk', 'kultur'];
 
 /// Die acht Standard-Typen. Namen werden beim Aufruf übersetzt.
 List<EntryType> builtInTypes() {
@@ -226,6 +237,8 @@ List<EntryType> builtInTypes() {
       f('heimat', tr('Heimat'), FieldKind.ref, null, 'ort'),
       f('volk', tr('Volk'), FieldKind.ref, null, 'volk'),
       f('status', tr('Status'), FieldKind.choice, [tr('lebt'), tr('tot'), tr('verschollen'), tr('unbekannt')]),
+      f('geburt', tr('Geburt'), FieldKind.worldDate),
+      f('tod', tr('Tod'), FieldKind.worldDate),
     ]),
     EntryType(id: 'ort', name: tr('Ort'), color: 0xFF67E8F9, icon: 'place', order: 1, updatedAt: old, fields: [
       f('bild', tr('Bild'), FieldKind.image),
@@ -266,7 +279,8 @@ List<EntryType> builtInTypes() {
       f('kraefte', tr('Kräfte'), FieldKind.longText),
     ]),
     EntryType(id: 'ereignis', name: tr('Ereignis'), color: 0xFFF9A8D4, icon: 'event', order: 6, updatedAt: old, fields: [
-      f('weltdatum', tr('Weltdatum')),
+      f('weltdatum', tr('Weltdatum'), FieldKind.worldDate),
+      f('bis', tr('Bis'), FieldKind.worldDate),
       f('ort', tr('Ort'), FieldKind.ref, null, 'ort'),
       f('beteiligte', tr('Beteiligte'), FieldKind.ref, null, 'figur'),
       f('folgen', tr('Folgen'), FieldKind.longText),
@@ -276,6 +290,13 @@ List<EntryType> builtInTypes() {
       f('kosten', tr('Kosten')),
       f('grenzen', tr('Grenzen'), FieldKind.longText),
       f('wer', tr('Wer kann es')),
+    ]),
+    // Vorlage von Rick (v1.21.0).
+    EntryType(id: 'kultur', name: tr('Kultur'), color: 0xFFFDBA74, icon: 'language', order: 8, updatedAt: old, fields: [
+      f('bild', tr('Bild'), FieldKind.image),
+      f('name', tr('Name')),
+      f('beschreibung', tr('Beschreibung'), FieldKind.longText),
+      f('teil', tr('Teil dieser Kultur'), FieldKind.ref),
     ]),
   ];
 }
@@ -358,14 +379,6 @@ class RelationView {
     // Angezeigt wird, was [other] für die betrachtete Idee ist.
     final own = outgoing ? relation.back : relation.label;
     return own.isNotEmpty ? own : relationKindLabel(relation.kind);
-  }
-
-  /// Beschriftung für eine Linie im Netz: beide Richtungen, wenn sie sich unterscheiden.
-  String get lineLabel {
-    final a = relation.label, b = relation.back;
-    if (a.isEmpty && b.isEmpty) return relationKindLabel(relation.kind);
-    if (a.isEmpty || b.isEmpty || a == b) return a.isEmpty ? b : a;
-    return '$a ⇄ $b';
   }
 }
 
@@ -487,5 +500,150 @@ class NameMatcher {
       for (final m in re.allMatches(text))
         if (_ids[m.group(1)] != exceptId) NameHit(m.start, m.end, _ids[m.group(1)]!),
     ];
+  }
+}
+
+// ---- Welt-Zeitleiste (ab 1.21.0) ----
+
+/// Zeitalter einer Welt, z. B. „nach dem Fall“ (Kurzzeichen „n. F.“).
+class Era {
+  Era({required this.id, required this.name, this.short = ''});
+  final String id;
+  String name;
+  String short;
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, if (short.isNotEmpty) 'short': short};
+
+  static Era? fromJson(dynamic j) {
+    if (j is! Map || j['id'] is! String) return null;
+    return Era(id: j['id'] as String, name: j['name'] as String? ?? '', short: j['short'] as String? ?? '');
+  }
+
+  String get label => short.isNotEmpty ? short : name;
+}
+
+/// Weltdatum: Zeitalter + Jahr. In der Idee als Text `Zeitalter-ID|Jahr` gespeichert.
+class WorldDate {
+  const WorldDate(this.eraId, this.year);
+  final String eraId;
+  final int year;
+
+  static WorldDate? parse(String raw) {
+    final i = raw.indexOf('|');
+    if (i < 0) return null;
+    final y = int.tryParse(raw.substring(i + 1).trim());
+    return y == null ? null : WorldDate(raw.substring(0, i), y);
+  }
+
+  String get raw => '$eraId|$year';
+
+  /// „245 n. F.“; ohne bekanntes Zeitalter nur „Jahr 245“.
+  String format(World? w) {
+    final e = w?.era(eraId);
+    return e == null ? tr('Jahr {0}', {'0': year}) : '$year ${e.label}';
+  }
+
+  /// Sortierschlüssel: zuerst das Zeitalter (Reihenfolge in der Welt), dann das Jahr.
+  (int, int) key(World? w) {
+    final i = w?.eras.indexWhere((e) => e.id == eraId) ?? -1;
+    return (i < 0 ? 1 << 20 : i, year);
+  }
+}
+
+/// Anzeige eines Weltdatum-Felds; alte Werte als freier Text bleiben lesbar.
+String worldDateText(String raw, World? w) => WorldDate.parse(raw)?.format(w) ?? raw;
+
+// ---- Landkarten (ab 1.21.0): `maps/<id>.json`, Bild in `maps/<id>/` ----
+
+/// Pin auf einer Karte. Position relativ zum Bild (0..1), damit sie bei jeder Bildgröße stimmt.
+class MapPin {
+  MapPin({required this.id, required this.x, required this.y, this.entryId, this.mapId, this.label = ''});
+  final String id;
+  double x, y;
+
+  /// Idee, auf die der Pin zeigt (meist ein Ort).
+  String? entryId;
+
+  /// Detailkarte, zu der der Pin springt (Kontinent → Stadt).
+  String? mapId;
+  String label;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'x': x,
+        'y': y,
+        if (entryId != null) 'entryId': entryId,
+        if (mapId != null) 'mapId': mapId,
+        if (label.isNotEmpty) 'label': label,
+      };
+
+  static MapPin? fromJson(dynamic j) {
+    if (j is! Map || j['id'] is! String) return null;
+    double n(dynamic v) => v is num ? v.toDouble().clamp(0, 1) : .5;
+    return MapPin(
+      id: j['id'] as String,
+      x: n(j['x']),
+      y: n(j['y']),
+      entryId: j['entryId'] as String?,
+      mapId: j['mapId'] as String?,
+      label: j['label'] as String? ?? '',
+    );
+  }
+}
+
+class WorldMap {
+  WorldMap({
+    required this.id,
+    required this.name,
+    this.worldId = defaultWorldId,
+    this.image,
+    this.order = 0,
+    DateTime? updatedAt,
+    this.deleted = false,
+    List<MapPin>? pins,
+    Map<String, dynamic>? extra,
+  })  : updatedAt = updatedAt ?? DateTime.now(),
+        pins = pins ?? [],
+        extra = extra ?? {};
+
+  static const _known = {'id', 'name', 'worldId', 'image', 'order', 'updatedAt', 'deleted', 'pins'};
+  final Map<String, dynamic> extra;
+  final String id;
+  String name;
+  String worldId;
+
+  /// Dateiname des Bildes im Ordner `maps/<id>/`.
+  String? image;
+  int order;
+  DateTime updatedAt;
+  bool deleted;
+  List<MapPin> pins;
+
+  Map<String, dynamic> toJson() => {
+        ...extra,
+        'id': id,
+        'name': name,
+        'worldId': worldId,
+        if (image != null) 'image': image,
+        'order': order,
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+        'deleted': deleted,
+        'pins': [for (final p in pins) p.toJson()],
+      };
+
+  static WorldMap? fromJson(Map<String, dynamic> j) {
+    final id = j['id'];
+    if (id is! String || id.isEmpty) return null;
+    return WorldMap(
+      id: id,
+      name: j['name'] as String? ?? tr('Karte'),
+      worldId: j['worldId'] as String? ?? defaultWorldId,
+      image: j['image'] as String?,
+      order: j['order'] as int? ?? 0,
+      updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
+      deleted: j['deleted'] as bool? ?? false,
+      pins: [if (j['pins'] is List) for (final p in j['pins'] as List) ?MapPin.fromJson(p)],
+      extra: _unknown(j, _known),
+    );
   }
 }

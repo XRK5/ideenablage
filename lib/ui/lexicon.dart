@@ -41,13 +41,15 @@ class _LexiconPageState extends State<LexiconPage> {
 
   void _open(BuildContext context, Entry e, bool narrow) {
     if (narrow) {
-      Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (c) => Scaffold(
-          backgroundColor: Palette.of(c).ground,
-          appBar: AppBar(title: Text(e.title)),
-          body: LexiconReader(entryId: e.id, onOpen: (x) => _open(c, x, true)),
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (c) => Scaffold(
+            backgroundColor: Palette.of(c).ground,
+            appBar: AppBar(title: Text(e.title)),
+            body: LexiconReader(entryId: e.id, onOpen: (x) => _open(c, x, true)),
+          ),
         ),
-      ));
+      );
     } else {
       setState(() => _selected = e.id);
     }
@@ -69,7 +71,10 @@ class _LexiconPageState extends State<LexiconPage> {
     final list = ListView(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 24, narrow ? 16 : 28, narrow ? 12 : 16, 48),
       children: [
-        Text(tr('Lexikon'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+        Text(
+          tr('Lexikon'),
+          style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+        ),
         const SizedBox(height: 4),
         Text(
           store.hasSeveralWorlds
@@ -100,16 +105,20 @@ class _LexiconPageState extends State<LexiconPage> {
         for (final t in byType.keys) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
-            child: Row(children: [
-              Icon(typeIcon(t), size: 16, color: typeColor(context, t)),
-              const SizedBox(width: 6),
-              Text(t.name, style: TextStyle(fontWeight: FontWeight.w700, color: typeColor(context, t))),
-              const SizedBox(width: 6),
-              Text('${byType[t]!.length}', style: TextStyle(color: p.muted, fontSize: 12)),
-            ]),
+            child: Row(
+              children: [
+                Icon(typeIcon(t), size: 16, color: typeColor(context, t)),
+                const SizedBox(width: 6),
+                Text(
+                  t.name,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: typeColor(context, t)),
+                ),
+                const SizedBox(width: 6),
+                Text('${byType[t]!.length}', style: TextStyle(color: p.muted, fontSize: 12)),
+              ],
+            ),
           ),
-          for (final e in byType[t]!)
-            _LexiconRow(entry: e, selected: !narrow && e.id == _selected, onTap: () => _open(context, e, narrow)),
+          for (final e in byType[t]!) _LexiconRow(entry: e, selected: !narrow && e.id == _selected, onTap: () => _open(context, e, narrow)),
         ],
       ],
     );
@@ -124,7 +133,9 @@ class _LexiconPageState extends State<LexiconPage> {
           VerticalDivider(width: 1, color: p.line),
           Expanded(
             child: selected == null || selected.deleted
-                ? Center(child: Text(tr('Eintrag links auswählen'), style: TextStyle(color: p.muted)))
+                ? Center(
+                    child: Text(tr('Eintrag links auswählen'), style: TextStyle(color: p.muted)),
+                  )
                 : LexiconReader(key: ValueKey(selected.id), entryId: selected.id, onOpen: (x) => _open(context, x, false)),
           ),
         ],
@@ -159,18 +170,32 @@ class _LexiconRow extends StatelessWidget {
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(children: [
-              EntryAvatar(entry: entry, size: 32),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(entry.title.isEmpty ? tr('Ohne Titel') : entry.title,
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w600, color: p.ink)),
-                  if (sub.isNotEmpty)
-                    Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.muted)),
-                ]),
-              ),
-            ]),
+            child: Row(
+              children: [
+                EntryAvatar(entry: entry, size: 32),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        entry.title.isEmpty ? tr('Ohne Titel') : entry.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontWeight: FontWeight.w600, color: p.ink),
+                      ),
+                      if (sub.isNotEmpty)
+                        Text(
+                          sub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: p.muted),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -199,90 +224,92 @@ class LexiconReader extends StatelessWidget {
     final narrow = MediaQuery.sizeOf(context).width < 760;
 
     Widget label(String s) => Padding(
-          padding: const EdgeInsets.only(top: 18, bottom: 6),
-          child: Text(s.toUpperCase(), style: TextStyle(fontSize: 11, letterSpacing: .8, fontWeight: FontWeight.w700, color: p.muted)),
-        );
+      padding: const EdgeInsets.only(top: 18, bottom: 6),
+      child: Text(
+        s.toUpperCase(),
+        style: TextStyle(fontSize: 11, letterSpacing: .8, fontWeight: FontWeight.w700, color: p.muted),
+      ),
+    );
 
-    final facts = <Widget>[];
-    if (t != null) {
-      for (final f in t.fields) {
-        if (f.kind == FieldKind.image) continue;
-        Widget? value;
-        if (f.kind == FieldKind.ref) {
-          final refs = [for (final id in e.fieldRefs(f.id)) ?store.entry(id)].where((x) => !x.deleted).toList();
-          if (refs.isNotEmpty) {
-            value = Wrap(spacing: 6, runSpacing: 4, children: [
-              for (final r in refs) _RefChip(entry: r, onTap: () => onOpen(r)),
-            ]);
-          }
-        } else if (e.fieldText(f.id).isNotEmpty) {
-          value = Text(e.fieldText(f.id), style: TextStyle(color: p.ink, height: 1.4));
-        }
-        if (value == null) continue;
-        facts.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: 120, child: Text(f.name, style: TextStyle(color: p.muted, fontSize: 13))),
-            Expanded(child: value),
-          ]),
-        ));
-      }
-    }
+    final facts = steckbriefFacts(context, e, onOpen);
 
     return ListView(
       padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow ? 16 : 28, narrow ? 16 : 32, 48),
       children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (img != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(t?.id == 'figur' ? 60 : 14),
-              child: Image.file(File(store.filePath(e, img)), width: 120, height: 120, fit: BoxFit.cover, cacheWidth: 360,
-                  errorBuilder: (_, _, _) => EntryAvatar(entry: e, size: 120)),
-            )
-          else
-            EntryAvatar(entry: e, size: 96),
-          const SizedBox(width: 20),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(e.title.isEmpty ? tr('Ohne Titel') : e.title,
-                  style: TextStyle(fontSize: narrow ? 22 : 28, fontWeight: FontWeight.w700, color: p.ink)),
-              const SizedBox(height: 8),
-              Wrap(spacing: 6, runSpacing: 6, children: [
-                if (t != null) TypeChip(type: t),
-                if (cat != null) CategoryChip(name: cat.name, color: p.category(cat.color)),
-              ]),
-              if (parent != null && !parent.deleted) ...[
-                const SizedBox(height: 8),
-                Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
-                  Text(tr('Teil von'), style: TextStyle(color: p.muted, fontSize: 13)),
-                  _RefChip(entry: parent, onTap: () => onOpen(parent)),
-                ]),
-              ],
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => openEntry(context, e),
-                icon: const Icon(Icons.edit_outlined, size: 18),
-                label: Text(tr('Bearbeiten')),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (img != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(t?.id == 'figur' ? 60 : 14),
+                child: Image.file(
+                  File(store.filePath(e, img)),
+                  width: 120,
+                  height: 120,
+                  fit: BoxFit.cover,
+                  cacheWidth: 360,
+                  errorBuilder: (_, _, _) => EntryAvatar(entry: e, size: 120),
+                ),
+              )
+            else
+              EntryAvatar(entry: e, size: 96),
+            const SizedBox(width: 20),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e.title.isEmpty ? tr('Ohne Titel') : e.title,
+                    style: TextStyle(fontSize: narrow ? 22 : 28, fontWeight: FontWeight.w700, color: p.ink),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (t != null) TypeChip(type: t),
+                      if (cat != null) CategoryChip(name: cat.name, color: p.category(cat.color)),
+                    ],
+                  ),
+                  if (parent != null && !parent.deleted) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 6,
+                      children: [
+                        Text(tr('Teil von'), style: TextStyle(color: p.muted, fontSize: 13)),
+                        _RefChip(entry: parent, onTap: () => onOpen(parent)),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: () => openEntry(context, e),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: Text(tr('Bearbeiten')),
+                  ),
+                ],
               ),
-            ]),
-          ),
-        ]),
+            ),
+          ],
+        ),
         if (facts.isNotEmpty) ...[label(tr('Steckbrief')), ...facts],
-        if (e.text.trim().isNotEmpty) ...[
-          label(tr('Text')),
-          LinkedText(entry: e, onName: onOpen),
-        ],
+        if (e.text.trim().isNotEmpty) ...[label(tr('Text')), LinkedText(entry: e, onName: onOpen)],
         if (rels.isNotEmpty) ...[
           label(tr('Beziehungen')),
           for (final r in rels)
-            EntryRow(entry: r.other, subtitle: r.label, onTap: () => onOpen(r.other),
-                trailing: Container(width: 10, height: 10,
-                    decoration: BoxDecoration(color: Color(relationKindColor(r.relation.kind)), shape: BoxShape.circle))),
+            EntryRow(
+              entry: r.other,
+              subtitle: r.label,
+              onTap: () => onOpen(r.other),
+              trailing: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: Color(relationKindColor(r.relation.kind)), shape: BoxShape.circle),
+              ),
+            ),
         ],
-        if (parts.isNotEmpty) ...[
-          label(tr('Teile')),
-          for (final x in parts) EntryRow(entry: x, onTap: () => onOpen(x)),
-        ],
+        if (parts.isNotEmpty) ...[label(tr('Teile')), for (final x in parts) EntryRow(entry: x, onTap: () => onOpen(x))],
       ],
     );
   }
@@ -301,13 +328,64 @@ class _RefChip extends StatelessWidget {
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.fromLTRB(3, 3, 10, 3),
-        decoration: BoxDecoration(border: Border.all(color: p.line), borderRadius: BorderRadius.circular(99)),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          EntryAvatar(entry: entry, size: 20),
-          const SizedBox(width: 6),
-          Text(entry.title, style: TextStyle(fontSize: 13, color: p.accentText)),
-        ]),
+        decoration: BoxDecoration(
+          border: Border.all(color: p.line),
+          borderRadius: BorderRadius.circular(99),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EntryAvatar(entry: entry, size: 20),
+            const SizedBox(width: 6),
+            Text(entry.title, style: TextStyle(fontSize: 13, color: p.accentText)),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// Ausgefüllte Steckbrief-Felder einer Idee als Zeilen „Feld – Wert“ (nur Anzeige).
+List<Widget> steckbriefFacts(BuildContext context, Entry e, void Function(Entry e) onOpen) {
+  final store = AppScope.of(context);
+  final p = Palette.of(context);
+  final t = store.typeOf(e);
+  final facts = <Widget>[];
+  if (t != null) {
+    for (final f in t.fields) {
+      if (f.kind == FieldKind.image) continue;
+      Widget? value;
+      if (f.kind == FieldKind.ref) {
+        final refs = [for (final id in e.fieldRefs(f.id)) ?store.entry(id)].where((x) => !x.deleted).toList();
+        if (refs.isNotEmpty) {
+          value = Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [for (final r in refs) _RefChip(entry: r, onTap: () => onOpen(r))],
+          );
+        }
+      } else if (e.fieldText(f.id).isNotEmpty) {
+        final v = f.kind == FieldKind.worldDate ? worldDateText(e.fieldText(f.id), store.world(store.worldOfEntry(e))) : e.fieldText(f.id);
+        value = Text(v, style: TextStyle(color: p.ink, height: 1.4));
+      }
+      if (value == null) continue;
+      facts.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 120,
+                child: Text(f.name, style: TextStyle(color: p.muted, fontSize: 13)),
+              ),
+              Expanded(child: value),
+            ],
+          ),
+        ),
+      );
+    }
+  }
+
+  return facts;
 }

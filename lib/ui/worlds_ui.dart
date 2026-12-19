@@ -480,3 +480,76 @@ Future<void> showRelationDialog(BuildContext context, Entry from, {Entry? to, Re
     ),
   );
 }
+
+/// Zeitalter einer Welt festlegen: Name, Kurzzeichen, Reihenfolge (älteste oben).
+Future<void> showErasDialog(BuildContext context, World w) async {
+  final store = AppScope.of(context);
+  final eras = [for (final e in w.eras) Era(id: e.id, name: e.name, short: e.short)];
+  final names = {for (final e in eras) e.id: TextEditingController(text: e.name)};
+  final shorts = {for (final e in eras) e.id: TextEditingController(text: e.short)};
+  final saved = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        final p = Palette.of(ctx);
+        return AlertDialog(
+          title: Text(tr('Zeitalter von {0}', {'0': w.name})),
+          content: SizedBox(
+            width: 460,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text(tr('Älteste oben. Ein Datum ist dann z. B. „245 n. F.“.'), style: TextStyle(fontSize: 13, color: p.muted)),
+              const SizedBox(height: 8),
+              for (final (i, e) in eras.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(children: [
+                    Expanded(
+                      flex: 3,
+                      child: TextField(controller: names[e.id], decoration: InputDecoration(labelText: tr('Name'), hintText: tr('z. B. nach dem Fall'), isDense: true)),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: TextField(controller: shorts[e.id], decoration: InputDecoration(labelText: tr('Kürzel'), hintText: tr('n. F.'), isDense: true)),
+                    ),
+                    IconButton(
+                      tooltip: tr('Nach oben'),
+                      onPressed: i == 0 ? null : () => setState(() => eras.insert(i - 1, eras.removeAt(i))),
+                      icon: const Icon(Icons.arrow_upward, size: 18),
+                    ),
+                    IconButton(
+                      tooltip: tr('Entfernen'),
+                      onPressed: () => setState(() => eras.removeAt(i)),
+                      icon: const Icon(Icons.close, size: 18),
+                    ),
+                  ]),
+                ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setState(() {
+                    final e = Era(id: store.newId(), name: '');
+                    eras.add(e);
+                    names[e.id] = TextEditingController();
+                    shorts[e.id] = TextEditingController();
+                  }),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(tr('Zeitalter hinzufügen')),
+                ),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Abbrechen'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Speichern'))),
+          ],
+        );
+      },
+    ),
+  );
+  if (saved != true) return;
+  w.eras = [
+    for (final e in eras)
+      if (names[e.id]!.text.trim().isNotEmpty) Era(id: e.id, name: names[e.id]!.text.trim(), short: shorts[e.id]!.text.trim()),
+  ];
+  await store.saveWorld(w);
+}

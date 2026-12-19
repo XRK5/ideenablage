@@ -20,6 +20,8 @@ import 'prompt_panel.dart';
 import 'entry_page.dart';
 import 'theme.dart';
 import 'worlds_ui.dart';
+import 'lexicon.dart' show steckbriefFacts;
+import 'steckbrief.dart';
 import '../worldbuilding.dart';
 import '../i18n.dart';
 
@@ -734,7 +736,6 @@ class _StoryboardPageState extends State<StoryboardPage> {
               c.x = snapToGrid(c.x);
               c.y = snapToGrid(c.y);
             }
-            if (ids.length == 1) _slotIn(b, b.card(d.id!));
           case _DragKind.group:
             final g = b.group(d.id!)!;
             final ox = snapToGrid(g.x) - g.x, oy = snapToGrid(g.y) - g.y;
@@ -1091,30 +1092,14 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _touch(b);
   }
 
-  // ---- Freie Stellen, Einrasten im Abschnitt ----
+  // ---- Freie Stellen ----
+  // Karten im Abschnitt werden nicht mehr von selbst ausgerichtet (Rick 19.12.), nur mit „Angleichen“.
   /// Freie Stelle für ein neues Element nahe der Bildmitte (oder [near]): nicht auf Karten, nicht in Abschnitten.
   Offset _freeSpot(Board b, Size size, {Offset? near}) => freeSpot(size, near ?? _center, [
         for (final c in b.cards)
           if (!b.isHidden(c)) c.rect,
         for (final g in b.groups) g.shownRect,
       ]);
-
-  /// In einen Abschnitt gezogene Karte: bekommt die Größe der anderen und rutscht auf einen freien Rasterplatz.
-  void _slotIn(Board b, BoardCard? c) {
-    if (c == null) return;
-    final g = b.groupAt(c);
-    if (g == null || g.collapsed) return;
-    final r = slotInSection(c, g.rect, b.membersOf(g).where((o) => o.id != c.id).toList());
-    c.x = r.card.left;
-    c.y = r.card.top;
-    final same = (r.card.width - c.defaultSize.width).abs() < 1 && (r.card.height - c.defaultSize.height).abs() < 1;
-    c.w = same ? null : r.card.width;
-    c.h = same ? null : r.card.height;
-    g.x = r.area.left;
-    g.y = r.area.top;
-    g.w = r.area.width;
-    g.h = r.area.height;
-  }
 
   // ---- Vorschau und Menüs ----
   Future<void> _preview(Board b, BoardCard c) async {
@@ -1609,7 +1594,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
               _clearSelection();
             }),
           ),
-          _SaveSwitch(
+          SaveSwitch(
             on: _saveMode ?? false,
             dirty: store.isBoardDirty(b.id),
             compact: !wide,
@@ -3160,6 +3145,10 @@ class _CardPreview extends StatelessWidget {
     final note = c.kind == CardKind.note;
     final title = note ? tr('Notiz') : (e == null || e.deleted ? tr('Idee wurde gelöscht') : (e.title.trim().isEmpty ? tr('Ohne Titel') : e.title.trim()));
     final text = note ? c.text.trim() : (e?.text.trim() ?? '');
+    final live = e != null && !e.deleted && !note;
+    final type = live ? store.typeOf(e) : null;
+    final facts = live ? steckbriefFacts(context, e, (x) => openEntry(context, x)) : const <Widget>[];
+    final rels = live ? store.relationsOf(e) : const <RelationView>[];
     final size = MediaQuery.sizeOf(context);
     return Dialog(
       insetPadding: const EdgeInsets.all(24),
@@ -3171,8 +3160,21 @@ class _CardPreview extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (cat != null) ...[CategoryChip(name: cat.name, color: p.category(cat.color)), const SizedBox(height: 10)],
-              Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.25)),
+              Row(children: [
+                if (type != null) ...[EntryAvatar(entry: e!, size: 52), const SizedBox(width: 14)],
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (cat != null || type != null) ...[
+                      Wrap(spacing: 6, runSpacing: 4, children: [
+                        if (cat != null) CategoryChip(name: cat.name, color: p.category(cat.color)),
+                        if (type != null) TypeChip(type: type),
+                      ]),
+                      const SizedBox(height: 8),
+                    ],
+                    Text(title, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600, height: 1.25)),
+                  ]),
+                ),
+              ]),
               if (e != null && e.tags.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Wrap(spacing: 4, runSpacing: 4, children: [for (final t in e.tags) TagChip(tag: t)]),
@@ -3183,9 +3185,32 @@ class _CardPreview extends StatelessWidget {
                   thumbVisibility: true,
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.only(right: 12),
-                    child: SelectableText(
-                      text.isEmpty ? tr('Kein Text.') : text,
-                      style: TextStyle(fontSize: 15, height: 1.45, color: text.isEmpty ? p.muted : p.ink),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (facts.isNotEmpty) ...[...facts, const SizedBox(height: 12)],
+                        if (e != null && !note && text.isNotEmpty)
+                          LinkedText(entry: e, onName: (x) => openEntry(context, x), style: TextStyle(fontSize: 15, height: 1.45, color: p.ink))
+                        else
+                          SelectableText(
+                            text.isEmpty ? tr('Kein Text.') : text,
+                            style: TextStyle(fontSize: 15, height: 1.45, color: text.isEmpty ? p.muted : p.ink),
+                          ),
+                        if (rels.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Text(tr('Beziehungen'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted)),
+                          const SizedBox(height: 6),
+                          Wrap(spacing: 6, runSpacing: 6, children: [
+                            for (final r in rels)
+                              ActionChip(
+                                avatar: CircleAvatar(radius: 5, backgroundColor: Color(relationKindColor(r.relation.kind))),
+                                label: Text('${r.label}: ${r.other.title}'),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => openEntry(context, r.other),
+                              ),
+                          ]),
+                        ],
+                      ],
                     ),
                   ),
                 ),
@@ -3229,8 +3254,8 @@ class _PanelFrame extends StatelessWidget {
 
 /// Schalter „Speichern“: schaltet sich bei der ersten Änderung ein. Ausgeschaltet werden die
 /// Änderungen beim Verlassen verworfen (das Board bleibt, wie es beim Öffnen war).
-class _SaveSwitch extends StatelessWidget {
-  const _SaveSwitch({required this.on, required this.dirty, required this.compact, required this.onChanged});
+class SaveSwitch extends StatelessWidget {
+  const SaveSwitch({super.key, required this.on, required this.dirty, required this.compact, required this.onChanged});
   final bool on, dirty, compact;
   final ValueChanged<bool> onChanged;
 
@@ -3296,7 +3321,15 @@ class _CardPanelState extends State<_CardPanel> {
   late AppStore store;
   Entry? _entry;
   late final ideaTitle = TextEditingController(text: _entryOf()?.title ?? '');
-  late final ideaText = TextEditingController(text: _entryOf()?.text ?? '');
+  late final ideaText = NameHighlightController(
+    text: _entryOf()?.text ?? '',
+    color: const Color(0xFF6366F1), // wird in build() auf die Akzentfarbe gesetzt
+    hits: (t) {
+      final e = _entry;
+      if (e == null || e.noAutoNames) return const [];
+      return store.nameMatcher(store.worldOfEntry(e)).find(t, exceptId: e.id);
+    },
+  );
   Timer? _debounce;
 
   Entry? _entryOf() {
@@ -3309,6 +3342,14 @@ class _CardPanelState extends State<_CardPanel> {
     super.didChangeDependencies();
     store = AppScope.of(context);
     _entry ??= _entryOf();
+  }
+
+  Future<void> _chooseType(Entry e) async {
+    final id = await pickType(context, current: e.typeId);
+    if (id == null) return;
+    e.typeId = id;
+    await store.saveEntry(e);
+    if (mounted) setState(() {});
   }
 
   /// Änderungen an der Idee kurz sammeln und dann speichern (nicht bei jedem Buchstaben).
@@ -3456,6 +3497,9 @@ class _CardPanelState extends State<_CardPanel> {
     final cat = store.category(e.categoryId);
     final boards = store.boardsOfEntry(e.id);
     final dense = MediaQuery.sizeOf(context).width < 900;
+    final type = store.typeOf(e);
+    ideaText.color = p.accentText;
+    Widget section(String s) => Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted));
     return _PanelFrame(
       children: [
         Row(
@@ -3495,6 +3539,17 @@ class _CardPanelState extends State<_CardPanel> {
             store.saveEntry(e);
           },
         ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: type != null
+              ? InkWell(borderRadius: BorderRadius.circular(99), onTap: () => _chooseType(e), child: TypeChip(type: type))
+              : TextButton.icon(
+                  style: TextButton.styleFrom(foregroundColor: p.muted, visualDensity: VisualDensity.compact),
+                  onPressed: () => _chooseType(e),
+                  icon: const Icon(Icons.badge_outlined, size: 16),
+                  label: Text(tr('Typ'), style: const TextStyle(fontSize: 13)),
+                ),
+        ),
         TextField(
           controller: ideaText,
           minLines: dense ? 3 : 5,
@@ -3507,7 +3562,10 @@ class _CardPanelState extends State<_CardPanel> {
             setState(() {});
           },
         ),
+        RecognizedNames(entry: e, text: ideaText.text),
         TagEditor(entry: e),
+        if (type != null) ...[section(tr('Steckbrief')), SteckbriefFields(entry: e, type: type)],
+        if (type != null || store.relationsOf(e).isNotEmpty) ...[section(tr('Beziehungen')), RelationsList(entry: e)],
         if (e.files.any(isImageFile)) ImagePreviewGrid(entry: e),
         if (boards.length > 1)
           Container(
