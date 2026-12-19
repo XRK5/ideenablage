@@ -1,0 +1,414 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../i18n.dart';
+import '../main.dart';
+import '../models.dart';
+import '../store.dart';
+import '../storyboard_model.dart';
+import '../worldbuilding.dart';
+import 'board.dart';
+import 'entry_page.dart';
+import 'theme.dart';
+import 'worlds_ui.dart';
+
+/// Beziehungsnetz: Ideen (meist Figuren) als Kreise, Linien aus ihren Beziehungen.
+/// Die Positionen liegen in einem Board mit `kind: relations`, die Beziehungen in den Ideen selbst.
+class RelationsPage extends StatefulWidget {
+  const RelationsPage({super.key});
+
+  @override
+  State<RelationsPage> createState() => _RelationsPageState();
+}
+
+const _node = 60.0;
+
+class _RelationsPageState extends State<RelationsPage> {
+  String? _netId;
+  Offset pan = const Offset(40, 40);
+  double zoom = 1;
+  final Set<String> _hiddenKinds = {};
+
+  // Zeiger
+  final Map<int, Offset> _pointers = {};
+  BoardCard? _drag;
+  Offset? _downAt;
+  bool _moved = false;
+  double? _pinchStart;
+  double _zoomStart = 1;
+
+  Board? _net(AppStore store) {
+    final nets = store.relationNets;
+    if (nets.isEmpty) return null;
+    return nets.where((b) => b.id == _netId).firstOrNull ?? nets.first;
+  }
+
+  Offset _toWorld(Offset local) => (local - pan) / zoom;
+
+  BoardCard? _hit(Board b, Offset world) {
+    for (final c in b.cards.reversed) {
+      if ((Offset(c.x, c.y) - world).distance <= _node / 2 + 4) return c;
+    }
+    return null;
+  }
+
+  Future<void> _ensureNet(AppStore store) async {
+    final b = await store.createRelationNet(tr('Beziehungsnetz'));
+    setState(() => _netId = b.id);
+  }
+
+  Offset _freeSpot(Board b) {
+    // Neue Kreise im Kreis um die Mitte verteilen.
+    final i = b.cards.length;
+    final r = 140.0 + 40 * (i ~/ 8);
+    final a = i * (2 * math.pi / 8) + (i ~/ 8) * .4;
+    return Offset(420 + r * math.cos(a), 300 + r * math.sin(a));
+  }
+
+  Future<void> _add(AppStore store, Board b, List<Entry> list) async {
+    for (final e in list) {
+      if (b.cards.any((c) => c.entryId == e.id)) continue;
+      final at = _freeSpot(b);
+      b.cards.add(BoardCard(id: store.newId(), kind: CardKind.idea, entryId: e.id, x: at.dx, y: at.dy));
+    }
+    await store.saveBoard(b);
+  }
+
+  Future<void> _addFigures(AppStore store, Board b) async {
+    final figures = store.worldEntries().where((e) => e.typeId == 'figur').toList()
+      ..sort((a, x) => a.title.toLowerCase().compareTo(x.title.toLowerCase()));
+    await _add(store, b, figures);
+  }
+
+  Future<void> _pick(AppStore store, Board b) async {
+    final e = await showDialog<Entry>(
+      context: context,
+      builder: (_) => EntryPicker(
+        title: tr('Idee ins Netz holen'),
+        exclude: {for (final c in b.cards) ?c.entryId},
+        only: store.worldEntries(),
+      ),
+    );
+    if (e != null) await _add(store, b, [e]);
+  }
+
+  Future<void> _nodeMenu(AppStore store, Board b, BoardCard c, Offset global) async {
+    final e = store.entry(c.entryId ?? '');
+    if (e == null) return;
+    final rels = store.relationsOf(e);
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(global.dx, global.dy, global.dx, global.dy),
+      items: [
+        PopupMenuItem(value: 'open', child: Text(tr('Idee öffnen'))),
+        PopupMenuItem(value: 'rel', child: Text(tr('Beziehung zu …'))),
+        for (final r in rels.where((r) => r.outgoing))
+          PopupMenuItem(value: 'edit:${r.relation.id}', child: Text(tr('Bearbeiten: {0}', {'0': '${r.label} – ${r.other.title}'}))),
+        PopupMenuItem(value: 'remove', child: Text(tr('Aus dem Netz nehmen'))),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'open') {
+      await openEntry(context, e);
+    } else if (choice == 'rel') {
+      await showRelationDialog(context, e);
+      if (mounted) {
+        // Neue Gegenseite gleich mit ins Netz holen.
+        final missing = store.relationsOf(e).map((r) => r.other).where((o) => !b.cards.any((x) => x.entryId == o.id)).toList();
+        if (missing.isNotEmpty) await _add(store, b, missing);
+      }
+    } else if (choice.startsWith('edit:')) {
+      final id = choice.substring(5);
+      final r = e.relations.where((x) => x.id == id).firstOrNull;
+      if (r != null) await showRelationDialog(context, e, existing: r);
+    } else if (choice == 'remove') {
+      b.cards.remove(c);
+      await store.saveBoard(b);
+    }
+  }
+
+  void _down(PointerDownEvent ev, Board b) {
+    _pointers[ev.pointer] = ev.localPosition;
+    if (_pointers.length == 2) {
+      _drag = null;
+      final pts = _pointers.values.toList();
+      _pinchStart = (pts[0] - pts[1]).distance;
+      _zoomStart = zoom;
+      return;
+    }
+    _downAt = ev.localPosition;
+    _moved = false;
+    _drag = ev.buttons == kSecondaryMouseButton ? null : _hit(b, _toWorld(ev.localPosition));
+  }
+
+  void _move(PointerMoveEvent ev) {
+    final last = _pointers[ev.pointer];
+    if (last == null) return;
+    _pointers[ev.pointer] = ev.localPosition;
+    if (_pointers.length >= 2 && _pinchStart != null) {
+      final pts = _pointers.values.toList();
+      final d = (pts[0] - pts[1]).distance;
+      final mid = (pts[0] + pts[1]) / 2;
+      final before = _toWorld(mid);
+      setState(() {
+        zoom = (_zoomStart * d / _pinchStart!).clamp(.3, 2.5);
+        pan = mid - before * zoom;
+      });
+      return;
+    }
+    if (_downAt != null && (ev.localPosition - _downAt!).distance > 6) _moved = true;
+    if (!_moved) return;
+    final delta = ev.localPosition - last;
+    setState(() {
+      if (_drag != null) {
+        _drag!
+          ..x += delta.dx / zoom
+          ..y += delta.dy / zoom;
+      } else {
+        pan += delta;
+      }
+    });
+  }
+
+  void _up(PointerEvent ev, AppStore store, Board b) {
+    _pointers.remove(ev.pointer);
+    if (_pointers.length < 2) _pinchStart = null;
+    final drag = _drag;
+    _drag = null;
+    if (drag != null && _moved) {
+      store.saveBoard(b);
+    } else if (ev is PointerUpEvent && !_moved && _downAt != null) {
+      final c = _hit(b, _toWorld(ev.localPosition));
+      if (c != null) _nodeMenu(store, b, c, ev.position);
+    }
+    _downAt = null;
+  }
+
+  void _wheel(PointerSignalEvent ev) {
+    if (ev is! PointerScrollEvent) return;
+    final before = _toWorld(ev.localPosition);
+    setState(() {
+      zoom = (zoom * (ev.scrollDelta.dy > 0 ? .9 : 1.1)).clamp(.3, 2.5);
+      pan = ev.localPosition - before * zoom;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final net = _net(store);
+    final nets = store.relationNets;
+
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(
+            child: Text(tr('Beziehungsnetz'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+          ),
+          if (nets.length > 1)
+            DropdownButton<String>(
+              value: net?.id,
+              underline: const SizedBox.shrink(),
+              items: [for (final b in nets) DropdownMenuItem(value: b.id, child: Text(b.name))],
+              onChanged: (v) => setState(() => _netId = v),
+            ),
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: (v) async {
+              if (v == 'new') {
+                final name = await _askName(context, tr('Neues Netz'), '');
+                if (name != null) {
+                  final b = await store.createRelationNet(name);
+                  setState(() => _netId = b.id);
+                }
+              } else if (v == 'rename' && net != null) {
+                final name = await _askName(context, tr('Umbenennen'), net.name);
+                if (name != null) {
+                  net.name = name;
+                  await store.saveBoard(net);
+                }
+              } else if (v == 'delete' && net != null) {
+                await store.deleteBoard(net);
+                setState(() => _netId = null);
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'new', child: Text(tr('Neues Netz'))),
+              if (net != null) PopupMenuItem(value: 'rename', child: Text(tr('Umbenennen'))),
+              if (net != null) PopupMenuItem(value: 'delete', child: Text(tr('Netz löschen'))),
+            ],
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Text(tr('Beziehungen gehören zur Idee und erscheinen in jedem Netz. Antippen für Menü, ziehen zum Verschieben.'),
+            style: TextStyle(fontSize: 13, color: p.muted)),
+        const SizedBox(height: 10),
+        Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (net != null) ...[
+            FilledButton.tonalIcon(
+              onPressed: () => _addFigures(store, net),
+              icon: const Icon(Icons.person_add_alt, size: 18),
+              label: Text(tr('Alle Figuren holen')),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _pick(store, net),
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(tr('Idee holen')),
+            ),
+            const SizedBox(width: 6),
+          ],
+          for (final k in relationKinds)
+            FilterChip(
+              label: Text(relationKindLabel(k)),
+              avatar: CircleAvatar(backgroundColor: Color(relationKindColor(k)), radius: 5),
+              selected: !_hiddenKinds.contains(k),
+              showCheckmark: false,
+              visualDensity: VisualDensity.compact,
+              onSelected: (v) => setState(() => v ? _hiddenKinds.remove(k) : _hiddenKinds.add(k)),
+            ),
+        ]),
+      ]),
+    );
+
+    Widget body;
+    if (net == null) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.hub_outlined, size: 48, color: p.muted),
+          const SizedBox(height: 12),
+          Text(tr('Noch kein Beziehungsnetz in dieser Welt.'), style: TextStyle(color: p.muted)),
+          const SizedBox(height: 12),
+          FilledButton(onPressed: () => _ensureNet(store), child: Text(tr('Netz anlegen'))),
+        ]),
+      );
+    } else {
+      final ids = {for (final c in net.cards) ?c.entryId};
+      final rels = store.relationsAmong(ids).where((r) => !_hiddenKinds.contains(r.relation.kind)).toList();
+      final pos = {for (final c in net.cards) ?c.entryId: Offset(c.x, c.y)};
+      body = ClipRect(
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (e) => _down(e, net),
+          onPointerMove: _move,
+          onPointerUp: (e) => _up(e, store, net),
+          onPointerCancel: (e) => _up(e, store, net),
+          onPointerSignal: _wheel,
+          child: Stack(children: [
+            Positioned.fill(
+              child: CustomPaint(painter: _LinesPainter(rels, pos, pan, zoom, p, Theme.of(context).textTheme.bodySmall!)),
+            ),
+            for (final c in net.cards)
+              if (store.entry(c.entryId ?? '') case final e? when !e.deleted)
+                Positioned(
+                  left: pan.dx + (c.x - 60) * zoom,
+                  top: pan.dy + (c.y - _node / 2) * zoom,
+                  width: 120 * zoom,
+                  child: IgnorePointer(
+                    child: Column(children: [
+                      Container(
+                        padding: const EdgeInsets.all(2),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: store.typeOf(e) == null ? p.line : Color(store.typeOf(e)!.color),
+                        ),
+                        child: ClipOval(child: EntryAvatar(entry: e, size: (_node - 4) * zoom)),
+                      ),
+                      SizedBox(height: 4 * zoom),
+                      Text(e.title, textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12 * zoom, fontWeight: FontWeight.w600, color: p.ink)),
+                    ]),
+                  ),
+                ),
+            if (net.cards.isEmpty)
+              Center(child: Text(tr('Hole Figuren oder Ideen ins Netz.'), style: TextStyle(color: p.muted))),
+          ]),
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: p.ground,
+      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        header,
+        Divider(height: 1, color: p.line),
+        Expanded(child: body),
+      ]),
+    );
+  }
+}
+
+Future<String?> _askName(BuildContext context, String title, String current) {
+  final c = TextEditingController(text: current);
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(controller: c, autofocus: true, onSubmitted: (v) => Navigator.pop(ctx, v.trim())),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen'))),
+        FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: Text(tr('OK'))),
+      ],
+    ),
+  );
+}
+
+class _LinesPainter extends CustomPainter {
+  _LinesPainter(this.rels, this.pos, this.pan, this.zoom, this.p, this.textStyle);
+  final List<RelationView> rels;
+  final Map<String, Offset> pos;
+  final Offset pan;
+  final double zoom;
+  final Palette p;
+  final TextStyle textStyle;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Mehrere Beziehungen zwischen denselben zwei Ideen leicht versetzt zeichnen.
+    final pairCount = <String, int>{};
+    for (final r in rels) {
+      final a = pos[r.owner.id], b = pos[r.other.id];
+      if (a == null || b == null) continue;
+      final key = ([r.owner.id, r.other.id]..sort()).join('|');
+      final n = pairCount[key] = (pairCount[key] ?? 0) + 1;
+      final pa = pan + a * zoom, pb = pan + b * zoom;
+      final dir = pb - pa;
+      if (dir.distance < 1) continue;
+      final normal = Offset(-dir.dy, dir.dx) / dir.distance;
+      final shift = normal * ((n - 1) * 14.0 * zoom);
+      final color = Color(relationKindColor(r.relation.kind));
+      final paint = Paint()
+        ..color = color
+        ..strokeWidth = 2.2 * zoom
+        ..style = PaintingStyle.stroke;
+      final ctrl = (pa + pb) / 2 + shift * 2;
+      final path = Path()
+        ..moveTo(pa.dx, pa.dy)
+        ..quadraticBezierTo(ctrl.dx, ctrl.dy, pb.dx, pb.dy);
+      canvas.drawPath(path, paint);
+      // Beschriftung in der Mitte.
+      final mid = (pa + pb) / 2 + shift;
+      final tp = TextPainter(
+        text: TextSpan(text: r.lineLabel, style: textStyle.copyWith(fontSize: 11 * zoom, color: p.ink)),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+      )..layout(maxWidth: 160 * zoom);
+      final box = Rect.fromCenter(center: mid, width: tp.width + 12 * zoom, height: tp.height + 6 * zoom);
+      canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(99)), Paint()..color = p.card);
+      canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(99)),
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1);
+      tp.paint(canvas, box.topLeft + Offset(6 * zoom, 3 * zoom));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
+}

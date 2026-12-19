@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'worldbuilding.dart';
 import 'i18n.dart';
 
 /// Macht aus einem Titel einen Datei-/Ordnernamen, der auf Linux, Android und Windows geht.
@@ -18,7 +19,8 @@ String safeFileName(String name, {String? fallback}) {
 }
 
 /// Eine Idee als lesbarer Markdown-Text (Anhänge liegen daneben im selben Ordner).
-String entryToMarkdown(Entry e, {String? categoryName, Map<String, String> linkTitles = const {}}) {
+String entryToMarkdown(Entry e,
+    {String? categoryName, Map<String, String> linkTitles = const {}, EntryType? type, List<String> relations = const []}) {
   final d = DateFormat(tr('d.M.yyyy'));
   final b = StringBuffer()..writeln('# ${e.title.trim().isEmpty ? tr('Ohne Titel') : e.title.trim()}')..writeln();
   final meta = <String>[
@@ -29,10 +31,35 @@ String entryToMarkdown(Entry e, {String? categoryName, Map<String, String> linkT
   ];
   b.writeln(meta.join(' · '));
   if (e.tags.isNotEmpty) b.writeln(tr('\nTags: {0}', {'0': e.tags.map((t) => '#$t').join(' ')}));
+  if (type != null) {
+    final rows = <String>[];
+    for (final f in type.fields) {
+      final v = f.kind == FieldKind.ref
+          ? [for (final id in e.fieldRefs(f.id)) ?linkTitles[id]].join(', ')
+          : e.fieldText(f.id);
+      if (v.isNotEmpty) rows.add('- **${f.name}:** $v');
+    }
+    b
+      ..writeln()
+      ..writeln(tr('Typ: {0}', {'0': type.name}));
+    if (rows.isNotEmpty) {
+      b.writeln();
+      rows.forEach(b.writeln);
+    }
+  }
   if (e.text.trim().isNotEmpty) {
     b
       ..writeln()
       ..writeln(e.text.trim());
+  }
+  if (relations.isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln(tr('## Beziehungen'))
+      ..writeln();
+    for (final r in relations) {
+      b.writeln('- $r');
+    }
   }
   final links = [for (final id in e.links) ?linkTitles[id]];
   if (links.isNotEmpty) {
