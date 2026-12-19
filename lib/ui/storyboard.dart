@@ -736,7 +736,6 @@ class _StoryboardPageState extends State<StoryboardPage> {
               c.x = snapToGrid(c.x);
               c.y = snapToGrid(c.y);
             }
-            if (ids.length == 1) _slotIn(b, b.card(d.id!));
           case _DragKind.group:
             final g = b.group(d.id!)!;
             final ox = snapToGrid(g.x) - g.x, oy = snapToGrid(g.y) - g.y;
@@ -1093,30 +1092,14 @@ class _StoryboardPageState extends State<StoryboardPage> {
     _touch(b);
   }
 
-  // ---- Freie Stellen, Einrasten im Abschnitt ----
+  // ---- Freie Stellen ----
+  // Karten im Abschnitt werden nicht mehr von selbst ausgerichtet (Rick 19.12.), nur mit „Angleichen“.
   /// Freie Stelle für ein neues Element nahe der Bildmitte (oder [near]): nicht auf Karten, nicht in Abschnitten.
   Offset _freeSpot(Board b, Size size, {Offset? near}) => freeSpot(size, near ?? _center, [
         for (final c in b.cards)
           if (!b.isHidden(c)) c.rect,
         for (final g in b.groups) g.shownRect,
       ]);
-
-  /// In einen Abschnitt gezogene Karte: bekommt die Größe der anderen und rutscht auf einen freien Rasterplatz.
-  void _slotIn(Board b, BoardCard? c) {
-    if (c == null) return;
-    final g = b.groupAt(c);
-    if (g == null || g.collapsed) return;
-    final r = slotInSection(c, g.rect, b.membersOf(g).where((o) => o.id != c.id).toList());
-    c.x = r.card.left;
-    c.y = r.card.top;
-    final same = (r.card.width - c.defaultSize.width).abs() < 1 && (r.card.height - c.defaultSize.height).abs() < 1;
-    c.w = same ? null : r.card.width;
-    c.h = same ? null : r.card.height;
-    g.x = r.area.left;
-    g.y = r.area.top;
-    g.w = r.area.width;
-    g.h = r.area.height;
-  }
 
   // ---- Vorschau und Menüs ----
   Future<void> _preview(Board b, BoardCard c) async {
