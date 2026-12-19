@@ -370,10 +370,9 @@ class EntryCard extends StatelessWidget {
                 fit: StackFit.expand,
                 children: [
                   image != null
-                      ? Image.file(
-                          File(store.filePath(entry, image)),
+                      ? Image(
+                          image: thumbnailImage(store.filePath(entry, image), 800),
                           fit: BoxFit.cover,
-                          cacheWidth: 600,
                           errorBuilder: (_, _, _) => _placeholder(color),
                         )
                       : _placeholder(color),
@@ -521,6 +520,13 @@ class EntryCard extends StatelessWidget {
 }
 
 /// Farbfilter für Erledigtes: nimmt die Farben heraus.
+/// Vorschaubild, das in beiden Richtungen höchstens [max] Pixel groß geladen wird.
+/// Nur die Breite zu begrenzen reicht nicht: ein sehr langes Bild (z. B. Bildschirmfoto einer
+/// ganzen Webseite) wird sonst zehntausende Pixel hoch, was auf manchen Handys die Grafik
+/// überfordert (ganzer Bildschirm schwarz).
+ImageProvider thumbnailImage(String path, int max) =>
+    ResizeImage(FileImage(File(path)), width: max, height: max, policy: ResizeImagePolicy.fit);
+
 const greyscale = ColorFilter.matrix(<double>[
   0.2126, 0.7152, 0.0722, 0, 0, //
   0.2126, 0.7152, 0.0722, 0, 0, //

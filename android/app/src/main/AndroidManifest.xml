@@ -5,6 +5,8 @@
     <!-- Termine „Als Wecker“: Vollbild auf dem Sperrbildschirm, Vibration -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!-- Update aus der App: geladene APK an den Paket-Installer übergeben -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Erinnerungen auf die Minute genau (Kalender-App). Ab Android 13 automatisch erlaubt, davor über SCHEDULE_EXACT_ALARM. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
@@ -45,6 +47,14 @@
                 <data android:mimeType="*/*"/>
             </intent-filter>
         </activity>
+        <!-- Update aus der App: gibt die geladene APK für den Installer frei -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/>
+        </provider>
         <!-- Startbildschirm-Widget „Neue Idee“ -->
         <receiver android:name=".QuickNoteWidget" android:exported="false" android:label="@string/quick_note_widget_label">
             <intent-filter>

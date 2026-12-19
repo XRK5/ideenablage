@@ -1,6 +1,5 @@
 import 'data_actions.dart';
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
@@ -870,7 +869,7 @@ class ImagePreviewGrid extends StatelessWidget {
               child: InkWell(
                 onTap: () => openFileExternally(context, store.filePath(entry, img)),
                 child: Ink.image(
-                  image: ResizeImage(FileImage(File(store.filePath(entry, img))), width: 300),
+                  image: thumbnailImage(store.filePath(entry, img), 600),
                   fit: BoxFit.cover,
                 ),
               ),
@@ -935,7 +934,7 @@ class _FilesView extends StatelessWidget {
                       onLongPress: () => _remove(context, img),
                       onSecondaryTap: () => _remove(context, img),
                       child: Ink.image(
-                        image: ResizeImage(FileImage(File(store.filePath(entry, img))), width: 500),
+                        image: thumbnailImage(store.filePath(entry, img), 1000),
                         fit: BoxFit.cover,
                       ),
                     ),

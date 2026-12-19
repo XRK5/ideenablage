@@ -679,7 +679,6 @@
   "Nur Dropbox": "Dropbox only",
   "Updates": "Updates",
   "Version {v} ist da": "Version {v} is available",
-  "Die APK wird im Browser geladen. Öffnen, um zu installieren.": "The APK downloads in your browser. Open it to install.",
   "Wird geladen. Die App startet danach neu.": "Downloading. The app restarts afterwards.",
   "Die App lädt das Update und startet neu. Deine Daten bleiben.": "The app downloads the update and restarts. Your data stays.",
   "Update fehlgeschlagen: {e}": "Update failed: {e}",
@@ -791,5 +790,8 @@
   "Importieren": "Import",
   "{a} Termine importiert, {u} aktualisiert.": "{a} events imported, {u} updated.",
   ".ics-Datei importieren": "Import .ics file",
-  "Nur eine .ics-Datei (z. B. Abfuhrkalender)? Importieren: Die Termine werden eigene Termine, kommen auf alle Geräte und können erinnern.": "Only have an .ics file (e.g. waste collection)? Import it: the events become your own, sync to all devices and can remind you."
+  "Nur eine .ics-Datei (z. B. Abfuhrkalender)? Importieren: Die Termine werden eigene Termine, kommen auf alle Geräte und können erinnern.": "Only have an .ics file (e.g. waste collection)? Import it: the events become your own, sync to all devices and can remind you.",
+  "Wird geladen. Danach „Installieren“ tippen.": "Downloading. Then tap “Install”.",
+  "Die App lädt das Update und öffnet die Installation. Deine Daten bleiben.": "The app downloads the update and opens the installer. Your data stays.",
+  "Bitte „Unbekannte Apps installieren“ für Ideenablage erlauben und dann erneut auf „Aktualisieren“ tippen.": "Please allow “Install unknown apps” for Ideenablage, then tap “Update” again."
 }

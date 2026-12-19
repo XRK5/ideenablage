@@ -6,7 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'app_info.dart';
 import 'github_roots.dart';
@@ -19,7 +21,7 @@ enum UpdateKind {
   /// Windows (Installer): neuen Installer laden und still ausführen, er startet die App neu.
   windows,
 
-  /// Android: APK im Browser laden, installieren macht Android.
+  /// Android: APK in der App laden und an den Paket-Installer geben (alte Version schließt sich).
   android,
 
   /// pacman, tar.gz o. Ä.: Updates kommen über die Paketverwaltung, die App prüft nichts.
@@ -235,6 +237,29 @@ class Updater {
       mode: ProcessStartMode.detached,
     );
     exit(0);
+  }
+}
+
+/// Android-Teil des Updates (MainActivity.kt, Kanal „ideenablage/update“).
+class AndroidUpdate {
+  AndroidUpdate._();
+  static const _ch = MethodChannel('ideenablage/update');
+
+  /// Darf die App Pakete installieren („Unbekannte Apps installieren“)?
+  static Future<bool> canInstall() async => await _ch.invokeMethod<bool>('canInstall') ?? false;
+
+  /// Öffnet die Einstellung, mit der Ideenablage Updates installieren darf.
+  static Future<void> allowInstall() => _ch.invokeMethod('allowInstall');
+
+  /// APK laden, prüfen und den Installer öffnen. Die laufende App schließt sich dabei
+  /// (auch aus „Zuletzt verwendet“), damit nicht die alte Version offen bleibt.
+  static Future<void> install(UpdateInfo info, {void Function(double)? onProgress}) async {
+    final dir = Directory(p.join((await getTemporaryDirectory()).path, 'updates'));
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+    final apk = File(p.join(dir.path, 'Ideenablage-${info.version}.apk'));
+    await Updater.download(info, apk, onProgress: onProgress);
+    await _ch.invokeMethod('installApk', apk.path);
   }
 }
 
