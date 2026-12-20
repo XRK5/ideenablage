@@ -3,7 +3,7 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
-## Nächste Version (Entwurf)
+## v1.23.0
 
 **Landkarten und Symbole**
 - 247 Symbole von game-icons.net: als Symbol für Pins (Rechtsklick bzw. Pin antippen → „Symbol wählen …“) und für Ideen im Steckbrief. Ohne Bild zeigt die Idee ihr Symbol, z. B. auf der Pinnwand und der Karte.
