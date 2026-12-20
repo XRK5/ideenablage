@@ -62,7 +62,7 @@ class _BoardPageState extends State<BoardPage> {
     final p = Palette.of(context);
     var cat = widget.categoryId == null ? null : store.category(widget.categoryId!);
     // Kategorie aus einer anderen Welt (z. B. nach Weltwechsel): ganze Welt zeigen.
-    if (cat != null && worldOfCategory(cat) != store.currentWorldId) cat = null;
+    if (cat != null && store.categoryWorld(cat) != store.currentWorldId) cat = null;
     final q = query.trim().toLowerCase();
     final filter = store.filter;
     final typeCounts = store.typeCounts();

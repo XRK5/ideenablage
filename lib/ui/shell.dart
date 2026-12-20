@@ -85,6 +85,9 @@ class _ShellState extends State<Shell> {
     if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return false;
     if (!mounted || !_worldViews.contains(section)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
+    // Beim Tippen in ein Textfeld gehört Esc dem Textfeld.
+    final focus = FocusManager.instance.primaryFocus?.context;
+    if (focus != null && (focus.widget is EditableText || focus.findAncestorStateOfType<EditableTextState>() != null)) return false;
     _leaveWorldView();
     return true;
   }
@@ -625,7 +628,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
   final store = AppScope.of(context);
   final name = TextEditingController(text: existing?.name ?? '');
   var color = existing?.color ?? categoryColors[store.categories.length % categoryColors.length];
-  var worldId = existing == null ? store.currentWorldId : worldOfCategory(existing);
+  var worldId = existing == null ? store.currentWorldId : store.categoryWorld(existing);
   String? nameError;
 
   return showDialog<IdeaCategory>(
@@ -645,7 +648,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
           if (existing != null) {
             existing.name = n;
             existing.color = color;
-            if (worldOfCategory(existing) != worldId) {
+            if (store.categoryWorld(existing) != worldId) {
               await store.moveCategoryToWorld(existing, worldId);
             } else {
               await store.saveCategory(existing);
@@ -682,7 +685,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
                     ],
                     onChanged: (v) => setState(() => worldId = v ?? worldId),
                   ),
-                  if (worldId != worldOfCategory(existing))
+                  if (worldId != store.categoryWorld(existing))
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(tr('Die Kategorie zieht mit allen Ideen in diese Welt um.'),
@@ -722,7 +725,7 @@ Future<IdeaCategory?> showCategoryDialog(BuildContext context, {IdeaCategory? ex
               TextButton(
                 onPressed: () async {
                   // Erst Kategorien derselben Welt, sonst irgendeine.
-                  final same = store.categoriesIn(worldOfCategory(existing)).where((c) => c.id != existing.id).toList();
+                  final same = store.categoriesIn(store.categoryWorld(existing)).where((c) => c.id != existing.id).toList();
                   final others = same.isNotEmpty ? same : store.allCategories.where((c) => c.id != existing.id).toList();
                   final ok = await showDialog<bool>(
                     context: ctx,

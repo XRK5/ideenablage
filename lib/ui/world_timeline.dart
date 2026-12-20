@@ -166,7 +166,8 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     final used = <String, (int, int)>{};
     void note(WorldDate d) {
       final r = used[d.eraId];
-      used[d.eraId] = r == null ? (d.year, d.year) : (math.min(r.$1, d.year), math.max(r.$2, d.year));
+      final v = d.position(w);
+      used[d.eraId] = r == null ? (v, v) : (math.min(r.$1, v), math.max(r.$2, v));
     }
 
     for (final it in items) {
@@ -186,7 +187,7 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     }
     final lastX = x - _eraGap;
     final contentW = lastX + _pad + _tail;
-    double xOf(WorldDate d) => (eraStart[d.eraId] ?? _pad) + (d.year - (used[d.eraId]?.$1 ?? d.year)) * s;
+    double xOf(WorldDate d) => (eraStart[d.eraId] ?? _pad) + (d.position(w) - (used[d.eraId]?.$1 ?? d.position(w))) * s;
 
     // Zeilen
     final groups = <String, List<TimelineItem>>{};
@@ -282,7 +283,7 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
           left: tx - 30,
           top: 32,
           width: 60,
-          child: Text('$y${era == null || era.short.isEmpty ? '' : ' ${era.short}'}',
+          child: Text('${era?.backwards == true ? -y : y}${era == null || era.short.isEmpty ? '' : ' ${era.short}'}',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: p.muted)),
         ));
         children.add(Positioned(left: tx, top: axisH - 4, width: 1, height: rowsH + 4, child: ColoredBox(color: p.line.withValues(alpha: .6))));

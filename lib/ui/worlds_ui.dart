@@ -264,7 +264,7 @@ Future<String?> pickType(BuildContext context, {String? current}) {
 /// Name der Welt einer Idee als kurzer Zusatz („Eldoria · Figuren“), wenn es mehrere Welten gibt.
 String categoryLabel(AppStore store, IdeaCategory c) {
   if (!store.hasSeveralWorlds) return c.name;
-  final w = store.world(worldOfCategory(c));
+  final w = store.world(store.categoryWorld(c));
   return w == null ? c.name : '${w.name} · ${c.name}';
 }
 
@@ -484,7 +484,7 @@ Future<void> showRelationDialog(BuildContext context, Entry from, {Entry? to, Re
 /// Zeitalter einer Welt festlegen: Name, Kurzzeichen, Reihenfolge (älteste oben).
 Future<void> showErasDialog(BuildContext context, World w) async {
   final store = AppScope.of(context);
-  final eras = [for (final e in w.eras) Era(id: e.id, name: e.name, short: e.short)];
+  final eras = [for (final e in w.eras) Era(id: e.id, name: e.name, short: e.short, backwards: e.backwards)];
   final names = {for (final e in eras) e.id: TextEditingController(text: e.name)};
   final shorts = {for (final e in eras) e.id: TextEditingController(text: e.short)};
   final saved = await showDialog<bool>(
@@ -510,6 +510,13 @@ Future<void> showErasDialog(BuildContext context, World w) async {
                     const SizedBox(width: 6),
                     Expanded(
                       child: TextField(controller: shorts[e.id], decoration: InputDecoration(labelText: tr('Kürzel'), hintText: tr('n. F.'), isDense: true)),
+                    ),
+                    IconButton(
+                      tooltip: e.backwards ? tr('Jahre zählen rückwärts (z. B. v. F.)') : tr('Jahre zählen vorwärts'),
+                      isSelected: e.backwards,
+                      onPressed: () => setState(() => e.backwards = !e.backwards),
+                      icon: const Icon(Icons.south_west, size: 18),
+                      selectedIcon: const Icon(Icons.history, size: 18),
                     ),
                     IconButton(
                       tooltip: tr('Nach oben'),
@@ -549,7 +556,7 @@ Future<void> showErasDialog(BuildContext context, World w) async {
   if (saved != true) return;
   w.eras = [
     for (final e in eras)
-      if (names[e.id]!.text.trim().isNotEmpty) Era(id: e.id, name: names[e.id]!.text.trim(), short: shorts[e.id]!.text.trim()),
+      if (names[e.id]!.text.trim().isNotEmpty) Era(id: e.id, name: names[e.id]!.text.trim(), short: shorts[e.id]!.text.trim(), backwards: e.backwards),
   ];
   await store.saveWorld(w);
 }

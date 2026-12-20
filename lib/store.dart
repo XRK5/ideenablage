@@ -705,7 +705,14 @@ class AppStore extends ChangeNotifier {
   /// Kategorien der gewählten Welt.
   List<IdeaCategory> get categories => categoriesIn(currentWorldId);
 
-  List<IdeaCategory> categoriesIn(String worldId) => allCategories.where((c) => worldOfCategory(c) == worldId).toList();
+  List<IdeaCategory> categoriesIn(String worldId) => allCategories.where((c) => categoryWorld(c) == worldId).toList();
+
+  /// Welt einer Kategorie. Gibt es ihre Welt hier nicht (gelöscht oder noch nicht abgeglichen),
+  /// gehört sie zur ersten Welt, damit sie samt Ideen sichtbar bleibt.
+  String categoryWorld(IdeaCategory? c) {
+    final w = worldOfCategory(c);
+    return world(w) != null ? w : defaultWorldId;
+  }
 
   IdeaCategory? category(String id) {
     final c = _categories[id];
@@ -792,7 +799,7 @@ class AppStore extends ChangeNotifier {
   /// Gibt es mehr als eine Welt? (Sonst zeigt die App keine Weltnamen an.)
   bool get hasSeveralWorlds => worlds.length > 1;
 
-  String worldOfEntry(Entry e) => worldOfCategory(_categories[e.categoryId]);
+  String worldOfEntry(Entry e) => categoryWorld(_categories[e.categoryId]);
 
   String boardWorld(Board b) {
     final w = b.extra['worldId'];
@@ -825,9 +832,10 @@ class AppStore extends ChangeNotifier {
   /// Löscht eine Welt. Ihre Kategorien (mit allen Ideen) und Boards wandern in die erste Welt.
   Future<void> deleteWorld(World w) async {
     if (w.id == defaultWorldId) return;
+    // Wie beim Umziehen: gleichnamige Kategorien bekommen eine Nummer, sonst würden sie beim
+    // nächsten Start still zusammengelegt.
     for (final c in categoriesIn(w.id)) {
-      setWorldOfCategory(c, defaultWorldId);
-      await saveCategory(c);
+      await moveCategoryToWorld(c, defaultWorldId);
     }
     for (final b in allBoards.where((b) => boardWorld(b) == w.id)) {
       b.extra.remove('worldId');
@@ -841,16 +849,47 @@ class AppStore extends ChangeNotifier {
 
   /// Schiebt eine Kategorie mit allen Ideen in eine andere Welt.
   Future<void> moveCategoryToWorld(IdeaCategory c, String worldId) async {
-    if (worldOfCategory(c) == worldId) return;
+    if (categoryWorld(c) == worldId) return;
     // Gleichnamige Kategorie in der Zielwelt: Namen leicht ändern, sonst würden beide zusammengelegt.
     final taken = categoriesIn(worldId).map((x) => normalizeCategoryName(x.name)).toSet();
     var name = c.name;
     for (var i = 2; taken.contains(normalizeCategoryName(name)); i++) {
       name = '${c.name} $i';
     }
+    final from = categoryWorld(c);
     c.name = name;
     setWorldOfCategory(c, worldId);
     await saveCategory(c);
+    await _carryEras(from, worldId, _entries.values.where((e) => !e.deleted && e.categoryId == c.id));
+  }
+
+  /// Zeitalter, die die Weltdaten von [moved] benutzen, in die Zielwelt übernehmen
+  /// (gleiche Kennung), damit „245 n. F.“ nach dem Umziehen nicht zu „Jahr 245“ wird.
+  Future<void> _carryEras(String fromId, String toId, Iterable<Entry> moved) async {
+    final from = world(fromId), to = world(toId);
+    if (from == null || to == null || fromId == toId) return;
+    final used = <String>{
+      for (final e in moved)
+        if (typeOf(e) case final t?)
+          for (final f in t.fields)
+            if (f.kind == FieldKind.worldDate)
+              if (WorldDate.parse(e.fieldText(f.id)) case final d?) d.eraId,
+    };
+    final have = {for (final e in to.eras) e.id};
+    final add = [for (final e in from.eras) if (used.contains(e.id) && !have.contains(e.id)) e];
+    if (add.isEmpty) return;
+    to.eras = [...to.eras, ...add];
+    await saveWorld(to);
+  }
+
+  /// Kategorie für neue Ideen in Welt [worldId]: die Schnell-Notiz-Kategorie, wenn sie in dieser Welt liegt,
+  /// sonst die erste Kategorie der Welt. Hat die Welt keine, wird „Ideen“ angelegt.
+  Future<String> newIdeaCategoryIn(String worldId) async {
+    final quick = quickNoteCategoryId;
+    if (categoryWorld(category(quick)) == worldId) return quick;
+    final cats = categoriesIn(worldId);
+    if (cats.isNotEmpty) return cats.first.id;
+    return (await addCategory(tr('Ideen'), categoryColors.first, worldId: worldId)).id;
   }
 
   // ---- Ideen-Typen ----
@@ -1846,8 +1885,11 @@ class AppStore extends ChangeNotifier {
           catMap[id] = same.id;
           continue;
         }
+        final all = allCategories;
         final c = IdeaCategory(id: id, name: name, color: j['color'] as int? ?? 0xFF4F46E5,
-            order: categories.isEmpty ? 0 : categories.last.order + 1);
+            order: all.isEmpty ? 0 : all.map((x) => x.order).reduce(max) + 1);
+        // Neue Kategorien kommen in die gewählte Welt, wie das Board selbst.
+        setWorldOfCategory(c, currentWorldId);
         await saveCategory(c);
         catMap[id] = id;
       }
@@ -1863,7 +1905,7 @@ class AppStore extends ChangeNotifier {
         final target = Directory(p.join(root.path, 'entries', id));
         if (await target.exists()) await target.delete(recursive: true);
         await _copyDir(src, target);
-        e.categoryId = catMap[e.categoryId] ?? (category(e.categoryId)?.id ?? quickNoteCategoryId);
+        e.categoryId = catMap[e.categoryId] ?? (category(e.categoryId)?.id ?? await newIdeaCategoryIn(currentWorldId));
         final filesDir = Directory(p.join(target.path, 'files'));
         e.files = await filesDir.exists()
             ? (await filesDir.list().where((f) => f is File).map((f) => p.basename(f.path)).where((n) => !isUnsyncedName(n)).toList()..sort())
@@ -1875,6 +1917,9 @@ class AppStore extends ChangeNotifier {
       final exists = _boards.containsKey(b.id) && !_boards[b.id]!.deleted;
       final order = boards.isEmpty ? 0 : boards.map((x) => x.order).reduce((a, c) => a > c ? a : c) + 1;
       final json = {...b.toJson(), 'id': exists || !isSafeId(b.id) ? newId() : b.id, 'order': order, 'deleted': false};
+      // Das Board gehört zur gewählten Welt (die Welt-Kennung aus der Datei gilt hier nicht).
+      json.remove('worldId');
+      if (currentWorldId != defaultWorldId) json['worldId'] = currentWorldId;
       if (exists) json['name'] = tr('{0} (Kopie)', {'0': b.name});
       final imported = Board.fromJson(json);
       await saveBoard(imported);
@@ -1930,7 +1975,7 @@ class AppStore extends ChangeNotifier {
   /// Macht aus einer Notizkarte eine Idee (erste Zeile = Titel, Rest = Text). Sie bleibt an ihrer Stelle.
   Future<Entry> convertNoteToIdea(Board b, BoardCard c, {String? categoryId}) async {
     final lines = c.text.trim().split('\n');
-    final e = Entry(id: newId(), categoryId: categoryId ?? (category(defaultWorldbuildingId)?.id ?? categories.first.id),
+    final e = Entry(id: newId(), categoryId: categoryId ?? await newIdeaCategoryIn(boardWorld(b)),
         title: lines.first.trim(), text: lines.skip(1).join('\n').trim());
     await saveEntry(e);
     c.kind = CardKind.idea;

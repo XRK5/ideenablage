@@ -507,16 +507,23 @@ class NameMatcher {
 
 /// Zeitalter einer Welt, z. B. „nach dem Fall“ (Kurzzeichen „n. F.“).
 class Era {
-  Era({required this.id, required this.name, this.short = ''});
+  Era({required this.id, required this.name, this.short = '', this.backwards = false});
   final String id;
   String name;
   String short;
 
-  Map<String, dynamic> toJson() => {'id': id, 'name': name, if (short.isNotEmpty) 'short': short};
+  /// Jahre zählen rückwärts (z. B. „v. F.“: 300 v. F. liegt vor 100 v. F.).
+  bool backwards;
+
+  Map<String, dynamic> toJson() => {'id': id, 'name': name, if (short.isNotEmpty) 'short': short, if (backwards) 'backwards': true};
 
   static Era? fromJson(dynamic j) {
     if (j is! Map || j['id'] is! String) return null;
-    return Era(id: j['id'] as String, name: j['name'] as String? ?? '', short: j['short'] as String? ?? '');
+    return Era(
+        id: j['id'] as String,
+        name: j['name'] as String? ?? '',
+        short: j['short'] as String? ?? '',
+        backwards: j['backwards'] == true);
   }
 
   String get label => short.isNotEmpty ? short : name;
@@ -546,8 +553,11 @@ class WorldDate {
   /// Sortierschlüssel: zuerst das Zeitalter (Reihenfolge in der Welt), dann das Jahr.
   (int, int) key(World? w) {
     final i = w?.eras.indexWhere((e) => e.id == eraId) ?? -1;
-    return (i < 0 ? 1 << 20 : i, year);
+    return (i < 0 ? 1 << 20 : i, position(w));
   }
+
+  /// Jahr auf der Zeitachse: in rückwärts zählenden Zeitaltern negativ, damit früher = kleiner.
+  int position(World? w) => (w?.era(eraId)?.backwards ?? false) ? -year : year;
 }
 
 /// Anzeige eines Weltdatum-Felds; alte Werte als freier Text bleiben lesbar.

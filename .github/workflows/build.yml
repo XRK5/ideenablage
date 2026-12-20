@@ -205,7 +205,7 @@ jobs:
           if ! grep -q '[^[:space:]]' release-notes.md; then
             echo "::warning::Kein Abschnitt v$VERSION in CHANGELOG.md, nehme die PR-Beschreibung."
             gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' \
-              | sed '/^## Checklist/,$d; /^---$/,$d' > release-notes.md || true
+              | sed '/^<!-- claude-projects-attribution/d; /^_Requested by /d; /^## Checklist/,$d; /^---$/,$d' > release-notes.md || true
           fi
           if ! grep -q '[^[:space:]]' release-notes.md; then
             git log -1 --format=%B > release-notes.md

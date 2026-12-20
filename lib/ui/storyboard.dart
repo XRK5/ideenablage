@@ -966,19 +966,20 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   /// Kategorie für neue Ideen im Storyboard: die der zuletzt aufs Board gelegten Idee.
-  String _newIdeaCategory(Board b, AppStore store) {
+  Future<String> _newIdeaCategory(Board b, AppStore store) async {
+    final world = store.boardWorld(b);
     for (final c in b.cards.reversed) {
       if (c.kind != CardKind.idea || c.entryId == null) continue;
       final e = store.entry(c.entryId!);
-      if (e != null && !e.deleted && store.category(e.categoryId) != null) return e.categoryId;
+      if (e != null && !e.deleted && store.category(e.categoryId) != null && store.worldOfEntry(e) == world) return e.categoryId;
     }
-    return store.quickNoteCategoryId;
+    return store.newIdeaCategoryIn(world);
   }
 
   /// Legt eine neue Idee direkt auf dem Board an (Mitte der Karte bei [at]) und öffnet das Bearbeiten.
   Future<void> _createIdeaAt(Board b, Offset at) async {
     final store = AppScope.of(context);
-    final e = await store.createEntry(_newIdeaCategory(b, store));
+    final e = await store.createEntry(await _newIdeaCategory(b, store));
     if (!mounted) return;
     final card = BoardCard(
       id: store.newId(),

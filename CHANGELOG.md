@@ -3,6 +3,19 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## v1.22.0
+
+**Storyboard**
+- Beziehungsnetz, Welt-Zeitleiste und Landkarten sind aus der Seitenleiste ins Storyboard gezogen (Knöpfe rechts in der Werkzeugleiste). Zurück-Pfeil, Esc oder die Zurück-Taste am Handy führen zurück.
+
+**Fixes**
+- Kategorien einer Welt, die es auf dem Gerät nicht gibt, bleiben in der ersten Welt sichtbar.
+- Zeitalter können rückwärts zählen (z. B. „v. F.“): 300 v. F. steht jetzt vor 100 v. F.
+- Neue Ideen und umgewandelte Notizkarten im Storyboard sowie importierte Boards bleiben in der gewählten Welt.
+- Welt löschen: gleichnamige Kategorien werden umbenannt statt still zusammengelegt.
+- Kategorie in andere Welt umziehen: Zeitalter ziehen mit, Weltdaten bleiben lesbar.
+- Release-Seiten zeigen jetzt die Neuigkeiten.
+
 ## v1.21.0
 
 **Worldbuilding Update 2**
