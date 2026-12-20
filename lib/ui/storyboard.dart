@@ -65,8 +65,12 @@ class _Drag {
 
 /// Storyboard: Karten frei verschieben, mit farbigen Linien verbinden, mit Abschnitten umranden.
 class StoryboardPage extends StatefulWidget {
-  const StoryboardPage({super.key, required this.boardId, required this.onBoard, this.onSection});
+  const StoryboardPage({super.key, required this.boardId, required this.onBoard, this.onSection, this.fullscreen = false, this.onFullscreen});
   final String? boardId;
+
+  /// Handy-Vollbild: Kopfzeile und App-Leiste unten ausgeblendet.
+  final bool fullscreen;
+  final ValueChanged<bool>? onFullscreen;
   final ValueChanged<String?> onBoard;
 
   /// Öffnet Beziehungsnetz, Welt-Zeitleiste oder Landkarten (Zurück führt wieder hierher).
@@ -296,6 +300,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
         connect = false;
         from = null;
       });
+      return true;
+    }
+    if (widget.fullscreen) {
+      _setFullscreen(false);
       return true;
     }
     return false;
@@ -1515,6 +1523,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
     // Karten bearbeiten nur auf Wunsch (Rechtsklick bzw. Halten: „Bearbeiten“); am PC bleibt die Leiste
     // für mehrere markierte Karten offen.
     final panel = view == _View.board && (panelOpen || promptOpen || (wide && sel.length > 1)) ? _panel(b, store) : null;
+    // Handy: geht das Blatt auf, die Karte darüber sichtbar machen.
+    final sheetOpen = !wide && panel != null;
+    if (sheetOpen && !_sheetWasOpen) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _revealAboveSheet(b) : null);
+    _sheetWasOpen = sheetOpen;
     final content = view == _View.board
         ? _canvas(b, store, p, wide)
         : _TimelineView(
@@ -1536,8 +1548,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _toolbar(b, store, p, wide),
-          Divider(height: 1, color: p.line),
+          if (wide || !_fullscreen) ...[
+            _toolbar(b, store, p, wide),
+            Divider(height: 1, color: p.line),
+          ],
           Expanded(
             child: wide
                 ? Row(
@@ -1560,19 +1574,18 @@ class _StoryboardPageState extends State<StoryboardPage> {
                       Positioned.fill(child: content),
                       if (panel != null)
                         Positioned(
-                          left: 8,
-                          right: 8,
-                          bottom: 8,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .45),
-                            child: Material(
-                              color: p.card,
-                              elevation: 6,
-                              borderRadius: BorderRadius.circular(16),
-                              clipBehavior: Clip.antiAlias,
-                              child: panel,
-                            ),
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LayoutBuilder(
+                            builder: (context, _) => _phoneSheet(p, panel, canvasSize.height),
                           ),
+                        ),
+                      if (_fullscreen && view == _View.timeline)
+                        Positioned(
+                          right: 8,
+                          top: 8,
+                          child: _floatBox(p, _floatBtn(p, Icons.close_fullscreen, tr('Vollbild beenden'), () => _setFullscreen(false))),
                         ),
                     ],
                   ),
@@ -1583,6 +1596,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   Widget _toolbar(Board b, AppStore store, Palette p, bool wide) {
+    if (!wide) return _phoneBar(b, store, p);
     final isBoard = view == _View.board;
     return Padding(
       padding: EdgeInsets.fromLTRB(wide ? 24 : 12, 14, wide ? 24 : 12, 12),
@@ -1605,34 +1619,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
             compact: !wide,
             onChanged: (v) => _setSaveMode(b, v),
           ),
-          SegmentedButton<_View>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(
-                value: _View.board,
-                tooltip: wide ? null : tr('Board'),
-                label: wide ? Text(tr('Board')) : null,
-                icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
-              ),
-              ButtonSegment(
-                value: _View.timeline,
-                tooltip: wide ? null : tr('Zeitleiste'),
-                label: wide ? Text(tr('Zeitleiste')) : null,
-                icon: const Icon(Icons.view_timeline_outlined, size: 18),
-              ),
-            ],
-            selected: {view},
-            onSelectionChanged: (v) => setState(() {
-              view = v.first;
-              connect = false;
-              from = null;
-              // Bearbeitungsfeld schließen, es gehört zur Board-Ansicht.
-              if (view == _View.timeline) {
-                panelOpen = false;
-                promptOpen = false;
-              }
-            }),
-          ),
+          _viewSwitch(wide),
           if (isBoard) ...[
             IconButton(
               tooltip: tr('Rückgängig (Strg+Z)'),
@@ -1645,7 +1632,6 @@ class _StoryboardPageState extends State<StoryboardPage> {
               icon: const Icon(Icons.redo),
             ),
           ],
-          if (isBoard && !wide) ..._compactTools(b, p),
           if (isBoard && wide) ...[
             Tooltip(
               message: tr('Idee hinzufügen (I)'),
@@ -1748,99 +1734,300 @@ class _StoryboardPageState extends State<StoryboardPage> {
     );
   }
 
-  /// Handy: nur Symbole, Farbe als Knopf mit Auswahl, Zoomen mit zwei Fingern.
-  List<Widget> _compactTools(Board b, Palette p) => [
-    IconButton.outlined(tooltip: tr('Idee hinzufügen'), onPressed: () => _addIdeas(b), icon: const Icon(Icons.add)),
-    IconButton.outlined(tooltip: tr('Notiz hinzufügen'), onPressed: () => _addNote(b), icon: const Icon(Icons.sticky_note_2_outlined)),
-    connect
-        ? IconButton.filled(
-            tooltip: tr('Verbinden beenden'),
-            onPressed: () => setState(() {
-              connect = false;
-              from = null;
-            }),
-            icon: const Icon(Icons.check),
-          )
-        : IconButton.outlined(
-            tooltip: tr('Verbinden'),
-            onPressed: () => setState(() {
-              connect = true;
-              _clearSelection();
-            }),
-            icon: const Icon(Icons.timeline),
+  Widget _viewSwitch(bool wide) => SegmentedButton<_View>(
+    showSelectedIcon: false,
+    segments: [
+      ButtonSegment(
+        value: _View.board,
+        tooltip: wide ? null : tr('Board'),
+        label: wide ? Text(tr('Board')) : null,
+        icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+      ),
+      ButtonSegment(
+        value: _View.timeline,
+        tooltip: wide ? null : tr('Zeitleiste'),
+        label: wide ? Text(tr('Zeitleiste')) : null,
+        icon: const Icon(Icons.view_timeline_outlined, size: 18),
+      ),
+    ],
+    selected: {view},
+    onSelectionChanged: (v) => setState(() {
+      view = v.first;
+      connect = false;
+      from = null;
+      // Bearbeitungsfeld schließen, es gehört zur Board-Ansicht.
+      if (view == _View.timeline) {
+        panelOpen = false;
+        promptOpen = false;
+      }
+    }),
+  );
+
+  // ---- Handy: eine Kopfzeile, schwebende Werkzeuge, Auswahlleiste, Blatt von unten ----
+
+  /// Werkzeugleiste unten eingeklappt (nur ein kleiner Knopf).
+  bool toolsCollapsed = false;
+
+  /// Höhe des Bearbeiten-Blatts als Anteil der Fläche (ziehbar).
+  double _sheetFrac = .45;
+  bool _sheetWasOpen = false;
+
+  bool get _fullscreen => widget.fullscreen;
+
+  void _setFullscreen(bool v) => widget.onFullscreen?.call(v);
+
+  Widget _phoneBar(Board b, AppStore store, Palette p) => Padding(
+    padding: const EdgeInsets.fromLTRB(12, 4, 0, 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _BoardMenu(
+              board: b,
+              compact: true,
+              onBoard: _switchBoard,
+              onPrompt: () => setState(() {
+                promptOpen = true;
+                _clearSelection();
+              }),
+            ),
           ),
-    IconButton(
-      tooltip: multi ? tr('Mehrfachauswahl aus') : tr('Mehrere Karten auswählen'),
-      isSelected: multi,
-      onPressed: () => setState(() => multi = !multi),
-      icon: const Icon(Icons.library_add_check_outlined),
-      selectedIcon: Icon(Icons.library_add_check, color: p.accent),
+        ),
+        SaveSwitch(on: _saveMode ?? false, dirty: store.isBoardDirty(b.id), compact: true, onChanged: (v) => _setSaveMode(b, v)),
+        const SizedBox(width: 4),
+        _viewSwitch(false),
+        _phoneMenu(b, store),
+      ],
     ),
-    PopupMenuButton<String>(
+  );
+
+  Widget _phoneMenu(Board b, AppStore store) {
+    final isBoard = view == _View.board;
+    PopupMenuItem<String> item(String v, IconData i, String t, {bool enabled = true}) => PopupMenuItem(
+      value: v,
+      enabled: enabled,
+      child: ListTile(leading: Icon(i), title: Text(t), contentPadding: EdgeInsets.zero, dense: true),
+    );
+    return PopupMenuButton<String>(
       tooltip: tr('Mehr'),
-      icon: const Icon(Icons.more_horiz),
+      icon: const Icon(Icons.more_vert),
       onSelected: (v) => switch (v) {
-        'group' => _makeGroup(b),
-        'arrange' => _arrange(b),
         'section' => _addGroup(b),
         'branch' => _addBranch(b),
         'back' => _addReturn(b),
+        'fit' => _fit(b),
+        'relations' => widget.onSection?.call(Section.relations),
+        'timeline' => widget.onSection?.call(Section.timeline),
+        'maps' => widget.onSection?.call(Section.maps),
+        'full' => _setFullscreen(!_fullscreen),
         _ => null,
       },
       itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'group',
-          enabled: sel.length >= 2,
-          child: ListTile(leading: Icon(Icons.crop_free), title: Text(tr('Umranden')), contentPadding: EdgeInsets.zero),
-        ),
-        PopupMenuItem(
-          value: 'arrange',
-          enabled: sel.length >= 2 || selGroup != null,
-          child: ListTile(leading: Icon(Icons.grid_view), title: Text(tr('Angleichen')), contentPadding: EdgeInsets.zero),
-        ),
-        PopupMenuItem(
-          value: 'section',
-          child: ListTile(leading: Icon(Icons.add_box_outlined), title: Text(tr('Leeren Abschnitt anlegen')), contentPadding: EdgeInsets.zero),
-        ),
-        PopupMenuItem(
-          value: 'branch',
-          child: ListTile(leading: Icon(Icons.call_split), title: Text(tr('Abzweig in ein anderes Board')), contentPadding: EdgeInsets.zero),
-        ),
-        PopupMenuItem(
-          value: 'back',
-          enabled: AppScope.of(context).boards.length > 1,
-          child: ListTile(leading: Icon(Icons.u_turn_left), title: Text(tr('Rückkehr-Punkt')), contentPadding: EdgeInsets.zero),
-        ),
+        if (isBoard) ...[
+          item('section', Icons.add_box_outlined, tr('Abschnitt')),
+          item('branch', Icons.call_split, tr('Abzweig')),
+          item('back', Icons.u_turn_left, tr('Rückkehr-Punkt'), enabled: store.boards.length > 1),
+          item('fit', Icons.fit_screen_outlined, tr('Alles zeigen')),
+        ],
+        if (widget.onSection != null) ...[
+          if (isBoard) const PopupMenuDivider(),
+          item('relations', Icons.hub_outlined, tr('Beziehungsnetz')),
+          item('timeline', Icons.timeline_outlined, tr('Welt-Zeitleiste')),
+          item('maps', Icons.map_outlined, tr('Landkarten')),
+        ],
+        if (widget.onFullscreen != null) ...[
+          const PopupMenuDivider(),
+          item('full', _fullscreen ? Icons.close_fullscreen : Icons.open_in_full, _fullscreen ? tr('Vollbild beenden') : tr('Vollbild')),
+        ],
       ],
+    );
+  }
+
+  /// Schwebende Leiste (Werkzeuge unten, Auswahl oben).
+  Widget _floatBox(Palette p, Widget child) => Material(
+    color: p.card,
+    elevation: 4,
+    shadowColor: Colors.black38,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: p.line)),
+    child: Padding(padding: const EdgeInsets.all(2), child: child),
+  );
+
+  Widget _floatBtn(Palette p, IconData icon, String tip, VoidCallback? onTap, {bool active = false}) => IconButton(
+    tooltip: tip,
+    onPressed: onTap,
+    isSelected: active,
+    constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
+    padding: EdgeInsets.zero,
+    style: active ? IconButton.styleFrom(backgroundColor: p.hover) : null,
+    icon: Icon(icon, size: 22),
+    selectedIcon: Icon(icon, size: 22, color: p.accent),
+  );
+
+  Widget _floatSep(Palette p) => Container(width: 1, height: 24, color: p.line, margin: const EdgeInsets.symmetric(horizontal: 2));
+
+  void _pickColor() => showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(tr('Farbe')),
+      content: _Swatches(
+        selected: color,
+        onPick: (c) {
+          setState(() => color = c);
+          Navigator.pop(ctx);
+        },
+        size: 40,
+      ),
     ),
-    IconButton(
-      tooltip: tr('Farbe für neue Linien und Abschnitte'),
-      onPressed: () => showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(tr('Farbe')),
-          content: _Swatches(
-            selected: color,
-            onPick: (c) {
-              setState(() => color = c);
-              Navigator.pop(ctx);
-            },
-            size: 40,
+  );
+
+  Widget _dock(Board b, Palette p) {
+    if (toolsCollapsed) {
+      return _floatBox(p, _floatBtn(p, Icons.construction, tr('Werkzeuge zeigen'), () => setState(() => toolsCollapsed = false)));
+    }
+    return _floatBox(
+      p,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _floatBtn(p, Icons.chevron_left, tr('Werkzeuge einklappen'), () => setState(() => toolsCollapsed = true)),
+          _floatSep(p),
+          _floatBtn(p, Icons.add, tr('Idee hinzufügen'), () => _addIdeas(b)),
+          _floatBtn(p, Icons.sticky_note_2_outlined, tr('Notiz hinzufügen'), () => _addNote(b)),
+          _floatBtn(
+            p,
+            connect ? Icons.check : Icons.timeline,
+            connect ? tr('Verbinden beenden') : tr('Verbinden'),
+            () => setState(() {
+              connect = !connect;
+              from = null;
+              if (connect) _clearSelection();
+            }),
+            active: connect,
           ),
-        ),
+          _floatBtn(
+            p,
+            Icons.library_add_check_outlined,
+            multi ? tr('Mehrfachauswahl aus') : tr('Mehrere Karten auswählen'),
+            () => setState(() => multi = !multi),
+            active: multi,
+          ),
+          IconButton(
+            tooltip: tr('Farbe für neue Linien und Abschnitte'),
+            onPressed: _pickColor,
+            constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
+            padding: EdgeInsets.zero,
+            icon: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: p.category(color),
+                shape: BoxShape.circle,
+                border: Border.all(color: p.line, width: 2),
+              ),
+            ),
+          ),
+          _floatSep(p),
+          _floatBtn(p, Icons.undo, tr('Rückgängig'), _undo.isEmpty ? null : () => _undoStep(b)),
+          _floatBtn(p, Icons.redo, tr('Wiederholen'), _redo.isEmpty ? null : () => _redoStep(b)),
+        ],
       ),
-      icon: Container(
-        width: 24,
-        height: 24,
-        decoration: BoxDecoration(
-          color: p.category(color),
-          shape: BoxShape.circle,
-          border: Border.all(color: p.line, width: 2),
-        ),
+    );
+  }
+
+  /// Aktionen für das Markierte (nur solange etwas markiert ist).
+  Widget? _selBar(Board b, Palette p) {
+    if (panelOpen || connect) return null;
+    if (sel.isEmpty && selGroup == null && selLine == null) return null;
+    final one = sel.length + (selGroup != null ? 1 : 0) + (selLine != null ? 1 : 0) == 1;
+    return _floatBox(
+      p,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (sel.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(left: 10, right: 4),
+              child: Text('${sel.length}', style: TextStyle(fontSize: 13, color: p.muted)),
+            ),
+          if (one) _floatBtn(p, Icons.edit_outlined, tr('Bearbeiten'), () => setState(() => panelOpen = true)),
+          if (sel.length >= 2) _floatBtn(p, Icons.crop_free, tr('Umranden'), () => _makeGroup(b)),
+          if (sel.length >= 2 || selGroup != null) _floatBtn(p, Icons.grid_view, tr('Angleichen'), () => _arrange(b)),
+          if (sel.isNotEmpty) _floatBtn(p, Icons.control_point_duplicate, tr('Duplizieren'), () => _duplicate(b)),
+          _floatBtn(p, Icons.delete_outline, tr('Vom Board nehmen'), () => _deleteSelection(b)),
+          _floatSep(p),
+          _floatBtn(p, Icons.close, tr('Auswahl aufheben'), () => setState(() {
+            _clearSelection();
+            multi = false;
+          })),
+        ],
+      ),
+    );
+  }
+
+  /// Bearbeiten-Blatt am Handy: von unten, am Griff hoch- und runterziehbar.
+  Widget _phoneSheet(Palette p, Widget panel, double height) => Material(
+    color: p.card,
+    elevation: 8,
+    shadowColor: Colors.black45,
+    borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+    clipBehavior: Clip.antiAlias,
+    child: SizedBox(
+      height: height * _sheetFrac,
+      child: Column(
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragUpdate: (d) => setState(() => _sheetFrac = (_sheetFrac - d.delta.dy / height).clamp(.25, .92)),
+            child: SizedBox(
+              height: 40,
+              child: Stack(
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(color: p.line, borderRadius: BorderRadius.circular(2)),
+                    ),
+                  ),
+                  Positioned(
+                    right: 4,
+                    top: 0,
+                    bottom: 0,
+                    child: IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: tr('Schließen'),
+                      onPressed: () => setState(() {
+                        panelOpen = false;
+                        promptOpen = false;
+                      }),
+                      icon: const Icon(Icons.close, size: 20),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: MediaQuery.removePadding(context: context, removeTop: true, child: panel),
+          ),
+        ],
       ),
     ),
-    IconButton(tooltip: tr('Alles zeigen'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
-  ];
+  );
+
+  /// Blatt geht auf: die markierte Karte in den freien Bereich darüber schieben.
+  void _revealAboveSheet(Board b) {
+    final card = sel.length == 1 ? b.card(sel.first) : null;
+    if (card == null) return;
+    final free = canvasSize.height * (1 - _sheetFrac);
+    final r = card.rect;
+    final top = pan.dy + r.top * zoom, bottom = pan.dy + r.bottom * zoom;
+    if (top >= 8 && bottom <= free - 8) return;
+    final target = (free - r.height * zoom) / 2;
+    pan = Offset(pan.dx, pan.dy + (target.clamp(8.0, double.infinity) - top));
+    _redraw();
+  }
 
   // Allgemeine Tipps unten blenden nach ein paar Sekunden aus, damit sie keine Karten verdecken.
   // Hinweise, die gerade gebraucht werden (Verbinden, Herausziehen, Markieren), bleiben stehen.
@@ -1903,8 +2090,6 @@ class _StoryboardPageState extends State<StoryboardPage> {
               });
             }
           }
-          // Handy: Stift-Knopf öffnet das Bearbeitungsfeld der ausgewählten Karte.
-          final editButton = !wide && !panelOpen && sel.length == 1 && !connect;
           return ClipRect(
             child: Stack(
               children: [
@@ -1960,24 +2145,30 @@ class _StoryboardPageState extends State<StoryboardPage> {
                           ),
                           Positioned(
                             left: 12,
-                            bottom: 12,
-                            right: editButton ? 72 : 12,
+                            bottom: wide ? 12 : 62,
+                            right: 12,
                             child: IgnorePointer(
                               child: Align(
-                                alignment: Alignment.bottomLeft,
+                                alignment: wide ? Alignment.bottomLeft : Alignment.bottomCenter,
                                 child: ValueListenableBuilder(
                                   valueListenable: _tick,
                                   builder: (context, _, _) => AnimatedOpacity(
                                     opacity: _hintVisible(b) ? 1 : 0,
                                     duration: const Duration(milliseconds: 400),
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                                      padding: wide
+                                          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                                          : const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                       decoration: BoxDecoration(
                                         color: p.card.withValues(alpha: .92),
-                                        borderRadius: BorderRadius.circular(10),
+                                        borderRadius: BorderRadius.circular(wide ? 10 : 999),
                                         border: Border.all(color: p.line),
                                       ),
-                                      child: Text(_hint(b), style: TextStyle(fontSize: 13, color: p.muted)),
+                                      child: Text(
+                                        _hint(b),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(fontSize: wide ? 13 : 11.5, color: p.muted),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1989,18 +2180,29 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     ),
                   ),
                 ),
-                // Außerhalb der Fläche, damit das Antippen nicht gleichzeitig die Auswahl aufhebt.
-                if (editButton)
-                  Positioned(
-                    right: 12,
-                    bottom: 12,
-                    child: FloatingActionButton.small(
-                      heroTag: null,
-                      tooltip: tr('Karte bearbeiten'),
-                      onPressed: () => setState(() => panelOpen = true),
-                      child: const Icon(Icons.edit_outlined),
+                // Handy: Leisten außerhalb der Fläche, damit das Antippen nicht gleichzeitig die Auswahl aufhebt.
+                if (!wide) ...[
+                  if (_selBar(b, p) case final bar?)
+                    Positioned(
+                      top: 8,
+                      left: _fullscreen ? 56 : 8,
+                      right: _fullscreen ? 56 : 8,
+                      child: Center(child: FittedBox(fit: BoxFit.scaleDown, child: bar)),
                     ),
-                  ),
+                  if (!panelOpen && !promptOpen)
+                    Positioned(
+                      left: toolsCollapsed ? 10 : 8,
+                      right: toolsCollapsed ? null : 8,
+                      bottom: 10,
+                      child: toolsCollapsed ? _dock(b, p) : Center(child: FittedBox(fit: BoxFit.scaleDown, child: _dock(b, p))),
+                    ),
+                  if (_fullscreen)
+                    Positioned(
+                      right: 8,
+                      top: 8,
+                      child: _floatBox(p, _floatBtn(p, Icons.close_fullscreen, tr('Vollbild beenden'), () => _setFullscreen(false))),
+                    ),
+                ],
               ],
             ),
           );
@@ -2271,8 +2473,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
 // ---- Board-Auswahl, Anlegen, Umbenennen, Löschen ----
 class _BoardMenu extends StatelessWidget {
-  const _BoardMenu({required this.board, required this.onBoard, required this.onPrompt});
+  const _BoardMenu({required this.board, required this.onBoard, required this.onPrompt, this.compact = false});
   final Board board;
+  final bool compact;
   final ValueChanged<String?> onBoard;
   final VoidCallback onPrompt;
 
@@ -2374,12 +2577,15 @@ class _BoardMenu extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 320),
-              child: Text(
-                board.name,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: p.ink),
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: Text(
+                  board.name,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: compact ? 18 : 26, fontWeight: FontWeight.w700, color: p.ink),
+                ),
               ),
             ),
             Icon(Icons.expand_more, color: p.muted),

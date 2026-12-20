@@ -1037,5 +1037,12 @@
   "Natur": "Nature",
   "Wege & Zeichen": "Paths & signs",
   "Filtern …": "Filter …",
-  "Kein Stempel gefunden.": "No stamp found."
+  "Kein Stempel gefunden.": "No stamp found.",
+  "Vollbild": "Full screen",
+  "Vollbild beenden": "Exit full screen",
+  "Werkzeuge zeigen": "Show tools",
+  "Werkzeuge einklappen": "Hide tools",
+  "Rückgängig": "Undo",
+  "Duplizieren": "Duplicate",
+  "Auswahl aufheben": "Clear selection"
 }

@@ -819,7 +819,7 @@ class _LanguageSettingsState extends State<_LanguageSettings> {
   }
 }
 
-/// Grafik-Ausgabe am Linux-PC (ab 1.23.1): Impeller oder Skia, gilt nach Neustart.
+/// Grafik-Ausgabe am Linux-PC (ab 1.24.0): Impeller oder Skia, gilt nach Neustart.
 class _RendererSettings extends StatefulWidget {
   const _RendererSettings();
 

@@ -68,7 +68,7 @@ class LinuxDesktop {
     return p.join(Platform.environment['HOME'] ?? '', '.config');
   }
 
-  /// Grafik-Ausgabe (ab 1.23.1): `impeller` (Standard) oder `skia`. Der Linux-Starter liest
+  /// Grafik-Ausgabe (ab 1.24.0): `impeller` (Standard) oder `skia`. Der Linux-Starter liest
   /// ~/.config/ideenablage/grafik.ini beim Start, die Wahl gilt also erst nach einem Neustart.
   static File get _rendererFile => File(p.join(_configDir, 'ideenablage', 'grafik.ini'));
 

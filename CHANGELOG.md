@@ -3,7 +3,7 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
-## Nächste Version (Entwurf)
+## v1.24.0
 
 **Karten-Editor**
 - Speichern-Schalter wie im Storyboard: Änderungen an Pins und Stempeln werden beim Verlassen der Karte gespeichert oder (Schalter aus) verworfen. Strg+S speichert sofort.
@@ -12,7 +12,12 @@ Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeite
 - Stempel in 90°-Schritten drehen (Knopf, Rechtsklick oder Taste R), Rechtsklick-Menü mit Löschen (auch Entf).
 - Stempel-Auswahl rechts nach Gruppen (Gebäude, Natur, Wege & Zeichen) mit Suchfeld.
 
-## v1.23.1
+**Storyboard am Handy aufgeräumt**
+- Oben nur noch eine Zeile: Board, Speichern, Board/Zeitleiste und ⋮ (Abschnitt, Abzweig, Rückkehr, Alles zeigen, Welt-Ansichten, Vollbild).
+- Werkzeuge schweben unten (Idee, Notiz, Verbinden, Auswählen, Farbe, Rückgängig/Wiederholen), einklappbar.
+- Markiertes bekommt eine Leiste oben: Bearbeiten, Umranden, Angleichen, Duplizieren, Vom Board nehmen.
+- Bearbeiten öffnet ein Blatt von unten, am Griff in der Höhe ziehbar; die Karte rutscht darüber ins Bild.
+- Vollbild blendet Kopfzeile und App-Leiste aus (Zurück-Taste beendet es).
 
 **Fixes**
 - Linux: Das Fenster wurde bei bestimmten Fensterhöhen schwarz (z. B. beim Anlegen einer Karte). Die App zeichnet am PC jetzt standardmäßig mit Impeller. Neue Einstellung „Grafik“: Wer ohne Grafikkarte arbeitet, kann auf Skia zurückschalten (gilt nach Neustart).
