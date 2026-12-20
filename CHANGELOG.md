@@ -3,6 +3,11 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## v1.23.1
+
+**Fixes**
+- Linux: Das Fenster wurde bei bestimmten Fensterhöhen schwarz (z. B. beim Anlegen einer Karte). Die App zeichnet am PC jetzt standardmäßig mit Impeller. Neue Einstellung „Grafik“: Wer ohne Grafikkarte arbeitet, kann auf Skia zurückschalten (gilt nach Neustart).
+
 ## v1.23.0
 
 **Landkarten und Symbole**

@@ -12,6 +12,7 @@ import '../store.dart';
 import '../sync/sync_service.dart' show SyncLogEntry;
 import 'package:url_launcher/url_launcher.dart';
 import '../desktop.dart';
+import '../linux_desktop.dart';
 import 'data_actions.dart';
 import 'encryption_settings.dart';
 import 'ics_import.dart';
@@ -194,6 +195,7 @@ class SettingsPage extends StatelessWidget {
                   ),
                 ]),
               if (Desktop.hasMiniCalendar) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
+              if (Platform.isLinux) section(tr('Grafik'), [const _RendererSettings()]),
               section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
               if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
               section(tr('Backup und Export'), [const BackupSection()]),
@@ -812,6 +814,52 @@ class _LanguageSettingsState extends State<_LanguageSettings> {
             padding: const EdgeInsets.only(top: 8),
             child: Text(tr('Gilt nach dem nächsten Start der App.'), style: TextStyle(fontSize: 13, color: p.muted)),
           ),
+      ],
+    );
+  }
+}
+
+/// Grafik-Ausgabe am Linux-PC (ab 1.23.1): Impeller oder Skia, gilt nach Neustart.
+class _RendererSettings extends StatefulWidget {
+  const _RendererSettings();
+
+  @override
+  State<_RendererSettings> createState() => _RendererSettingsState();
+}
+
+class _RendererSettingsState extends State<_RendererSettings> {
+  late String _value = LinuxDesktop.renderer;
+  bool _changed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: _value,
+          items: [
+            DropdownMenuItem(value: 'impeller', child: Text(tr('Impeller (Standard)'))),
+            DropdownMenuItem(value: 'skia', child: Text(tr('Skia (sparsamer ohne Grafikkarte)'))),
+          ],
+          onChanged: (v) async {
+            if (v == null) return;
+            await LinuxDesktop.setRenderer(v);
+            setState(() {
+              _value = v;
+              _changed = true;
+            });
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+              _changed
+                  ? tr('Gilt nach dem nächsten Start der App.')
+                  : tr('Wird das Fenster schwarz, die andere Ausgabe wählen.'),
+              style: TextStyle(fontSize: 13, color: p.muted)),
+        ),
       ],
     );
   }
