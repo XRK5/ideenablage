@@ -24,6 +24,24 @@ struct _MyApplication {
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+// ---- Graphics output (setting in the app, ~/.config/ideenablage/grafik.ini) ----
+// Impeller is the default: Skia left the window black at certain window heights
+// on a real graphics card under KDE (v1.23.0). Skia needs less CPU without a
+// graphics card (software rendering with llvmpipe), so it stays selectable.
+// IDEENABLAGE_IMPELLER=1/0 overrides the setting.
+static gboolean use_impeller() {
+  const gchar* env = g_getenv("IDEENABLAGE_IMPELLER");
+  if (env != nullptr && (g_strcmp0(env, "0") == 0 || g_strcmp0(env, "1") == 0)) {
+    return g_strcmp0(env, "1") == 0;
+  }
+  g_autofree gchar* path = g_build_filename(g_get_user_config_dir(), "ideenablage",
+                                            "grafik.ini", nullptr);
+  g_autoptr(GKeyFile) kf = g_key_file_new();
+  if (!g_key_file_load_from_file(kf, path, G_KEY_FILE_NONE, nullptr)) return TRUE;
+  g_autofree gchar* value = g_key_file_get_string(kf, "Grafik", "Ausgabe", nullptr);
+  return g_strcmp0(value, "skia") != 0;
+}
+
 // ---- Size of the mini calendar ----
 // The mini calendar remembers its own size (also while pinned to the desktop,
 // where it has no border): ~/.config/ideenablage/minikalender.ini
@@ -193,12 +211,7 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
-  // Skia instead of Impeller: measured clearly less CPU per frame, above all
-  // when no graphics card is used (software rendering with llvmpipe).
-  // IDEENABLAGE_IMPELLER=1 switches back for comparison.
-  const gchar* impeller = g_getenv("IDEENABLAGE_IMPELLER");
-  fl_dart_project_set_enable_impeller(
-      project, impeller != nullptr && g_strcmp0(impeller, "1") == 0);
+  fl_dart_project_set_enable_impeller(project, use_impeller());
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;

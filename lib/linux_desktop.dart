@@ -68,6 +68,26 @@ class LinuxDesktop {
     return p.join(Platform.environment['HOME'] ?? '', '.config');
   }
 
+  /// Grafik-Ausgabe (ab 1.24.0): `impeller` (Standard) oder `skia`. Der Linux-Starter liest
+  /// ~/.config/ideenablage/grafik.ini beim Start, die Wahl gilt also erst nach einem Neustart.
+  static File get _rendererFile => File(p.join(_configDir, 'ideenablage', 'grafik.ini'));
+
+  static String get renderer {
+    try {
+      final f = _rendererFile;
+      if (!f.existsSync()) return 'impeller';
+      return RegExp(r'^\s*Ausgabe\s*=\s*skia\s*$', multiLine: true).hasMatch(f.readAsStringSync()) ? 'skia' : 'impeller';
+    } catch (_) {
+      return 'impeller';
+    }
+  }
+
+  static Future<void> setRenderer(String value) async {
+    final f = _rendererFile;
+    await f.parent.create(recursive: true);
+    await f.writeAsString('[Grafik]\nAusgabe=${value == 'skia' ? 'skia' : 'impeller'}\n');
+  }
+
   static File get _rulesFile => File(p.join(_configDir, 'kwinrulesrc'));
   static File get _autostartFile => File(p.join(_configDir, 'autostart', 'ideenablage-minikalender.desktop'));
 

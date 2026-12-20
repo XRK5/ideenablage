@@ -617,12 +617,26 @@ class MapPin {
 /// Gezeichneter Stempel auf einer Karte (ab 1.23.0): nur Verzierung, keine Idee.
 /// Position relativ zum Bild (0..1), Größe als Anteil der Bildbreite.
 class MapStamp {
-  MapStamp({required this.id, required this.asset, required this.x, required this.y, this.size = .08});
+  MapStamp({required this.id, required this.asset, required this.x, required this.y, this.size = .08, this.rot = 0, this.snap = false});
   final String id;
   String asset;
   double x, y, size;
 
-  Map<String, dynamic> toJson() => {'id': id, 'asset': asset, 'x': x, 'y': y, 'size': size};
+  /// Drehung in Vierteldrehungen im Uhrzeigersinn (0..3, ab 1.24.0).
+  int rot;
+
+  /// Richtet sich beim Setzen und Verschieben an den Kacheln der Karte aus (ab 1.24.0).
+  bool snap;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'asset': asset,
+        'x': x,
+        'y': y,
+        'size': size,
+        if (rot != 0) 'rot': rot,
+        if (snap) 'snap': true,
+      };
 
   static MapStamp? fromJson(dynamic j) {
     if (j is! Map || j['id'] is! String || j['asset'] is! String) return null;
@@ -633,6 +647,8 @@ class MapStamp {
       x: n(j['x'], .5).clamp(0, 1),
       y: n(j['y'], .5).clamp(0, 1),
       size: n(j['size'], .08).clamp(.01, .5),
+      rot: j['rot'] is int ? (j['rot'] as int) % 4 : 0,
+      snap: j['snap'] == true,
     );
   }
 }
@@ -667,6 +683,14 @@ class WorldMap {
   bool deleted;
   List<MapPin> pins;
   List<MapStamp> stamps;
+
+  /// Kacheln pro Bildbreite für das Ausrichten der Stempel (ab 1.24.0, in `extra`).
+  int get gridCols {
+    final v = extra['gridCols'];
+    return v is int && v >= 4 && v <= 100 ? v : 20;
+  }
+
+  set gridCols(int v) => v == 20 ? extra.remove('gridCols') : extra['gridCols'] = v;
 
   Map<String, dynamic> toJson() => {
         ...extra,
