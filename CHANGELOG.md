@@ -3,6 +3,15 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## Nächste Version (Entwurf)
+
+**Storyboard am Handy aufgeräumt**
+- Oben nur noch eine Zeile: Board, Speichern, Board/Zeitleiste und ⋮ (Abschnitt, Abzweig, Rückkehr, Alles zeigen, Welt-Ansichten, Vollbild).
+- Werkzeuge schweben unten (Idee, Notiz, Verbinden, Auswählen, Farbe, Rückgängig/Wiederholen), einklappbar.
+- Markiertes bekommt eine Leiste oben: Bearbeiten, Umranden, Angleichen, Duplizieren, Vom Board nehmen.
+- Bearbeiten öffnet ein Blatt von unten, am Griff in der Höhe ziehbar; die Karte rutscht darüber ins Bild.
+- Vollbild blendet Kopfzeile und App-Leiste aus (Zurück-Taste beendet es).
+
 ## v1.23.0
 
 **Landkarten und Symbole**

@@ -34,6 +34,9 @@ class Shell extends StatefulWidget {
 }
 
 class _ShellState extends State<Shell> {
+  /// Storyboard am Handy im Vollbild.
+  bool _storyFull = false;
+
   Section _section = Section.board;
   Section get section => _section;
 
@@ -184,6 +187,8 @@ class _ShellState extends State<Shell> {
           boardId: boardId,
           onBoard: (id) => setState(() => boardId = id),
           onSection: (s) => setState(() => section = s),
+          fullscreen: _storyFull && !wide,
+          onFullscreen: wide ? null : (v) => setState(() => _storyFull = v),
         ),
       Section.done => const DonePage(),
       Section.settings => const SettingsPage(),
@@ -216,7 +221,8 @@ class _ShellState extends State<Shell> {
     }
     return Scaffold(
       body: SafeArea(child: body),
-      bottomNavigationBar: NavigationBarTheme(
+      // Storyboard-Vollbild: ohne App-Leiste unten.
+      bottomNavigationBar: section == Section.storyboard && _storyFull ? null : NavigationBarTheme(
         data: NavigationBarTheme.of(context).copyWith(
             labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11, fontWeight: FontWeight.w500))),
         child: NavigationBar(
