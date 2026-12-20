@@ -18,7 +18,10 @@ import 'worlds_ui.dart';
 /// Beziehungsnetz: Ideen (meist Figuren) als Kreise, Linien aus ihren Beziehungen.
 /// Die Positionen liegen in einem Board mit `kind: relations`, die Beziehungen in den Ideen selbst.
 class RelationsPage extends StatefulWidget {
-  const RelationsPage({super.key});
+  const RelationsPage({super.key, this.onBack});
+
+  /// Zurück zum Storyboard (Knopf links neben dem Titel).
+  final VoidCallback? onBack;
 
   @override
   State<RelationsPage> createState() => _RelationsPageState();
@@ -275,6 +278,11 @@ class _RelationsPageState extends State<RelationsPage> {
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
+          if (widget.onBack != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: IconButton(tooltip: tr('Zurück (Esc)'), onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
+            ),
           Expanded(
             child: Text(tr('Beziehungsnetz'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
           ),

@@ -190,11 +190,33 @@ jobs:
         if: steps.check.outputs.new == 'true'
         with:
           merge-multiple: true
+      # Release-Text: Abschnitt „## v<Version>“ aus CHANGELOG.md. Fehlt er, wird die Beschreibung
+      # des zugehörigen Pull Requests genommen (ohne Checkliste), damit die Seite nie leer bleibt.
+      - name: Release-Text erstellen
+        if: steps.check.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v h="## v$VERSION" '
+            $0 == h { on = 1; next }
+            on && /^## / { exit }
+            on { print }
+          ' CHANGELOG.md > release-notes.md
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            echo "::warning::Kein Abschnitt v$VERSION in CHANGELOG.md, nehme die PR-Beschreibung."
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].body // ""' \
+              | sed '/^<!-- claude-projects-attribution/d; /^_Requested by /d; /^## Checklist/,$d; /^---$/,$d' > release-notes.md || true
+          fi
+          if ! grep -q '[^[:space:]]' release-notes.md; then
+            git log -1 --format=%B > release-notes.md
+          fi
+          cat release-notes.md
       - uses: softprops/action-gh-release@v2
         if: steps.check.outputs.new == 'true'
         with:
           tag_name: v${{ env.VERSION }}
           name: Ideenablage ${{ env.VERSION }}
+          body_path: release-notes.md
           target_commitish: ${{ github.sha }}
           overwrite_files: true
           files: |

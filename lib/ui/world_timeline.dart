@@ -42,7 +42,10 @@ enum _Rows { category, type }
 
 /// Welt-Zeitleiste: die Geschichte der Welt nach Zeitalter und Jahr (nicht die Reihenfolge der Erzählung).
 class WorldTimelinePage extends StatefulWidget {
-  const WorldTimelinePage({super.key});
+  const WorldTimelinePage({super.key, this.onBack});
+
+  /// Zurück zum Storyboard (Knopf links neben dem Titel).
+  final VoidCallback? onBack;
 
   @override
   State<WorldTimelinePage> createState() => _WorldTimelinePageState();
@@ -72,7 +75,16 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     final header = Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(tr('Welt-Zeitleiste'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+        Row(children: [
+          if (widget.onBack != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: IconButton(tooltip: tr('Zurück (Esc)'), onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
+            ),
+          Expanded(
+            child: Text(tr('Welt-Zeitleiste'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+          ),
+        ]),
         const SizedBox(height: 4),
         Text(
           w.eras.isEmpty
@@ -154,7 +166,8 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     final used = <String, (int, int)>{};
     void note(WorldDate d) {
       final r = used[d.eraId];
-      used[d.eraId] = r == null ? (d.year, d.year) : (math.min(r.$1, d.year), math.max(r.$2, d.year));
+      final v = d.position(w);
+      used[d.eraId] = r == null ? (v, v) : (math.min(r.$1, v), math.max(r.$2, v));
     }
 
     for (final it in items) {
@@ -174,7 +187,7 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
     }
     final lastX = x - _eraGap;
     final contentW = lastX + _pad + _tail;
-    double xOf(WorldDate d) => (eraStart[d.eraId] ?? _pad) + (d.year - (used[d.eraId]?.$1 ?? d.year)) * s;
+    double xOf(WorldDate d) => (eraStart[d.eraId] ?? _pad) + (d.position(w) - (used[d.eraId]?.$1 ?? d.position(w))) * s;
 
     // Zeilen
     final groups = <String, List<TimelineItem>>{};
@@ -270,7 +283,7 @@ class _WorldTimelinePageState extends State<WorldTimelinePage> {
           left: tx - 30,
           top: 32,
           width: 60,
-          child: Text('$y${era == null || era.short.isEmpty ? '' : ' ${era.short}'}',
+          child: Text('${era?.backwards == true ? -y : y}${era == null || era.short.isEmpty ? '' : ' ${era.short}'}',
               textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: p.muted)),
         ));
         children.add(Positioned(left: tx, top: axisH - 4, width: 1, height: rowsH + 4, child: ColoredBox(color: p.line.withValues(alpha: .6))));
