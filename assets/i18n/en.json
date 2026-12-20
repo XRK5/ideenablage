@@ -1028,5 +1028,14 @@
   "Grafik": "Graphics",
   "Impeller (Standard)": "Impeller (default)",
   "Skia (sparsamer ohne Grafikkarte)": "Skia (lighter without a graphics card)",
-  "Wird das Fenster schwarz, die andere Ausgabe wählen.": "If the window turns black, pick the other option."
+  "Wird das Fenster schwarz, die andere Ausgabe wählen.": "If the window turns black, pick the other option.",
+  "Drehen (90°)": "Rotate (90°)",
+  "An Kacheln ausrichten": "Snap to tiles",
+  "Neue Stempel an den Kacheln ausrichten. Pro Stempel: Rechtsklick.": "Snap new stamps to the tiles. Per stamp: right-click.",
+  "{0} Kacheln breit": "{0} tiles wide",
+  "Stempel löschen (Entf)": "Delete stamp (Del)",
+  "Natur": "Nature",
+  "Wege & Zeichen": "Paths & signs",
+  "Filtern …": "Filter …",
+  "Kein Stempel gefunden.": "No stamp found."
 }

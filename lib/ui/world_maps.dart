@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
@@ -14,6 +14,7 @@ import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
 import 'lexicon.dart';
+import 'storyboard.dart' show SaveSwitch;
 import 'symbols_ui.dart';
 import 'theme.dart';
 import 'worlds_ui.dart';
@@ -60,6 +61,102 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   String? _stampAsset;
   MapStamp? _stampSel;
   MapStamp? _stampDrag;
+  Offset _dragRaw = Offset.zero;
+  String _stampQuery = '';
+
+  // Speichern-Schalter und Rückgängig (ab 1.24.0), wie im Storyboard: Änderungen an Pins und
+  // Stempeln bleiben im Speicher und werden beim Verlassen der Karte gespeichert oder verworfen.
+  bool? _saveMode;
+  String? _editId;
+  Map<String, dynamic>? _original;
+  final List<Map<String, dynamic>> _undo = [];
+  AppStore? _store;
+
+  bool _dirtyFor(WorldMap m) => _editId == m.id;
+
+  static Map<String, dynamic> _content(WorldMap m) => {
+    'pins': [for (final x in m.pins) x.toJson()],
+    'stamps': [for (final x in m.stamps) x.toJson()],
+  };
+
+  static void _restore(WorldMap m, Map<String, dynamic> j) {
+    m.pins = [for (final x in j['pins'] as List) ?MapPin.fromJson(x)];
+    m.stamps = [for (final x in j['stamps'] as List) ?MapStamp.fromJson(x)];
+  }
+
+  /// Vor jeder Änderung an Pins/Stempeln: Stand für „Rückgängig“ merken.
+  void _before(WorldMap m) {
+    if (_editId != m.id) {
+      unawaited(_finish());
+      _editId = m.id;
+      _original = _content(m);
+      _undo.clear();
+    }
+    _undo.add(_content(m));
+    if (_undo.length > 100) _undo.removeAt(0);
+  }
+
+  /// Nach einer Änderung: Schalter geht beim ersten Mal an.
+  void _changed() {
+    _saveMode ??= true;
+    if (mounted) setState(() {});
+  }
+
+  void _undoLast(WorldMap m) {
+    if (_editId != m.id || _undo.isEmpty) return;
+    setState(() {
+      _restore(m, _undo.removeLast());
+      _stampSel = null;
+    });
+  }
+
+  /// Sofort speichern (Strg+S), die Karte bleibt in Bearbeitung.
+  Future<void> _saveNow(WorldMap m) async {
+    if (_editId != m.id) return;
+    await _store?.saveMap(m);
+    _original = _content(m);
+    setState(() => _saveMode = true);
+  }
+
+  /// Karte verlassen: speichern oder (Schalter aus) auf den Stand beim Öffnen zurücksetzen.
+  Future<void> _finish() async {
+    final store = _store, id = _editId, orig = _original;
+    final save = _saveMode != false;
+    _editId = null;
+    _original = null;
+    _undo.clear();
+    _saveMode = null;
+    if (store == null || id == null) return;
+    final m = store.map(id);
+    if (m == null) return;
+    if (save) {
+      await store.saveMap(m);
+    } else if (orig != null) {
+      _restore(m, orig);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_finish());
+    super.dispose();
+  }
+
+  /// Ausrichten an den Kacheln: Größe auf ganze Kacheln runden, linke obere Ecke auf eine Kachelkante.
+  /// Gibt Mitte (0..1) und Größe zurück.
+  (Offset, double) _snapped(WorldMap m, Size img, Offset at, double size) {
+    final cell = 1 / m.gridCols;
+    final n = (size / cell).round().clamp(1, m.gridCols);
+    final sz = n * cell;
+    final ratio = img.width / img.height;
+    final cellY = cell * ratio;
+    final halfX = sz / 2, halfY = sz * ratio / 2;
+    final x = ((at.dx - halfX) / cell).round() * cell + halfX;
+    final y = ((at.dy - halfY) / cellY).round() * cellY + halfY;
+    return (Offset(x.clamp(0, 1).toDouble(), y.clamp(0, 1).toDouble()), sz);
+  }
+
+  bool get _snapNew => _store?.prefs.getBool('mapSnap') ?? false;
 
   // Bildgröße je Bildpfad (Pins sind relativ zum Bild gespeichert).
   final Map<String, Size> _sizes = {};
@@ -124,6 +221,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   void _show(String id, {bool remember = true}) {
+    if (_editId != null && _editId != id) unawaited(_finish());
     setState(() {
       if (remember && _mapId != null && _mapId != id) _trail.add(_mapId!);
       _mapId = id;
@@ -134,6 +232,8 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   Future<void> _newMap(AppStore store) async {
+    await _finish();
+    if (!mounted) return;
     final name = await _askName(context, tr('Neue Karte'), '');
     if (name == null || !mounted) return;
     final source = await showDialog<Object>(context: context, builder: (_) => const _MapSourcePicker());
@@ -161,8 +261,9 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   Future<void> _pickPinSymbol(AppStore store, WorldMap m, MapPin pin) async {
     final v = await showSymbolPicker(context, current: pin.symbol);
     if (v == null) return;
+    _before(m);
     pin.symbol = v.isEmpty ? null : v;
-    await store.saveMap(m);
+    _changed();
   }
 
   void _toggleStamping() => setState(() {
@@ -172,21 +273,80 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     _stampAsset ??= mapStamps.first.id;
   });
 
-  Future<void> _changeStamp(AppStore store, WorldMap m, {double? factor, bool remove = false}) async {
-    final s = _stampSel;
+  void _changeStamp(
+    WorldMap m,
+    Size img, {
+    MapStamp? stamp,
+    double? factor,
+    bool remove = false,
+    bool rotate = false,
+    bool toggleSnap = false,
+  }) {
+    final s = stamp ?? _stampSel;
     if (s == null) return;
+    _before(m);
     setState(() {
       if (remove) {
         m.stamps.remove(s);
-        _stampSel = null;
+        if (_stampSel == s) _stampSel = null;
       } else if (factor != null) {
-        s.size = (s.size * factor).clamp(.01, .5).toDouble();
+        if (s.snap) {
+          // Ausgerichtete Stempel wachsen/schrumpfen um ganze Kacheln.
+          final cells = (s.size * m.gridCols).round() + (factor > 1 ? 1 : -1);
+          final (at, sz) = _snapped(m, img, Offset(s.x, s.y), cells.clamp(1, m.gridCols) / m.gridCols);
+          s
+            ..x = at.dx
+            ..y = at.dy
+            ..size = sz;
+        } else {
+          s.size = (s.size * factor).clamp(.01, .5).toDouble();
+        }
+      } else if (rotate) {
+        s.rot = (s.rot + 1) % 4;
+      } else if (toggleSnap) {
+        s.snap = !s.snap;
+        if (s.snap) {
+          final (at, sz) = _snapped(m, img, Offset(s.x, s.y), s.size);
+          s
+            ..x = at.dx
+            ..y = at.dy
+            ..size = sz;
+        }
       }
     });
-    await store.saveMap(m);
+    _changed();
+  }
+
+  Future<void> _stampMenu(WorldMap m, Size img, MapStamp st, Offset global) async {
+    setState(() => _stampSel = st);
+    final v = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(global.dx, global.dy, global.dx, global.dy),
+      items: [
+        PopupMenuItem(value: 'rot', child: Text(tr('Drehen (90°)'))),
+        CheckedPopupMenuItem(value: 'snap', checked: st.snap, child: Text(tr('An Kacheln ausrichten'))),
+        PopupMenuItem(value: 'big', child: Text(tr('Größer'))),
+        PopupMenuItem(value: 'small', child: Text(tr('Kleiner'))),
+        PopupMenuItem(value: 'del', child: Text(tr('Löschen'))),
+      ],
+    );
+    if (!mounted || v == null) return;
+    switch (v) {
+      case 'rot':
+        _changeStamp(m, img, stamp: st, rotate: true);
+      case 'snap':
+        _changeStamp(m, img, stamp: st, toggleSnap: true);
+      case 'big':
+        _changeStamp(m, img, stamp: st, factor: 1.25);
+      case 'small':
+        _changeStamp(m, img, stamp: st, factor: 1 / 1.25);
+      case 'del':
+        _changeStamp(m, img, stamp: st, remove: true);
+    }
   }
 
   Future<void> _replaceImage(AppStore store, WorldMap m) async {
+    await _finish();
     final picked = await FilePicker.pickFiles(dialogTitle: tr('Kartenbild wählen'), type: FileType.image);
     if (picked.isEmpty || !mounted) return;
     final old = store.mapImagePath(m);
@@ -219,8 +379,9 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     } else {
       return;
     }
+    _before(m);
     m.pins.add(pin);
-    await store.saveMap(m);
+    _changed();
   }
 
   /// Neuer Ort in der gewählten Welt: in die Kategorie, in der schon die meisten Orte liegen.
@@ -266,8 +427,9 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     } else if (v == 'symbol') {
       await _pickPinSymbol(store, m, pin);
     } else if (v == 'remove') {
+      _before(m);
       m.pins.remove(pin);
-      await store.saveMap(m);
+      _changed();
     }
   }
 
@@ -305,12 +467,14 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
         ),
       );
       if (picked != null) {
+        _before(m);
         pin.mapId = picked.id;
-        await store.saveMap(m);
+        _changed();
       }
     } else if (v == 'remove') {
+      _before(m);
       m.pins.remove(pin);
-      await store.saveMap(m);
+      _changed();
     }
   }
 
@@ -328,12 +492,13 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     if (_stamping) {
       _drag = null;
       _stampDrag = ev.buttons == kSecondaryMouseButton ? null : _hitStamp(m, img, ev.localPosition);
+      if (_stampDrag != null) _dragRaw = Offset(_stampDrag!.x, _stampDrag!.y);
       return;
     }
     _drag = ev.buttons == kSecondaryMouseButton || _placing ? null : _hit(m, img, ev.localPosition);
   }
 
-  void _move(PointerMoveEvent ev, Size img) {
+  void _move(PointerMoveEvent ev, WorldMap m, Size img) {
     final last = _pointers[ev.pointer];
     if (last == null) return;
     _pointers[ev.pointer] = ev.localPosition;
@@ -348,15 +513,24 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       });
       return;
     }
-    if (_downAt != null && (ev.localPosition - _downAt!).distance > 6) _moved = true;
+    if (_downAt != null && !_moved && (ev.localPosition - _downAt!).distance > 6) {
+      _moved = true;
+      if (_stampDrag != null || _drag != null) _before(m);
+    }
     if (!_moved) return;
     final delta = ev.localPosition - last;
     setState(() {
       if (_stampDrag != null) {
-        _stampDrag!
-          ..x = (_stampDrag!.x + delta.dx / zoom / img.width).clamp(0, 1).toDouble()
-          ..y = (_stampDrag!.y + delta.dy / zoom / img.height).clamp(0, 1).toDouble();
-        _stampSel = _stampDrag;
+        final st = _stampDrag!;
+        _dragRaw = Offset(
+          (_dragRaw.dx + delta.dx / zoom / img.width).clamp(0, 1).toDouble(),
+          (_dragRaw.dy + delta.dy / zoom / img.height).clamp(0, 1).toDouble(),
+        );
+        final at = st.snap ? _snapped(m, img, _dragRaw, st.size).$1 : _dragRaw;
+        st
+          ..x = at.dx
+          ..y = at.dy;
+        _stampSel = st;
       } else if (_drag != null) {
         _drag!
           ..x = (_drag!.x + delta.dx / zoom / img.width).clamp(0, 1).toDouble()
@@ -375,19 +549,26 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     final stampDrag = _stampDrag;
     _stampDrag = null;
     if ((drag != null || stampDrag != null) && _moved) {
-      unawaited(store.saveMap(m));
+      _changed();
     } else if (_stamping && ev is PointerUpEvent && !_moved && _downAt != null) {
       final hit = _hitStamp(m, img, ev.localPosition);
-      final at = _toImage(ev.localPosition, img);
-      if (hit != null) {
+      final raw = _toImage(ev.localPosition, img);
+      if (hit != null && _secondary) {
+        _stampMenu(m, img, hit, ev.position);
+      } else if (hit != null) {
         setState(() => _stampSel = hit == _stampSel ? null : hit);
-      } else if (_stampAsset != null && at.dx >= 0 && at.dx <= 1 && at.dy >= 0 && at.dy <= 1) {
-        final st = MapStamp(id: store.newId(), asset: _stampAsset!, x: at.dx, y: at.dy, size: _lastStampSize);
+      } else if (_secondary) {
+        setState(() => _stampSel = null);
+      } else if (_stampAsset != null && raw.dx >= 0 && raw.dx <= 1 && raw.dy >= 0 && raw.dy <= 1) {
+        final snap = _snapNew;
+        final (at, size) = snap ? _snapped(m, img, raw, _lastStampSize) : (raw, _lastStampSize);
+        final st = MapStamp(id: store.newId(), asset: _stampAsset!, x: at.dx, y: at.dy, size: size, snap: snap);
+        _before(m);
         setState(() {
           m.stamps.add(st);
           _stampSel = st;
         });
-        unawaited(store.saveMap(m));
+        _changed();
       } else {
         setState(() => _stampSel = null);
       }
@@ -424,6 +605,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
+    _store = store;
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final map = _map(store);
@@ -463,6 +645,14 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                     _show(v, remember: false);
                   },
                 ),
+              if (map != null) ...[
+                IconButton(
+                  tooltip: tr('Rückgängig (Strg+Z)'),
+                  onPressed: _dirtyFor(map) && _undo.isNotEmpty ? () => _undoLast(map) : null,
+                  icon: const Icon(Icons.undo),
+                ),
+                SaveSwitch(on: _saveMode ?? false, dirty: _dirtyFor(map), compact: narrow, onChanged: (v) => setState(() => _saveMode = v)),
+              ],
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert),
                 onSelected: (v) async {
@@ -473,12 +663,16 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                   } else if (v == 'image' && map != null) {
                     await _replaceImage(store, map);
                   } else if (v == 'rename' && map != null) {
+                    await _finish();
+                    if (!context.mounted) return;
                     final name = await _askName(context, tr('Umbenennen'), map.name);
                     if (name != null && name.isNotEmpty) {
                       map.name = name;
                       await store.saveMap(map);
                     }
                   } else if (v == 'delete' && map != null) {
+                    await _finish();
+                    if (!context.mounted) return;
                     final ok = await showDialog<bool>(
                       context: context,
                       builder: (c) => AlertDialog(
@@ -552,16 +746,58 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                           icon: const Icon(Icons.approval_outlined, size: 18),
                           label: Text(tr('Stempel')),
                         ),
+                if (_stamping) ...[
+                  Tooltip(
+                    message: tr('Neue Stempel an den Kacheln ausrichten. Pro Stempel: Rechtsklick.'),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(tr('An Kacheln ausrichten'), style: TextStyle(fontSize: 13, color: p.ink)),
+                        const SizedBox(width: 4),
+                        Switch(
+                          value: _snapNew,
+                          onChanged: (v) async {
+                            await store.prefs.setBool('mapSnap', v);
+                            setState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_snapNew)
+                    DropdownButton<int>(
+                      value: const [10, 20, 30, 40, 60].contains(map.gridCols) ? map.gridCols : 20,
+                      underline: const SizedBox.shrink(),
+                      items: [
+                        for (final n in const [10, 20, 30, 40, 60])
+                          DropdownMenuItem(
+                            value: n,
+                            child: Text(tr('{0} Kacheln breit', {'0': n}), style: TextStyle(fontSize: 13, color: p.ink)),
+                          ),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        map.gridCols = v;
+                        unawaited(store.saveMap(map));
+                        setState(() {});
+                      },
+                    ),
+                ],
                 if (_stamping && _stampSel != null) ...[
                   IconButton(
                     tooltip: tr('Kleiner'),
-                    onPressed: () => _changeStamp(store, map, factor: 1 / 1.25),
+                    onPressed: () => _changeStamp(map, img, factor: 1 / 1.25),
                     icon: const Icon(Icons.remove),
                   ),
-                  IconButton(tooltip: tr('Größer'), onPressed: () => _changeStamp(store, map, factor: 1.25), icon: const Icon(Icons.add)),
+                  IconButton(tooltip: tr('Größer'), onPressed: () => _changeStamp(map, img, factor: 1.25), icon: const Icon(Icons.add)),
                   IconButton(
-                    tooltip: tr('Stempel löschen'),
-                    onPressed: () => _changeStamp(store, map, remove: true),
+                    tooltip: tr('Drehen (90°)'),
+                    onPressed: () => _changeStamp(map, img, rotate: true),
+                    icon: const Icon(Icons.rotate_right),
+                  ),
+                  IconButton(
+                    tooltip: tr('Stempel löschen (Entf)'),
+                    onPressed: () => _changeStamp(map, img, remove: true),
                     icon: const Icon(Icons.delete_outline),
                   ),
                 ],
@@ -573,10 +809,6 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                   ),
               ],
             ),
-            if (_stamping) ...[
-              const SizedBox(height: 8),
-              _StampStrip(selected: _stampAsset, onPick: (id) => setState(() => _stampAsset = id)),
-            ],
           ],
         ],
       ),
@@ -629,7 +861,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                   _secondary = e.buttons == kSecondaryMouseButton;
                   _down(e, map, img);
                 },
-                onPointerMove: (e) => _move(e, img),
+                onPointerMove: (e) => _move(e, map, img),
                 onPointerUp: (e) => _up(e, store, map, img),
                 onPointerCancel: (e) => _up(e, store, map, img),
                 onPointerSignal: _wheel,
@@ -644,6 +876,18 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                         child: Image.file(File(path), fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
                       ),
                     ),
+                    if (_stamping && (_snapNew || (_stampSel?.snap ?? false)))
+                      Positioned(
+                        left: pan.dx,
+                        top: pan.dy,
+                        width: img.width * zoom,
+                        height: img.height * zoom,
+                        child: IgnorePointer(
+                          child: CustomPaint(
+                            painter: _GridPainter(cell: img.width * zoom / map.gridCols, color: p.accent),
+                          ),
+                        ),
+                      ),
                     for (final st in map.stamps) _stampWidget(p, st, img),
                     for (final pin in map.pins) _pinWidget(store, p, pin, img),
                   ],
@@ -655,15 +899,56 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       );
     }
 
-    return Scaffold(
-      backgroundColor: p.ground,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          Divider(height: 1, color: p.line),
-          Expanded(child: body),
-        ],
+    if (_stamping && map != null && path != null) {
+      final panel = _StampPanel(
+        selected: _stampAsset,
+        query: _stampQuery,
+        onQuery: (q) => setState(() => _stampQuery = q),
+        onPick: (id) => setState(() => _stampAsset = id),
+      );
+      body = narrow
+          ? Column(
+              children: [
+                Expanded(child: body),
+                Divider(height: 1, color: p.line),
+                SizedBox(height: 220, child: panel),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: body),
+                VerticalDivider(width: 1, color: p.line),
+                SizedBox(width: 260, child: panel),
+              ],
+            );
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        if (map != null) ...{
+          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () => _undoLast(map),
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => _saveNow(map),
+          const SingleActivator(LogicalKeyboardKey.delete): () {
+            if (_stamping && _stampSel != null && path != null) _changeStamp(map, img, remove: true);
+          },
+          const SingleActivator(LogicalKeyboardKey.keyR): () {
+            if (_stamping && _stampSel != null && path != null) _changeStamp(map, img, rotate: true);
+          },
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: p.ground,
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              Divider(height: 1, color: p.line),
+              Expanded(child: body),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -686,7 +971,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
           ),
           child: asset == null
               ? const SizedBox.shrink()
-              : Image.asset(asset.asset, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
+              : RotatedBox(
+                  quarterTurns: st.rot,
+                  child: Image.asset(asset.asset, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
+                ),
         ),
       ),
     );
@@ -950,78 +1238,129 @@ class _MapSourcePicker extends StatelessWidget {
   }
 }
 
-/// Leiste der Kenney-Stempel im Stempel-Modus.
-class _StampStrip extends StatefulWidget {
-  const _StampStrip({required this.selected, required this.onPick});
-  final String? selected;
-  final ValueChanged<String> onPick;
+/// Kacheln für das Ausrichten der Stempel.
+class _GridPainter extends CustomPainter {
+  _GridPainter({required this.cell, required this.color});
+  final double cell;
+  final Color color;
 
   @override
-  State<_StampStrip> createState() => _StampStripState();
+  void paint(Canvas canvas, Size size) {
+    if (cell < 4) return;
+    final paint = Paint()
+      ..color = color.withValues(alpha: .35)
+      ..strokeWidth = 1;
+    for (var x = 0.0; x <= size.width + .5; x += cell) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (var y = 0.0; y <= size.height + .5; y += cell) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GridPainter old) => old.cell != cell || old.color != color;
 }
 
-class _StampStripState extends State<_StampStrip> {
-  final _scroll = ScrollController();
+/// Auswahl der Kenney-Stempel im Stempel-Modus: nach Gruppen, mit Suchfeld oben rechts.
+class _StampPanel extends StatelessWidget {
+  const _StampPanel({required this.selected, required this.query, required this.onQuery, required this.onPick});
+  final String? selected;
+  final String query;
+  final ValueChanged<String> onQuery, onPick;
 
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
+  static String groupName(String g) => switch (g) {
+    'bauten' => tr('Gebäude'),
+    'natur' => tr('Natur'),
+    _ => tr('Wege & Zeichen'),
+  };
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final selected = widget.selected;
-    final onPick = widget.onPick;
-    final list = [for (final g in stampGroups) ...mapStamps.where((s) => s.group == g)];
-    // Am PC: Mausrad scrollt die Leiste seitwärts, Ziehen mit der Maus geht auch.
-    return Listener(
-      onPointerSignal: (ev) {
-        if (ev is! PointerScrollEvent || !_scroll.hasClients) return;
-        final d = ev.scrollDelta.dx.abs() > ev.scrollDelta.dy.abs() ? ev.scrollDelta.dx : ev.scrollDelta.dy;
-        _scroll.jumpTo((_scroll.offset + d).clamp(0, _scroll.position.maxScrollExtent).toDouble());
-      },
-      child: ScrollConfiguration(
-        behavior: ScrollConfiguration.of(context).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
-        child: Scrollbar(
-          controller: _scroll,
-          thumbVisibility: true,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: SizedBox(
-              height: 60,
-              child: ListView.separated(
-                controller: _scroll,
-                scrollDirection: Axis.horizontal,
-                itemCount: list.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 6),
-                itemBuilder: (_, i) {
-                  final s = list[i];
-                  final on = s.id == selected;
-                  return Tooltip(
-                    message: s.name,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => onPick(s.id),
-                      child: Container(
-                        width: 56,
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          // Die Stempel sind dunkel gezeichnet: immer auf hellem Pergament-Ton zeigen.
-                          color: on ? const Color(0xFFF1E2C0) : const Color(0xFFF7EEDB),
-                          border: Border.all(color: on ? p.accent : p.line, width: on ? 2 : 1),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Image.asset(s.asset, fit: BoxFit.contain),
-                      ),
-                    ),
-                  );
-                },
-              ),
+    final q = query.toLowerCase();
+    bool hit(MapStampAsset s) => q.isEmpty || '${s.de} ${s.en}'.toLowerCase().contains(q);
+    final groups = [
+      for (final g in stampGroups)
+        if (mapStamps.any((s) => s.group == g && hit(s))) (g, mapStamps.where((s) => s.group == g && hit(s)).toList()),
+    ];
+    Widget tile(MapStampAsset s) {
+      final on = s.id == selected;
+      return Tooltip(
+        message: s.name,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => onPick(s.id),
+          child: Container(
+            width: 52,
+            height: 52,
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              // Die Stempel sind dunkel gezeichnet: immer auf hellem Pergament-Ton zeigen.
+              color: on ? const Color(0xFFF1E2C0) : const Color(0xFFF7EEDB),
+              border: Border.all(color: on ? p.accent : p.line, width: on ? 2 : 1),
+              borderRadius: BorderRadius.circular(10),
             ),
+            child: Image.asset(s.asset, fit: BoxFit.contain),
           ),
         ),
+      );
+    }
+
+    return Material(
+      color: p.ground,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 6),
+            child: Row(
+              children: [
+                Text(
+                  tr('Stempel'),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink),
+                ),
+                const Spacer(),
+                SizedBox(
+                  width: 140,
+                  height: 36,
+                  child: TextField(
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      prefixIconConstraints: const BoxConstraints(minWidth: 30),
+                      hintText: tr('Filtern …'),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    onChanged: (v) => onQuery(v.trim()),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: groups.isEmpty
+                ? Center(
+                    child: Text(tr('Kein Stempel gefunden.'), style: TextStyle(color: p.muted)),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                    children: [
+                      for (final (g, list) in groups) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(2, 10, 2, 6),
+                          child: Text(
+                            groupName(g),
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted),
+                          ),
+                        ),
+                        Wrap(spacing: 6, runSpacing: 6, children: [for (final s in list) tile(s)]),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
       ),
     );
   }

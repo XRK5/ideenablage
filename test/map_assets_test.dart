@@ -43,6 +43,21 @@ void main() {
     expect(WorldMap(id: 'x', name: 'x').toJson().containsKey('stamps'), isFalse);
   });
 
+  test('Drehung, Ausrichten und Kachelzahl bleiben erhalten', () {
+    final m = WorldMap(id: 'm', name: 'K', stamps: [MapStamp(id: 's', asset: 'castle', x: .5, y: .5, rot: 3, snap: true)]);
+    m.gridCols = 40;
+    final back = WorldMap.fromJson(m.toJson())!;
+    expect(back.stamps.single.rot, 3);
+    expect(back.stamps.single.snap, isTrue);
+    expect(back.gridCols, 40);
+    // Standardwerte schreiben nichts.
+    final plain = MapStamp(id: 'p', asset: 'castle', x: 0, y: 0).toJson();
+    expect(plain.containsKey('rot'), isFalse);
+    expect(plain.containsKey('snap'), isFalse);
+    m.gridCols = 20;
+    expect(m.toJson().containsKey('gridCols'), isFalse);
+  });
+
   test('Symbol einer Idee', () {
     final e = Entry(id: 'e', categoryId: 'c');
     expect(e.symbol, isNull);

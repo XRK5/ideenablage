@@ -3,6 +3,15 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## Nächste Version (Entwurf)
+
+**Karten-Editor**
+- Speichern-Schalter wie im Storyboard: Änderungen an Pins und Stempeln werden beim Verlassen der Karte gespeichert oder (Schalter aus) verworfen. Strg+S speichert sofort.
+- Rückgängig (Knopf oder Strg+Z).
+- Kacheln: Schalter „An Kacheln ausrichten“ (10 bis 60 Kacheln breit). Neue Stempel rasten ein, pro Stempel per Rechtsklick an/aus.
+- Stempel in 90°-Schritten drehen (Knopf, Rechtsklick oder Taste R), Rechtsklick-Menü mit Löschen (auch Entf).
+- Stempel-Auswahl rechts nach Gruppen (Gebäude, Natur, Wege & Zeichen) mit Suchfeld.
+
 ## v1.23.1
 
 **Fixes**
