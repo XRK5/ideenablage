@@ -103,6 +103,8 @@ Without a new version nothing is published, and changes to documentation only do
 
 [GPL-3.0](LICENSE)
 
+Bundled symbols and map stamps: see [CREDITS.md](CREDITS.md) (game-icons.net, CC BY 3.0; Kenney, CC0).
+
 ## Deutsch
 
 Ideenablage sammelt Ideen mit Bildern und Dateien, dazu Storyboards und ein Kalender mit Feiertagen

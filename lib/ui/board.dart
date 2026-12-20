@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../entry_filter.dart';
 import '../main.dart';
+import '../map_assets.dart';
 import '../models.dart';
 import '../store.dart';
 import 'entry_page.dart';
@@ -487,9 +488,9 @@ class EntryCard extends StatelessWidget {
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => _placeholder(color),
                         )
-                      : type != null
+                      : type != null || symbolById(entry.symbol) != null
                           ? Container(
-                              color: Color(type.color).withValues(alpha: .14),
+                              color: (type == null ? color : Color(type.color)).withValues(alpha: .14),
                               alignment: Alignment.center,
                               child: EntryAvatar(entry: entry, size: 64),
                             )

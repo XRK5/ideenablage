@@ -5,11 +5,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
 import '../main.dart';
+import '../map_assets.dart';
 import '../models.dart';
 import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
 import 'entry_page.dart';
+import 'symbols_ui.dart';
 import 'theme.dart';
 import 'worlds_ui.dart';
 
@@ -72,6 +74,8 @@ class SteckbriefFields extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _SymbolRow(entry: entry, type: type),
+        const SizedBox(height: 10),
         if (type.fields.isEmpty)
           Text(tr('Dieser Typ hat noch keine Felder. Felder legst du in den Einstellungen unter „Ideen-Typen“ an.'),
               style: TextStyle(fontSize: 13, color: p.muted, height: 1.4)),
@@ -82,6 +86,54 @@ class SteckbriefFields extends StatelessWidget {
           ),
       ],
     );
+  }
+}
+
+/// Symbol der Idee (ab 1.23.0): erscheint ohne Bild statt der Anfangsbuchstaben, z. B. auf Pinnwand und Karte.
+class _SymbolRow extends StatelessWidget {
+  const _SymbolRow({required this.entry, required this.type});
+  final Entry entry;
+  final EntryType type;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppScope.of(context);
+    final p = Palette.of(context);
+    final sym = symbolById(entry.symbol);
+    Future<void> pick() async {
+      final v = await showSymbolPicker(context, current: entry.symbol);
+      if (v == null) return;
+      entry.symbol = v;
+      await store.saveEntry(entry);
+    }
+
+    return Row(children: [
+      if (sym != null)
+        Container(
+          width: 44,
+          height: 44,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: Color(type.color), borderRadius: BorderRadius.circular(10)),
+          child: SymbolImage(symbol: sym, size: 30, color: const Color(0xFF141318)),
+        )
+      else
+        Icon(Icons.interests_outlined, color: p.muted),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Text(sym?.name ?? tr('Symbol'),
+            overflow: TextOverflow.ellipsis, style: sym == null ? TextStyle(fontSize: 12, color: p.muted) : null),
+      ),
+      TextButton(onPressed: pick, child: Text(sym == null ? tr('Wählen') : tr('Ändern'))),
+      if (sym != null)
+        IconButton(
+          tooltip: tr('Entfernen'),
+          onPressed: () async {
+            entry.symbol = null;
+            await store.saveEntry(entry);
+          },
+          icon: const Icon(Icons.close, size: 18),
+        ),
+    ]);
   }
 }
 
