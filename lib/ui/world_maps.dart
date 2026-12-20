@@ -3,15 +3,18 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
 import '../main.dart';
+import '../map_assets.dart';
 import '../models.dart';
 import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
 import 'lexicon.dart';
+import 'symbols_ui.dart';
 import 'theme.dart';
 import 'worlds_ui.dart';
 
@@ -51,6 +54,12 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   Offset pan = Offset.zero;
   double zoom = 1;
   bool _placing = false;
+
+  // Stempel-Modus (ab 1.23.0): Stempel wählen, auf die Karte tippen, ziehen, Größe ändern.
+  bool _stamping = false;
+  String? _stampAsset;
+  MapStamp? _stampSel;
+  MapStamp? _stampDrag;
 
   // Bildgröße je Bildpfad (Pins sind relativ zum Bild gespeichert).
   final Map<String, Size> _sizes = {};
@@ -97,6 +106,15 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   Offset _toImage(Offset local, Size img) => Offset((local.dx - pan.dx) / zoom / img.width, (local.dy - pan.dy) / zoom / img.height);
   Offset _toLocal(MapPin m, Size img) => pan + Offset(m.x * img.width, m.y * img.height) * zoom;
 
+  MapStamp? _hitStamp(WorldMap m, Size img, Offset local) {
+    for (final s in m.stamps.reversed) {
+      final c = pan + Offset(s.x * img.width, s.y * img.height) * zoom;
+      final half = s.size * img.width * zoom / 2;
+      if ((local.dx - c.dx).abs() <= half && (local.dy - c.dy).abs() <= half) return s;
+    }
+    return null;
+  }
+
   MapPin? _hit(WorldMap m, Size img, Offset local) {
     for (final x in m.pins.reversed) {
       final c = _toLocal(x, img) - const Offset(0, _pin / 2);
@@ -111,16 +129,61 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       _mapId = id;
       _fitted = null;
       _placing = false;
+      _stampSel = null;
     });
   }
 
   Future<void> _newMap(AppStore store) async {
     final name = await _askName(context, tr('Neue Karte'), '');
     if (name == null || !mounted) return;
-    final picked = await FilePicker.pickFiles(dialogTitle: tr('Kartenbild wählen'), type: FileType.image);
+    final source = await showDialog<Object>(context: context, builder: (_) => const _MapSourcePicker());
+    if (source == null || !mounted) return;
+    final WorldMap m;
+    if (source == 'file') {
+      final picked = await FilePicker.pickFiles(dialogTitle: tr('Kartenbild wählen'), type: FileType.image);
+      if (!mounted) return;
+      m = await store.createMap(name, picked.isEmpty ? null : picked.first);
+    } else {
+      final parchment = source == 'sample' ? parchments.first : source as Parchment;
+      final bytes = (await rootBundle.load(parchment.asset)).buffer.asUint8List();
+      m = await store.createMap(name, null);
+      await store.setMapImageBytes(m, parchment.file, bytes);
+      await store.saveMap(m);
+    }
+    if (source == 'sample') {
+      m.stamps.addAll([for (final (a, x, y, size) in sampleStamps) MapStamp(id: store.newId(), asset: a, x: x, y: y, size: size)]);
+      await store.saveMap(m);
+    }
     if (!mounted) return;
-    final m = await store.createMap(name, picked.isEmpty ? null : picked.first);
     _show(m.id);
+  }
+
+  Future<void> _pickPinSymbol(AppStore store, WorldMap m, MapPin pin) async {
+    final v = await showSymbolPicker(context, current: pin.symbol);
+    if (v == null) return;
+    pin.symbol = v.isEmpty ? null : v;
+    await store.saveMap(m);
+  }
+
+  void _toggleStamping() => setState(() {
+    _stamping = !_stamping;
+    _placing = false;
+    _stampSel = null;
+    _stampAsset ??= mapStamps.first.id;
+  });
+
+  Future<void> _changeStamp(AppStore store, WorldMap m, {double? factor, bool remove = false}) async {
+    final s = _stampSel;
+    if (s == null) return;
+    setState(() {
+      if (remove) {
+        m.stamps.remove(s);
+        _stampSel = null;
+      } else if (factor != null) {
+        s.size = (s.size * factor).clamp(.01, .5).toDouble();
+      }
+    });
+    await store.saveMap(m);
   }
 
   Future<void> _replaceImage(AppStore store, WorldMap m) async {
@@ -200,6 +263,8 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       await openEntry(context, e);
     } else if (v == 'map' && target != null) {
       _show(target.id);
+    } else if (v == 'symbol') {
+      await _pickPinSymbol(store, m, pin);
     } else if (v == 'remove') {
       m.pins.remove(pin);
       await store.saveMap(m);
@@ -215,6 +280,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       items: [
         if (e != null) PopupMenuItem(value: 'open', child: Text(tr('Idee öffnen'))),
         if (target != null) PopupMenuItem(value: 'map', child: Text(tr('Zur Karte „{0}“', {'0': target.name}))),
+        PopupMenuItem(value: 'symbol', child: Text(tr('Symbol wählen …'))),
         PopupMenuItem(value: 'link', child: Text(tr('Detailkarte verknüpfen …'))),
         PopupMenuItem(value: 'remove', child: Text(tr('Pin entfernen'))),
       ],
@@ -224,6 +290,8 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       await openEntry(context, e);
     } else if (v == 'map' && target != null) {
       _show(target.id);
+    } else if (v == 'symbol') {
+      await _pickPinSymbol(store, m, pin);
     } else if (v == 'link') {
       final others = store.maps.where((x) => x.id != m.id).toList();
       final picked = await showDialog<WorldMap>(
@@ -231,8 +299,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
         builder: (c) => SimpleDialog(
           title: Text(tr('Detailkarte verknüpfen …')),
           children: [
-            if (others.isEmpty)
-              Padding(padding: const EdgeInsets.all(16), child: Text(tr('Keine weitere Karte in dieser Welt.'))),
+            if (others.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(tr('Keine weitere Karte in dieser Welt.'))),
             for (final o in others) SimpleDialogOption(onPressed: () => Navigator.pop(c, o), child: Text(o.name)),
           ],
         ),
@@ -258,6 +325,11 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     }
     _downAt = ev.localPosition;
     _moved = false;
+    if (_stamping) {
+      _drag = null;
+      _stampDrag = ev.buttons == kSecondaryMouseButton ? null : _hitStamp(m, img, ev.localPosition);
+      return;
+    }
     _drag = ev.buttons == kSecondaryMouseButton || _placing ? null : _hit(m, img, ev.localPosition);
   }
 
@@ -280,7 +352,12 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     if (!_moved) return;
     final delta = ev.localPosition - last;
     setState(() {
-      if (_drag != null) {
+      if (_stampDrag != null) {
+        _stampDrag!
+          ..x = (_stampDrag!.x + delta.dx / zoom / img.width).clamp(0, 1).toDouble()
+          ..y = (_stampDrag!.y + delta.dy / zoom / img.height).clamp(0, 1).toDouble();
+        _stampSel = _stampDrag;
+      } else if (_drag != null) {
         _drag!
           ..x = (_drag!.x + delta.dx / zoom / img.width).clamp(0, 1).toDouble()
           ..y = (_drag!.y + delta.dy / zoom / img.height).clamp(0, 1).toDouble();
@@ -295,8 +372,25 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     if (_pointers.length < 2) _pinchStart = null;
     final drag = _drag;
     _drag = null;
-    if (drag != null && _moved) {
+    final stampDrag = _stampDrag;
+    _stampDrag = null;
+    if ((drag != null || stampDrag != null) && _moved) {
       unawaited(store.saveMap(m));
+    } else if (_stamping && ev is PointerUpEvent && !_moved && _downAt != null) {
+      final hit = _hitStamp(m, img, ev.localPosition);
+      final at = _toImage(ev.localPosition, img);
+      if (hit != null) {
+        setState(() => _stampSel = hit == _stampSel ? null : hit);
+      } else if (_stampAsset != null && at.dx >= 0 && at.dx <= 1 && at.dy >= 0 && at.dy <= 1) {
+        final st = MapStamp(id: store.newId(), asset: _stampAsset!, x: at.dx, y: at.dy, size: _lastStampSize);
+        setState(() {
+          m.stamps.add(st);
+          _stampSel = st;
+        });
+        unawaited(store.saveMap(m));
+      } else {
+        setState(() => _stampSel = null);
+      }
     } else if (ev is PointerUpEvent && !_moved && _downAt != null) {
       final pin = _placing ? null : _hit(m, img, ev.localPosition);
       if (pin != null) {
@@ -315,6 +409,8 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   bool _secondary = false;
+
+  double get _lastStampSize => _stampSel?.size ?? .08;
 
   void _wheel(PointerSignalEvent ev) {
     if (ev is! PointerScrollEvent) return;
@@ -340,171 +436,259 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          if (widget.onBack != null)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: IconButton(tooltip: tr('Zurück (Esc)'), onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
-            ),
-          Expanded(
-            child: Text(tr('Landkarten'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
-          ),
-          if (maps.length > 1)
-            DropdownButton<String>(
-              value: map?.id,
-              underline: const SizedBox.shrink(),
-              items: [for (final m in maps) DropdownMenuItem(value: m.id, child: Text(m.name))],
-              onChanged: (v) {
-                if (v == null) return;
-                _trail.clear();
-                _show(v, remember: false);
-              },
-            ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            onSelected: (v) async {
-              if (v == 'new') {
-                await _newMap(store);
-              } else if (v == 'image' && map != null) {
-                await _replaceImage(store, map);
-              } else if (v == 'rename' && map != null) {
-                final name = await _askName(context, tr('Umbenennen'), map.name);
-                if (name != null && name.isNotEmpty) {
-                  map.name = name;
-                  await store.saveMap(map);
-                }
-              } else if (v == 'delete' && map != null) {
-                final ok = await showDialog<bool>(
-                  context: context,
-                  builder: (c) => AlertDialog(
-                    title: Text(tr('Karte löschen?')),
-                    content: Text(tr('Bild und Pins von „{0}“ werden gelöscht. Die Ideen bleiben.', {'0': map.name})),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
-                      FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
-                    ],
-                  ),
-                );
-                if (ok == true) {
-                  await store.deleteMap(map);
-                  _trail.remove(map.id);
-                  setState(() => _mapId = null);
-                }
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'new', child: Text(tr('Neue Karte'))),
-              if (map != null) PopupMenuItem(value: 'image', child: Text(tr('Bild ersetzen'))),
-              if (map != null) PopupMenuItem(value: 'rename', child: Text(tr('Umbenennen'))),
-              if (map != null) PopupMenuItem(value: 'delete', child: Text(tr('Karte löschen'))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (widget.onBack != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: IconButton(tooltip: tr('Zurück (Esc)'), onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
+                ),
+              Expanded(
+                child: Text(
+                  tr('Landkarten'),
+                  style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+                ),
+              ),
+              if (maps.length > 1)
+                DropdownButton<String>(
+                  value: map?.id,
+                  underline: const SizedBox.shrink(),
+                  items: [for (final m in maps) DropdownMenuItem(value: m.id, child: Text(m.name))],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    _trail.clear();
+                    _show(v, remember: false);
+                  },
+                ),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert),
+                onSelected: (v) async {
+                  if (v == 'new') {
+                    await _newMap(store);
+                  } else if (v == 'credits') {
+                    await showMapCredits(context);
+                  } else if (v == 'image' && map != null) {
+                    await _replaceImage(store, map);
+                  } else if (v == 'rename' && map != null) {
+                    final name = await _askName(context, tr('Umbenennen'), map.name);
+                    if (name != null && name.isNotEmpty) {
+                      map.name = name;
+                      await store.saveMap(map);
+                    }
+                  } else if (v == 'delete' && map != null) {
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      builder: (c) => AlertDialog(
+                        title: Text(tr('Karte löschen?')),
+                        content: Text(tr('Bild und Pins von „{0}“ werden gelöscht. Die Ideen bleiben.', {'0': map.name})),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+                          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
+                        ],
+                      ),
+                    );
+                    if (ok == true) {
+                      await store.deleteMap(map);
+                      _trail.remove(map.id);
+                      setState(() => _mapId = null);
+                    }
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(value: 'new', child: Text(tr('Neue Karte'))),
+                  if (map != null) PopupMenuItem(value: 'image', child: Text(tr('Bild ersetzen'))),
+                  if (map != null) PopupMenuItem(value: 'rename', child: Text(tr('Umbenennen'))),
+                  if (map != null) PopupMenuItem(value: 'delete', child: Text(tr('Karte löschen'))),
+                  const PopupMenuDivider(),
+                  PopupMenuItem(value: 'credits', child: Text(tr('Credits'))),
+                ],
+              ),
             ],
           ),
-        ]),
-        const SizedBox(height: 4),
-        Text(tr('Pin antippen für Vorschau, ziehen zum Verschieben, Rechtsklick für Menü.'),
-            style: TextStyle(fontSize: 13, color: p.muted)),
-        if (map != null) ...[
-          const SizedBox(height: 10),
-          Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            if (back != null)
-              OutlinedButton.icon(
-                onPressed: () => _show(_trail.removeLast(), remember: false),
-                icon: const Icon(Icons.arrow_back, size: 18),
-                label: Text(tr('Zurück zu „{0}“', {'0': back.name})),
-              ),
-            if (map.image != null)
-              _placing
-                  ? FilledButton.icon(
-                      onPressed: () => setState(() => _placing = false),
-                      icon: const Icon(Icons.close, size: 18),
-                      label: Text(tr('Auf die Karte tippen …')),
-                    )
-                  : FilledButton.tonalIcon(
-                      onPressed: () => setState(() => _placing = true),
-                      icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                      label: Text(tr('Pin setzen')),
-                    ),
-            if (map.image != null)
-              IconButton(
-                tooltip: tr('Alles zeigen'),
-                onPressed: () => setState(() => _fit(img)),
-                icon: const Icon(Icons.fit_screen_outlined),
-              ),
-          ]),
+          const SizedBox(height: 4),
+          Text(
+            _stamping
+                ? tr('Stempel wählen und auf die Karte tippen. Stempel antippen zum Auswählen, ziehen zum Verschieben.')
+                : tr('Pin antippen für Vorschau, ziehen zum Verschieben, Rechtsklick für Menü.'),
+            style: TextStyle(fontSize: 13, color: p.muted),
+          ),
+          if (map != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (back != null)
+                  OutlinedButton.icon(
+                    onPressed: () => _show(_trail.removeLast(), remember: false),
+                    icon: const Icon(Icons.arrow_back, size: 18),
+                    label: Text(tr('Zurück zu „{0}“', {'0': back.name})),
+                  ),
+                if (map.image != null && !_stamping)
+                  _placing
+                      ? FilledButton.icon(
+                          onPressed: () => setState(() => _placing = false),
+                          icon: const Icon(Icons.close, size: 18),
+                          label: Text(tr('Auf die Karte tippen …')),
+                        )
+                      : FilledButton.tonalIcon(
+                          onPressed: () => setState(() => _placing = true),
+                          icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                          label: Text(tr('Pin setzen')),
+                        ),
+                if (map.image != null && !_placing)
+                  _stamping
+                      ? FilledButton.icon(
+                          onPressed: _toggleStamping,
+                          icon: const Icon(Icons.check, size: 18),
+                          label: Text(tr('Stempel fertig')),
+                        )
+                      : OutlinedButton.icon(
+                          onPressed: _toggleStamping,
+                          icon: const Icon(Icons.approval_outlined, size: 18),
+                          label: Text(tr('Stempel')),
+                        ),
+                if (_stamping && _stampSel != null) ...[
+                  IconButton(
+                    tooltip: tr('Kleiner'),
+                    onPressed: () => _changeStamp(store, map, factor: 1 / 1.25),
+                    icon: const Icon(Icons.remove),
+                  ),
+                  IconButton(tooltip: tr('Größer'), onPressed: () => _changeStamp(store, map, factor: 1.25), icon: const Icon(Icons.add)),
+                  IconButton(
+                    tooltip: tr('Stempel löschen'),
+                    onPressed: () => _changeStamp(store, map, remove: true),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ],
+                if (map.image != null)
+                  IconButton(
+                    tooltip: tr('Alles zeigen'),
+                    onPressed: () => setState(() => _fit(img)),
+                    icon: const Icon(Icons.fit_screen_outlined),
+                  ),
+              ],
+            ),
+            if (_stamping) ...[
+              const SizedBox(height: 8),
+              _StampStrip(selected: _stampAsset, onPick: (id) => setState(() => _stampAsset = id)),
+            ],
+          ],
         ],
-      ]),
+      ),
     );
 
     Widget body;
     if (map == null) {
       body = Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.map_outlined, size: 48, color: p.muted),
-          const SizedBox(height: 12),
-          Text(tr('Noch keine Karte in dieser Welt.'), style: TextStyle(color: p.muted)),
-          const SizedBox(height: 12),
-          FilledButton(onPressed: () => _newMap(store), child: Text(tr('Karte anlegen'))),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.map_outlined, size: 48, color: p.muted),
+            const SizedBox(height: 12),
+            Text(tr('Noch keine Karte in dieser Welt.'), style: TextStyle(color: p.muted)),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: () => _newMap(store), child: Text(tr('Karte anlegen'))),
+          ],
+        ),
       );
     } else if (path == null) {
       body = Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.image_outlined, size: 48, color: p.muted),
-          const SizedBox(height: 12),
-          Text(tr('Diese Karte hat noch kein Bild.'), style: TextStyle(color: p.muted)),
-          const SizedBox(height: 12),
-          FilledButton(onPressed: () => _replaceImage(store, map), child: Text(tr('Bild wählen'))),
-        ]),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.image_outlined, size: 48, color: p.muted),
+            const SizedBox(height: 12),
+            Text(tr('Diese Karte hat noch kein Bild.'), style: TextStyle(color: p.muted)),
+            const SizedBox(height: 12),
+            FilledButton(onPressed: () => _replaceImage(store, map), child: Text(tr('Bild wählen'))),
+          ],
+        ),
       );
     } else if (img.isEmpty) {
       body = const Center(child: CircularProgressIndicator());
     } else {
-      body = LayoutBuilder(builder: (context, c) {
-        _view = c.biggest;
-        final key = '${map.id}|$path';
-        if (_fitted != key) {
-          _fitted = key;
-          _fit(img);
-        }
-        return ClipRect(
-          child: MouseRegion(
-            cursor: _placing ? SystemMouseCursors.precise : MouseCursor.defer,
-            child: Listener(
-              behavior: HitTestBehavior.opaque,
-              onPointerDown: (e) {
-                _secondary = e.buttons == kSecondaryMouseButton;
-                _down(e, map, img);
-              },
-              onPointerMove: (e) => _move(e, img),
-              onPointerUp: (e) => _up(e, store, map, img),
-              onPointerCancel: (e) => _up(e, store, map, img),
-              onPointerSignal: _wheel,
-              child: Stack(children: [
-                Positioned(
-                  left: pan.dx,
-                  top: pan.dy,
-                  width: img.width * zoom,
-                  height: img.height * zoom,
-                  child: IgnorePointer(
-                    child: Image.file(File(path), fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
-                  ),
+      body = LayoutBuilder(
+        builder: (context, c) {
+          _view = c.biggest;
+          final key = '${map.id}|$path';
+          if (_fitted != key) {
+            _fitted = key;
+            _fit(img);
+          }
+          return ClipRect(
+            child: MouseRegion(
+              cursor: _placing ? SystemMouseCursors.precise : MouseCursor.defer,
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerDown: (e) {
+                  _secondary = e.buttons == kSecondaryMouseButton;
+                  _down(e, map, img);
+                },
+                onPointerMove: (e) => _move(e, img),
+                onPointerUp: (e) => _up(e, store, map, img),
+                onPointerCancel: (e) => _up(e, store, map, img),
+                onPointerSignal: _wheel,
+                child: Stack(
+                  children: [
+                    Positioned(
+                      left: pan.dx,
+                      top: pan.dy,
+                      width: img.width * zoom,
+                      height: img.height * zoom,
+                      child: IgnorePointer(
+                        child: Image.file(File(path), fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
+                      ),
+                    ),
+                    for (final st in map.stamps) _stampWidget(p, st, img),
+                    for (final pin in map.pins) _pinWidget(store, p, pin, img),
+                  ],
                 ),
-                for (final pin in map.pins) _pinWidget(store, p, pin, img),
-              ]),
+              ),
             ),
-          ),
-        );
-      });
+          );
+        },
+      );
     }
 
     return Scaffold(
       backgroundColor: p.ground,
-      body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        header,
-        Divider(height: 1, color: p.line),
-        Expanded(child: body),
-      ]),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          Divider(height: 1, color: p.line),
+          Expanded(child: body),
+        ],
+      ),
+    );
+  }
+
+  Widget _stampWidget(Palette p, MapStamp st, Size img) {
+    final asset = stampById(st.asset);
+    final side = st.size * img.width * zoom;
+    final c = pan + Offset(st.x * img.width, st.y * img.height) * zoom;
+    final selected = _stamping && st == _stampSel;
+    return Positioned(
+      left: c.dx - side / 2,
+      top: c.dy - side / 2,
+      width: side,
+      height: side,
+      child: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: selected ? Border.all(color: p.accent, width: 2) : null,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: asset == null
+              ? const SizedBox.shrink()
+              : Image.asset(asset.asset, fit: BoxFit.contain, filterQuality: FilterQuality.medium),
+        ),
+      ),
     );
   }
 
@@ -521,37 +705,49 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       top: at.dy - _pin,
       width: 140,
       child: IgnorePointer(
-        child: Column(children: [
-          Container(
-            width: _pin,
-            height: _pin,
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: color,
-              boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4, offset: Offset(0, 1))],
-            ),
-            child: alive
-                ? ClipOval(child: EntryAvatar(entry: e, size: _pin - 4))
-                : Icon(target != null ? Icons.map_outlined : Icons.place, size: 18, color: Colors.black87),
-          ),
-          const SizedBox(height: 2),
-          if (label.isNotEmpty)
+        child: Column(
+          children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(color: p.ground.withValues(alpha: .85), borderRadius: BorderRadius.circular(6)),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Flexible(
-                  child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink)),
-                ),
-                if (alive && target != null) ...[
-                  const SizedBox(width: 3),
-                  Icon(Icons.map_outlined, size: 12, color: p.muted),
-                ],
-              ]),
+              width: _pin,
+              height: _pin,
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: color,
+                boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 4, offset: Offset(0, 1))],
+              ),
+              child: symbolById(pin.symbol) != null
+                  ? Center(
+                      child: SymbolImage(symbol: symbolById(pin.symbol)!, size: _pin - 12, color: const Color(0xFF141318)),
+                    )
+                  : alive
+                  ? ClipOval(
+                      child: EntryAvatar(entry: e, size: _pin - 4),
+                    )
+                  : Icon(target != null ? Icons.map_outlined : Icons.place, size: 18, color: Colors.black87),
             ),
-        ]),
+            const SizedBox(height: 2),
+            if (label.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(color: p.ground.withValues(alpha: .85), borderRadius: BorderRadius.circular(6)),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.ink),
+                      ),
+                    ),
+                    if (alive && target != null) ...[const SizedBox(width: 3), Icon(Icons.map_outlined, size: 12, color: p.muted)],
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -587,28 +783,37 @@ class _PinPreview extends StatelessWidget {
       child: SizedBox(
         width: size.width < 760 ? size.width : 680,
         height: size.height * .8,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Expanded(
-            child: e == null || e.deleted
-                ? Center(child: Text(tr('Die Idee zu diesem Pin gibt es nicht mehr.')))
-                : LexiconReader(entryId: e.id, onOpen: (x) => openEntry(context, x)),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Wrap(alignment: WrapAlignment.end, spacing: 8, runSpacing: 8, children: [
-              TextButton(onPressed: () => Navigator.pop(context, 'remove'), child: Text(tr('Pin entfernen'))),
-              if (target != null)
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.pop(context, 'map'),
-                  icon: const Icon(Icons.map_outlined, size: 18),
-                  label: Text(tr('Zur Karte „{0}“', {'0': target!.name})),
-                ),
-              if (e != null && !e.deleted)
-                FilledButton(onPressed: () => Navigator.pop(context, 'open'), child: Text(tr('Idee öffnen'))),
-              TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Schließen'))),
-            ]),
-          ),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: e == null || e.deleted
+                  ? Center(child: Text(tr('Die Idee zu diesem Pin gibt es nicht mehr.')))
+                  : LexiconReader(entryId: e.id, onOpen: (x) => openEntry(context, x)),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TextButton(onPressed: () => Navigator.pop(context, 'remove'), child: Text(tr('Pin entfernen'))),
+                  TextButton(onPressed: () => Navigator.pop(context, 'symbol'), child: Text(tr('Symbol wählen …'))),
+                  if (target != null)
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(context, 'map'),
+                      icon: const Icon(Icons.map_outlined, size: 18),
+                      label: Text(tr('Zur Karte „{0}“', {'0': target!.name})),
+                    ),
+                  if (e != null && !e.deleted)
+                    FilledButton(onPressed: () => Navigator.pop(context, 'open'), child: Text(tr('Idee öffnen'))),
+                  TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Schließen'))),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -638,12 +843,14 @@ class _PinPickerState extends State<_PinPicker> {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final onMap = {for (final x in widget.map.pins) ?x.entryId};
-    final list = store.worldEntries()
-        .where((e) => !onMap.contains(e.id) && !e.isEmpty)
-        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
-        .toList()
-      // Orte zuerst.
-      ..sort((a, b) => (a.typeId == 'ort' ? 0 : 1).compareTo(b.typeId == 'ort' ? 0 : 1));
+    final list =
+        store
+            .worldEntries()
+            .where((e) => !onMap.contains(e.id) && !e.isEmpty)
+            .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
+            .toList()
+          // Orte zuerst.
+          ..sort((a, b) => (a.typeId == 'ort' ? 0 : 1).compareTo(b.typeId == 'ort' ? 0 : 1));
     final others = store.maps.where((m) => m.id != widget.map.id).toList();
     void create() {
       if (name.text.trim().isNotEmpty) Navigator.pop(context, name.text.trim());
@@ -657,26 +864,30 @@ class _PinPickerState extends State<_PinPicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(children: [
-              Expanded(
-                child: TextField(
-                  controller: name,
-                  autofocus: true,
-                  decoration: InputDecoration(hintText: tr('Name des neuen Orts'), prefixIcon: const Icon(Icons.add_location_alt_outlined)),
-                  onChanged: (_) => setState(() {}),
-                  onSubmitted: (_) => create(),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: name,
+                    autofocus: true,
+                    decoration: InputDecoration(
+                      hintText: tr('Name des neuen Orts'),
+                      prefixIcon: const Icon(Icons.add_location_alt_outlined),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => create(),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.tonal(
-                onPressed: name.text.trim().isEmpty ? null : create,
-                child: Text(tr('Neuen Ort erstellen')),
-              ),
-            ]),
+                const SizedBox(width: 8),
+                FilledButton.tonal(onPressed: name.text.trim().isEmpty ? null : create, child: Text(tr('Neuen Ort erstellen'))),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-              child: Text(tr('Oder eine bestehende Idee oder Karte wählen:'),
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+              child: Text(
+                tr('Oder eine bestehende Idee oder Karte wählen:'),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted),
+              ),
             ),
             TextField(
               decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: tr('Ideen durchsuchen …')),
@@ -707,6 +918,111 @@ class _PinPickerState extends State<_PinPicker> {
         ),
       ),
       actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
+    );
+  }
+}
+
+/// Woher das Bild einer neuen Karte kommt: eigenes Bild, leeres Pergament oder Beispielkarte.
+class _MapSourcePicker extends StatelessWidget {
+  const _MapSourcePicker();
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    Widget option(Object value, Widget leading, String title, String subtitle) => ListTile(
+      leading: SizedBox(width: 56, height: 56, child: leading),
+      title: Text(title),
+      subtitle: Text(subtitle, style: TextStyle(fontSize: 12, color: p.muted)),
+      onTap: () => Navigator.pop(context, value),
+    );
+    Widget thumb(String asset) => ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Image.asset(asset, fit: BoxFit.cover, cacheWidth: 160),
+    );
+    return SimpleDialog(
+      title: Text(tr('Kartenbild')),
+      children: [
+        option('file', Icon(Icons.image_outlined, size: 32, color: p.muted), tr('Eigenes Bild wählen …'), tr('Ein Bild von deinem Gerät')),
+        for (final pa in parchments) option(pa, thumb(pa.asset), pa.name, tr('Leer, zum Bestempeln')),
+        option('sample', thumb(parchments.first.asset), tr('Beispielkarte'), tr('Pergament mit Bergen, Wald, Burg und Küste')),
+      ],
+    );
+  }
+}
+
+/// Leiste der Kenney-Stempel im Stempel-Modus.
+class _StampStrip extends StatefulWidget {
+  const _StampStrip({required this.selected, required this.onPick});
+  final String? selected;
+  final ValueChanged<String> onPick;
+
+  @override
+  State<_StampStrip> createState() => _StampStripState();
+}
+
+class _StampStripState extends State<_StampStrip> {
+  final _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final selected = widget.selected;
+    final onPick = widget.onPick;
+    final list = [for (final g in stampGroups) ...mapStamps.where((s) => s.group == g)];
+    // Am PC: Mausrad scrollt die Leiste seitwärts, Ziehen mit der Maus geht auch.
+    return Listener(
+      onPointerSignal: (ev) {
+        if (ev is! PointerScrollEvent || !_scroll.hasClients) return;
+        final d = ev.scrollDelta.dx.abs() > ev.scrollDelta.dy.abs() ? ev.scrollDelta.dx : ev.scrollDelta.dy;
+        _scroll.jumpTo((_scroll.offset + d).clamp(0, _scroll.position.maxScrollExtent).toDouble());
+      },
+      child: ScrollConfiguration(
+        behavior: ScrollConfiguration.of(context).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
+        child: Scrollbar(
+          controller: _scroll,
+          thumbVisibility: true,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: SizedBox(
+              height: 60,
+              child: ListView.separated(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                itemCount: list.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (_, i) {
+                  final s = list[i];
+                  final on = s.id == selected;
+                  return Tooltip(
+                    message: s.name,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => onPick(s.id),
+                      child: Container(
+                        width: 56,
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          // Die Stempel sind dunkel gezeichnet: immer auf hellem Pergament-Ton zeigen.
+                          color: on ? const Color(0xFFF1E2C0) : const Color(0xFFF7EEDB),
+                          border: Border.all(color: on ? p.accent : p.line, width: on ? 2 : 1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Image.asset(s.asset, fit: BoxFit.contain),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

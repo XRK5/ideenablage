@@ -1097,15 +1097,25 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> setMapImage(WorldMap m, PlatformFile image) async {
+    await _setMapImage(m, image.name, (target) async {
+      if (image.path != null) {
+        await File(image.path!).copy(target.path);
+      } else {
+        await target.writeAsBytes(await image.readAsBytes());
+      }
+    });
+  }
+
+  /// Bild aus Bytes (z. B. eingebautes Pergament, ab 1.23.0).
+  Future<void> setMapImageBytes(WorldMap m, String fileName, List<int> bytes) =>
+      _setMapImage(m, fileName, (target) => target.writeAsBytes(bytes));
+
+  Future<void> _setMapImage(WorldMap m, String fileName, Future<void> Function(File target) write) async {
     final dir = Directory(p.join(root.path, 'maps', m.id));
     await dir.create(recursive: true);
-    final name = safeAttachmentName(image.name);
+    final name = safeAttachmentName(fileName);
     final target = File(p.join(dir.path, name));
-    if (image.path != null) {
-      await File(image.path!).copy(target.path);
-    } else {
-      await target.writeAsBytes(await image.readAsBytes());
-    }
+    await write(target);
     final old = m.image;
     m.image = name;
     if (old != null && old != name) {

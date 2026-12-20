@@ -392,6 +392,14 @@ extension EntryWorldbuilding on Entry {
 
   set typeId(String? id) => id == null || id.isEmpty ? extra.remove('typeId') : extra['typeId'] = id;
 
+  /// Symbol aus der eingebauten Bibliothek (ab 1.23.0), wird ohne Bild statt der Anfangsbuchstaben gezeigt.
+  String? get symbol {
+    final s = extra['symbol'];
+    return s is String && s.isNotEmpty ? s : null;
+  }
+
+  set symbol(String? id) => id == null || id.isEmpty ? extra.remove('symbol') : extra['symbol'] = id;
+
   /// Feldwerte: Text bzw. Zahl als String, Verweise als Liste von Ideen-IDs.
   Map<String, dynamic> get fieldValues {
     final f = extra['fields'];
@@ -567,7 +575,7 @@ String worldDateText(String raw, World? w) => WorldDate.parse(raw)?.format(w) ??
 
 /// Pin auf einer Karte. Position relativ zum Bild (0..1), damit sie bei jeder Bildgröße stimmt.
 class MapPin {
-  MapPin({required this.id, required this.x, required this.y, this.entryId, this.mapId, this.label = ''});
+  MapPin({required this.id, required this.x, required this.y, this.entryId, this.mapId, this.label = '', this.symbol});
   final String id;
   double x, y;
 
@@ -578,6 +586,9 @@ class MapPin {
   String? mapId;
   String label;
 
+  /// Symbol statt Bild/Nadel (ab 1.23.0), Name aus der Symbol-Bibliothek.
+  String? symbol;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'x': x,
@@ -585,6 +596,7 @@ class MapPin {
         if (entryId != null) 'entryId': entryId,
         if (mapId != null) 'mapId': mapId,
         if (label.isNotEmpty) 'label': label,
+        if (symbol != null) 'symbol': symbol,
       };
 
   static MapPin? fromJson(dynamic j) {
@@ -597,6 +609,30 @@ class MapPin {
       entryId: j['entryId'] as String?,
       mapId: j['mapId'] as String?,
       label: j['label'] as String? ?? '',
+      symbol: j['symbol'] is String ? j['symbol'] as String : null,
+    );
+  }
+}
+
+/// Gezeichneter Stempel auf einer Karte (ab 1.23.0): nur Verzierung, keine Idee.
+/// Position relativ zum Bild (0..1), Größe als Anteil der Bildbreite.
+class MapStamp {
+  MapStamp({required this.id, required this.asset, required this.x, required this.y, this.size = .08});
+  final String id;
+  String asset;
+  double x, y, size;
+
+  Map<String, dynamic> toJson() => {'id': id, 'asset': asset, 'x': x, 'y': y, 'size': size};
+
+  static MapStamp? fromJson(dynamic j) {
+    if (j is! Map || j['id'] is! String || j['asset'] is! String) return null;
+    double n(dynamic v, double d) => v is num ? v.toDouble() : d;
+    return MapStamp(
+      id: j['id'] as String,
+      asset: j['asset'] as String,
+      x: n(j['x'], .5).clamp(0, 1),
+      y: n(j['y'], .5).clamp(0, 1),
+      size: n(j['size'], .08).clamp(.01, .5),
     );
   }
 }
@@ -611,12 +647,14 @@ class WorldMap {
     DateTime? updatedAt,
     this.deleted = false,
     List<MapPin>? pins,
+    List<MapStamp>? stamps,
     Map<String, dynamic>? extra,
   })  : updatedAt = updatedAt ?? DateTime.now(),
         pins = pins ?? [],
+        stamps = stamps ?? [],
         extra = extra ?? {};
 
-  static const _known = {'id', 'name', 'worldId', 'image', 'order', 'updatedAt', 'deleted', 'pins'};
+  static const _known = {'id', 'name', 'worldId', 'image', 'order', 'updatedAt', 'deleted', 'pins', 'stamps'};
   final Map<String, dynamic> extra;
   final String id;
   String name;
@@ -628,6 +666,7 @@ class WorldMap {
   DateTime updatedAt;
   bool deleted;
   List<MapPin> pins;
+  List<MapStamp> stamps;
 
   Map<String, dynamic> toJson() => {
         ...extra,
@@ -639,6 +678,7 @@ class WorldMap {
         'updatedAt': updatedAt.toUtc().toIso8601String(),
         'deleted': deleted,
         'pins': [for (final p in pins) p.toJson()],
+        if (stamps.isNotEmpty) 'stamps': [for (final s in stamps) s.toJson()],
       };
 
   static WorldMap? fromJson(Map<String, dynamic> j) {
@@ -653,6 +693,7 @@ class WorldMap {
       updatedAt: DateTime.tryParse(j['updatedAt'] as String? ?? '')?.toLocal(),
       deleted: j['deleted'] as bool? ?? false,
       pins: [if (j['pins'] is List) for (final p in j['pins'] as List) ?MapPin.fromJson(p)],
+      stamps: [if (j['stamps'] is List) for (final s in j['stamps'] as List) ?MapStamp.fromJson(s)],
       extra: _unknown(j, _known),
     );
   }

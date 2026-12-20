@@ -3,6 +3,14 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## Nächste Version (Entwurf)
+
+**Landkarten und Symbole**
+- 247 Symbole von game-icons.net: als Symbol für Pins (Rechtsklick bzw. Pin antippen → „Symbol wählen …“) und für Ideen im Steckbrief. Ohne Bild zeigt die Idee ihr Symbol, z. B. auf der Pinnwand und der Karte.
+- Stempel-Modus auf Landkarten: 81 gezeichnete Kartenteile (Burgen, Berge, Wälder, Schiffe, Wege …) setzen, verschieben, größer/kleiner machen, löschen.
+- Neue Karte: eigenes Bild, leeres Pergament (3 Varianten) oder Beispielkarte.
+- Credits im Karten-Menü und in CREDITS.md.
+
 ## v1.22.0
 
 **Storyboard**

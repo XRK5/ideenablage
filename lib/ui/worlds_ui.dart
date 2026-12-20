@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
 import '../main.dart';
+import '../map_assets.dart';
 import '../models.dart';
 import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
 import 'entry_page.dart';
+import 'symbols_ui.dart';
 import 'theme.dart';
 
 /// Symbole, aus denen ein Typ wählen kann (Name → Icon).
@@ -111,12 +113,17 @@ class EntryAvatar extends StatelessWidget {
     );
   }
 
-  Widget _letters(Color color) => Container(
+  Widget _letters(Color color) {
+    final sym = symbolById(entry.symbol);
+    return Container(
         color: color,
         alignment: Alignment.center,
-        child: Text(initialsOf(entry.title),
+        child: sym != null
+            ? SymbolImage(symbol: sym, size: size * .7, color: const Color(0xFF141318))
+            : Text(initialsOf(entry.title),
             style: TextStyle(fontSize: size * .38, fontWeight: FontWeight.w700, color: const Color(0xFF141318))),
       );
+  }
 }
 
 /// Dialog: neue Welt anlegen oder vorhandene umbenennen/umfärben/löschen.
