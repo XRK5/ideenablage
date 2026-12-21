@@ -170,10 +170,17 @@ class SyncEngine {
   /// Zwischenspeicher, damit nicht jedes Mal alle Dateien neu gehasht werden: Pfad → [Größe, mtime, Hash].
   Map<String, List<dynamic>> _hashCache = {};
 
+  /// Inhalt der Zustandsdatei, wie er zuletzt gelesen oder geschrieben wurde: Ist der neue Stand
+  /// gleich, wird die Datei nicht neu geschrieben (spart bei jedem Abgleich ohne Änderung einen Schreibvorgang).
+  String? _savedState;
+
   Future<void> _loadState() async {
+    _savedState = null;
     if (!await stateFile.exists()) return;
     try {
-      final j = jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
+      final raw = await stateFile.readAsString();
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      _savedState = raw;
       _state = (j['synced'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as String));
       _stateFolder = j['folder'] as String?;
       _hashCache = (j['hashCache'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as List<dynamic>));
@@ -187,13 +194,18 @@ class SyncEngine {
   }
 
   Future<void> _saveState() async {
-    await stateFile.parent.create(recursive: true);
-    await stateFile.writeAsString(jsonEncode({
+    final raw = jsonEncode({
       'synced': _state,
       'hashCache': _hashCache,
       'mode': _mode,
       if (_stateFolder != null) 'folder': _stateFolder,
-    }));
+    });
+    if (raw == _savedState && await stateFile.exists()) return;
+    await stateFile.parent.create(recursive: true);
+    final tmp = File('${stateFile.path}.tmp');
+    await tmp.writeAsString(raw);
+    await tmp.rename(stateFile.path);
+    _savedState = raw;
   }
 
   Future<Map<String, _Local>> _listLocal() async {

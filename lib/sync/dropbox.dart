@@ -6,11 +6,15 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import 'remote_list_cache.dart';
 import 'sync_engine.dart';
 
 class DropboxException implements Exception {
-  DropboxException(this.message);
+  DropboxException(this.message, {this.status});
   final String message;
+
+  /// HTTP-Status der Antwort, falls bekannt.
+  final int? status;
   @override
   String toString() => message;
 }
@@ -72,10 +76,17 @@ class DropboxAuth {
 }
 
 class DropboxRemote implements Remote {
-  DropboxRemote({required this.appKey, required this.refreshToken, http.Client? client})
+  DropboxRemote({required this.appKey, required this.refreshToken, http.Client? client, this.listCacheFile})
       : _http = client ?? http.Client();
   final String appKey;
   final String refreshToken;
+
+  /// Wo die Dateiliste samt Cursor gemerkt wird (ohne: jedes Mal die ganze Liste holen).
+  final Future<File> Function()? listCacheFile;
+  RemoteListCache? _listCache;
+
+  /// Cursor der letzten Dateiliste (null ohne gemerkte Liste).
+  String? get listCursor => _listCache?.cursor;
   final http.Client _http;
   String? _access;
   DateTime _expires = DateTime(2000);
@@ -123,30 +134,39 @@ class DropboxRemote implements Remote {
       headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
       body: jsonEncode(args),
     ).timeout(answerTimeout);
-    if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}');
+    if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}', status: res.statusCode);
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   /// Belegter und gesamter Speicherplatz des Dropbox-Kontos (braucht die Berechtigung account_info.read).
   Future<SpaceUsage> spaceUsage() async => SpaceUsage.fromApi(await _rpc('users/get_space_usage', null));
 
+  /// Dateiliste der Dropbox. Mit gemerkter Liste werden nur die Änderungen seit dem letzten Mal
+  /// abgefragt; [fresh] holt trotzdem die ganze Liste (Knopf „Abgleichen“).
   @override
-  Future<List<RemoteFile>> listAll() async {
-    final out = <RemoteFile>[];
-    var j = await _rpc('files/list_folder', {'path': '', 'recursive': true, 'include_deleted': false});
-    while (true) {
-      for (final e in (j['entries'] as List).cast<Map<String, dynamic>>()) {
-        if (e['.tag'] != 'file') continue;
-        out.add(RemoteFile(
-          e['path_display'] as String,
-          e['content_hash'] as String,
-          DateTime.parse(e['server_modified'] as String).toLocal(),
-        ));
+  Future<List<RemoteFile>> listAll({bool fresh = false}) async {
+    final cacheFile = listCacheFile;
+    if (cacheFile == null) return RemoteListCache.fullListOnly((e, a) => _rpc(e, a));
+    final cache = _listCache ??= RemoteListCache(await cacheFile(), owner: _owner);
+    return cache.list((endpoint, args) async {
+      try {
+        return await _rpc(endpoint, args);
+      } on DropboxException catch (e) {
+        // 409 bei „continue“: Cursor abgelaufen oder ungültig.
+        if (endpoint == 'files/list_folder/continue' && e.status == 409) throw const ListCursorInvalid();
+        rethrow;
       }
-      if (j['has_more'] != true) break;
-      j = await _rpc('files/list_folder/continue', {'cursor': j['cursor']});
-    }
-    return out;
+    }, fresh: fresh);
+  }
+
+  /// Kurzer Fingerabdruck der Anmeldung (nicht der Zugang selbst).
+  String get _owner => sha1.convert(utf8.encode('$appKey|$refreshToken')).toString().substring(0, 16);
+
+  /// Gemerkte Dateiliste verwerfen.
+  Future<void> clearListCache() async {
+    final cacheFile = listCacheFile;
+    if (cacheFile == null) return;
+    await (_listCache ??= RemoteListCache(await cacheFile(), owner: _owner)).clear();
   }
 
   /// Verbindung schließen (wenn die Anmeldung wechselt).
