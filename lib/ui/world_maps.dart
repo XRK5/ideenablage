@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
@@ -176,19 +177,42 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   WorldMap? _map(AppStore store) {
     final maps = store.maps;
     if (maps.isEmpty) return null;
-    return store.map(_mapId) ?? maps.first;
+    final shown = store.map(_mapId);
+    if (shown != null) return shown;
+    // Sonst die Karte, die in dieser Welt zuletzt offen war (pro Gerät gemerkt).
+    final last = store.map(store.prefs.getString(_lastMapKey(store)));
+    if (last != null && maps.contains(last)) return last;
+    return maps.first;
+  }
+
+  static String _lastMapKey(AppStore store) => 'lastMap_${store.currentWorldId}';
+
+  /// Merkt sich die gezeigte Karte, damit sie beim nächsten Öffnen wieder kommt.
+  void _rememberMap(AppStore store, WorldMap map) {
+    final key = _lastMapKey(store);
+    if (store.prefs.getString(key) == map.id || !store.maps.contains(map)) return;
+    unawaited(store.prefs.setString(key, map.id));
   }
 
   void _loadSize(String path) {
     if (_sizes.containsKey(path)) return;
     _sizes[path] = Size.zero;
-    final stream = FileImage(File(path)).resolve(ImageConfiguration.empty);
-    late ImageStreamListener l;
-    l = ImageStreamListener((info, _) {
-      stream.removeListener(l);
-      if (mounted) setState(() => _sizes[path] = Size(info.image.width.toDouble(), info.image.height.toDouble()));
-    }, onError: (_, _) => stream.removeListener(l));
-    stream.addListener(l);
+    // Nur die Abmessungen aus dem Dateikopf lesen, ohne das ganze Bild zu entpacken.
+    () async {
+      ui.ImmutableBuffer? buffer;
+      ui.ImageDescriptor? desc;
+      try {
+        buffer = await ui.ImmutableBuffer.fromFilePath(path);
+        desc = await ui.ImageDescriptor.encoded(buffer);
+        final size = Size(desc.width.toDouble(), desc.height.toDouble());
+        if (mounted) setState(() => _sizes[path] = size);
+      } catch (_) {
+        // Bild nicht lesbar: bleibt leer.
+      } finally {
+        desc?.dispose();
+        buffer?.dispose();
+      }
+    }();
   }
 
   /// Karte so einpassen, dass sie ganz zu sehen ist.
@@ -352,7 +376,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     final old = store.mapImagePath(m);
     await store.setMapImage(m, picked.first);
     if (old != null) {
-      unawaited(FileImage(File(old)).evict());
+      unawaited(mapImageProvider(old).evict());
       _sizes.remove(old);
     }
     _sizes.remove(store.mapImagePath(m));
@@ -609,7 +633,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final map = _map(store);
-    if (map != null) _mapId = map.id;
+    if (map != null) {
+      _mapId = map.id;
+      _rememberMap(store, map);
+    }
     final maps = store.maps;
     final path = map == null ? null : store.mapImagePath(map);
     if (path != null) _loadSize(path);
@@ -873,7 +900,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                       width: img.width * zoom,
                       height: img.height * zoom,
                       child: IgnorePointer(
-                        child: Image.file(File(path), fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
+                        child: Image(image: mapImageProvider(path), fit: BoxFit.fill, filterQuality: FilterQuality.medium, gaplessPlayback: true),
                       ),
                     ),
                     if (_stamping && (_snapNew || (_stampSel?.snap ?? false)))
@@ -1365,3 +1392,12 @@ class _StampPanel extends StatelessWidget {
     );
   }
 }
+
+/// Größte Kantenlänge, mit der ein Kartenbild im Arbeitsspeicher gehalten wird. Größere Bilder werden
+/// beim Laden verkleinert (die Datei selbst bleibt unverändert, Pins behalten ihre Lage).
+const mapImageMaxSide = 4096;
+
+/// Bildquelle einer Landkarte: sehr große Bilder werden verkleinert geladen (spart viel Arbeitsspeicher,
+/// z. B. 8000 × 8000 Pixel: 64 statt 256 MB), kleinere unverändert.
+ImageProvider mapImageProvider(String path) => ResizeImage(FileImage(File(path)),
+    width: mapImageMaxSide, height: mapImageMaxSide, policy: ResizeImagePolicy.fit);

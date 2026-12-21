@@ -1,5 +1,5 @@
 /// Versionsnummer der App. Muss zu `version:` in pubspec.yaml passen (ein Test prüft das).
-const appVersion = '1.24.0';
+const appVersion = '1.25.0';
 
 /// Höchste Formatnummer des Datenordners, die diese App versteht (Datei `format.json`).
 /// Wird erhöht, wenn sich der Aufbau der Daten so ändert, dass ältere Versionen sie nicht mehr

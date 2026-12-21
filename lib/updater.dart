@@ -199,6 +199,36 @@ class Updater {
     }
   }
 
+  /// Beim Start: Reste früherer Updates löschen (Handy: heruntergeladene APK, Windows: Setup-Dateien
+  /// im Temp-Ordner). Sie werden nach der Installation nicht mehr gebraucht.
+  static Future<void> cleanupDownloads() async {
+    try {
+      if (Platform.isAndroid) {
+        final dir = Directory(p.join((await getTemporaryDirectory()).path, 'updates'));
+        if (!await dir.exists()) return;
+        await for (final f in dir.list()) {
+          // Eine neuere, noch nicht installierte Version bleibt (Installation abgebrochen).
+          final v = RegExp(r'^Ideenablage-(.+)\.apk$').firstMatch(p.basename(f.path))?.group(1);
+          if (v != null && isNewer(v, appVersion)) continue;
+          await f.delete(recursive: true);
+        }
+      } else if (Platform.isWindows) {
+        await for (final f in Directory.systemTemp.list()) {
+          final name = p.basename(f.path);
+          if (f is File && name.startsWith('Ideenablage-Setup-') && (name.endsWith('.exe') || name.endsWith('.exe.part'))) {
+            try {
+              await f.delete();
+            } catch (_) {
+              // Läuft das Setup noch (gerade erst neu gestartet): beim nächsten Start.
+            }
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('Update-Reste nicht gelöscht: $e');
+    }
+  }
+
   /// AppImage: neue Version laden, die laufende Datei ersetzen und neu starten.
   /// Vorher sollte alles gespeichert sein: die App beendet sich danach.
   static Future<void> installAppImage(UpdateInfo info, {void Function(double)? onProgress}) async {

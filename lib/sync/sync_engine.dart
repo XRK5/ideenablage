@@ -137,6 +137,7 @@ class SyncEngine {
     this.folderId,
     this.adoptLegacyFolder = false,
     this.downloadOnly = false,
+    this.parallel = 4,
   });
   final Directory root;
 
@@ -151,6 +152,9 @@ class SyncEngine {
   /// Nur herunterladen (Mini-Kalender): Dropbox wird nie verändert. Was hier neu oder geändert ist,
   /// bleibt liegen, bis die große App abgleicht.
   final bool downloadOnly;
+
+  /// So viele Dateien werden gleichzeitig abgeglichen.
+  final int parallel;
 
   /// Ordner, zu dem der gemerkte Stand gehört.
   String? _stateFolder;
@@ -170,10 +174,17 @@ class SyncEngine {
   /// Zwischenspeicher, damit nicht jedes Mal alle Dateien neu gehasht werden: Pfad → [Größe, mtime, Hash].
   Map<String, List<dynamic>> _hashCache = {};
 
+  /// Inhalt der Zustandsdatei, wie er zuletzt gelesen oder geschrieben wurde: Ist der neue Stand
+  /// gleich, wird die Datei nicht neu geschrieben (spart bei jedem Abgleich ohne Änderung einen Schreibvorgang).
+  String? _savedState;
+
   Future<void> _loadState() async {
+    _savedState = null;
     if (!await stateFile.exists()) return;
     try {
-      final j = jsonDecode(await stateFile.readAsString()) as Map<String, dynamic>;
+      final raw = await stateFile.readAsString();
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      _savedState = raw;
       _state = (j['synced'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as String));
       _stateFolder = j['folder'] as String?;
       _hashCache = (j['hashCache'] as Map<String, dynamic>? ?? {}).map((k, v) => MapEntry(k, v as List<dynamic>));
@@ -187,13 +198,18 @@ class SyncEngine {
   }
 
   Future<void> _saveState() async {
-    await stateFile.parent.create(recursive: true);
-    await stateFile.writeAsString(jsonEncode({
+    final raw = jsonEncode({
       'synced': _state,
       'hashCache': _hashCache,
       'mode': _mode,
       if (_stateFolder != null) 'folder': _stateFolder,
-    }));
+    });
+    if (raw == _savedState && await stateFile.exists()) return;
+    await stateFile.parent.create(recursive: true);
+    final tmp = File('${stateFile.path}.tmp');
+    await tmp.writeAsString(raw);
+    await tmp.rename(stateFile.path);
+    _savedState = raw;
   }
 
   Future<Map<String, _Local>> _listLocal() async {
@@ -283,23 +299,37 @@ class SyncEngine {
     final keys = {...local.keys, ...remoteMap.keys, ..._skip.keys};
     result.failed.addAll(_skip.values);
     try {
-      for (final key in keys) {
-        if (_skip.containsKey(key)) continue;
-        try {
-          await _syncOne(key, local[key], remoteMap[key], result);
-        } on SocketException {
-          rethrow;
-        } on TimeoutException {
-          // Dropbox antwortet nicht: abbrechen statt bei jeder weiteren Datei erneut zu warten.
-          rethrow;
-        } on FatalSyncException {
-          rethrow;
-        } catch (e) {
-          // Eine Problemdatei (z. B. von Dropbox abgelehnt) hält nicht den ganzen Abgleich auf.
-          final name = local[key]?.rel ?? remoteMap[key]?.path.substring(1) ?? key;
-          result.failed.add('$name (${_short(e)})');
+      // Mehrere Dateien gleichzeitig übertragen ([parallel]): Bei vielen kleinen Dateien (z. B. 200
+      // importierte Termine) wartet sonst jede einzeln auf ihre Antwort.
+      final queue = [for (final key in keys) if (!_skip.containsKey(key)) key];
+      var next = 0;
+      Object? abort;
+      StackTrace? abortTrace;
+      Future<void> worker() async {
+        while (abort == null && next < queue.length) {
+          final key = queue[next++];
+          try {
+            await _syncOne(key, local[key], remoteMap[key], result);
+          } on SocketException catch (e, s) {
+            abort ??= e;
+            abortTrace ??= s;
+          } on TimeoutException catch (e, s) {
+            // Dropbox antwortet nicht: abbrechen statt bei jeder weiteren Datei erneut zu warten.
+            abort ??= e;
+            abortTrace ??= s;
+          } on FatalSyncException catch (e, s) {
+            abort ??= e;
+            abortTrace ??= s;
+          } catch (e) {
+            // Eine Problemdatei (z. B. von Dropbox abgelehnt) hält nicht den ganzen Abgleich auf.
+            final name = local[key]?.rel ?? remoteMap[key]?.path.substring(1) ?? key;
+            result.failed.add('$name (${_short(e)})');
+          }
         }
       }
+
+      await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+      if (abort != null) Error.throwWithStackTrace(abort!, abortTrace!);
     } catch (_) {
       // Was bis hierher geklappt hat, bleibt gemerkt.
       await _saveState();

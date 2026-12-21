@@ -459,6 +459,18 @@ class AppStore extends ChangeNotifier {
   /// (vorher flackerte der Mini-Kalender beim Aktualisieren).
   Future<void> reload() async {
     loadCount++;
+    final seen = _jsonSeen = <String>{};
+    try {
+      await _reload();
+    } finally {
+      if (identical(_jsonSeen, seen)) {
+        _jsonCache.removeWhere((k, _) => !seen.contains(k));
+        _jsonSeen = null;
+      }
+    }
+  }
+
+  Future<void> _reload() async {
     final categories = <String, IdeaCategory>{};
     final entries = <String, Entry>{};
     final events = <String, CalEvent>{};
@@ -580,17 +592,38 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// Zuletzt gelesene JSON-Dateien: Pfad → (Größe, Änderungszeit, Inhalt). Beim Neu-Einlesen (z. B. nach
+  /// einem Abgleich) werden nur Dateien wirklich gelesen, die sich seitdem geändert haben.
+  final Map<String, (int, int, Map<String, dynamic>)> _jsonCache = {};
+
+  /// Pfade, die beim laufenden [reload] gelesen wurden (danach fliegt der Rest aus [_jsonCache]).
+  Set<String>? _jsonSeen;
+
   Future<T?> _readJson<T>(FileSystemEntity f, T Function(Map<String, dynamic>) parse) async {
-    if (f is! File || !f.path.endsWith('.json') || !await f.exists()) return null;
+    if (f is! File || !f.path.endsWith('.json')) return null;
     try {
-      return parse(jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+      final stat = await f.stat();
+      if (stat.type != FileSystemEntityType.file) return null;
+      _jsonSeen?.add(f.path);
+      final size = stat.size, mtime = stat.modified.microsecondsSinceEpoch;
+      final hit = _jsonCache[f.path];
+      Map<String, dynamic> json;
+      if (hit != null && hit.$1 == size && hit.$2 == mtime) {
+        json = deepCopyJson(hit.$3);
+      } else {
+        json = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        _jsonCache[f.path] = (size, mtime, deepCopyJson(json));
+      }
+      return parse(json);
     } catch (e) {
+      _jsonCache.remove(f.path);
       debugPrint('Kann ${f.path} nicht lesen: $e');
       return null;
     }
   }
 
   Future<void> _writeJson(String path, Map<String, dynamic> json) async {
+    _jsonCache.remove(path);
     final f = File(path);
     await f.parent.create(recursive: true);
     final tmp = File('$path.tmp');
@@ -1481,12 +1514,51 @@ class AppStore extends ChangeNotifier {
   /// Übernimmt Termine aus einer .ics-Datei als eigene Termine (werden abgeglichen, können erinnern).
   /// Schon früher importierte (gleiche Kennung) werden nur aktualisiert, nicht doppelt angelegt;
   /// Haken und Verknüpfungen bleiben dabei erhalten. Gibt (neu, aktualisiert) zurück.
-  Future<(int, int)> importIcsEvents(List<IcsEvent> list, {int? reminderMinutes}) async {
+  /// Name der .ics-Datei, aus der ein Termin stammt (für die Liste „Importierte Kalenderdateien“).
+  static const icsFileField = 'icsFile';
+
+  /// Importierte .ics-Dateien: Dateiname → Zahl der Termine (null = früher importiert, ohne Namen).
+  Map<String?, int> get icsImports {
+    final out = <String?, int>{};
+    for (final ev in _events.values) {
+      if (ev.deleted || ev.extra[icsKeyField] is! String) continue;
+      final name = ev.extra[icsFileField];
+      final key = name is String && name.isNotEmpty ? name : null;
+      out[key] = (out[key] ?? 0) + 1;
+    }
+    return out;
+  }
+
+  /// Löscht alle Termine, die aus der .ics-Datei [file] importiert wurden ([file] null: die früher
+  /// importierten ohne Dateinamen). Gibt die Zahl zurück.
+  Future<int> deleteIcsImport(String? file) async {
+    var n = 0;
+    final now = DateTime.now();
+    for (final ev in _events.values.toList()) {
+      if (ev.deleted || ev.extra[icsKeyField] is! String) continue;
+      final name = ev.extra[icsFileField];
+      final key = name is String && name.isNotEmpty ? name : null;
+      if (key != file) continue;
+      ev
+        ..deleted = true
+        ..entryIds = []
+        ..updatedAt = now;
+      await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
+      n++;
+    }
+    if (n > 0) {
+      _changed();
+      notifyListeners();
+    }
+    return n;
+  }
+
+  Future<(int, int)> importIcsEvents(List<IcsEvent> list, {int? reminderMinutes, String? fileName}) async {
     final byKey = <String, CalEvent>{
       for (final ev in _events.values)
         if (!ev.deleted && ev.extra[icsKeyField] is String) ev.extra[icsKeyField] as String: ev,
     };
-    var added = 0, updated = 0;
+    var added = 0, updated = 0, renamed = 0;
     for (final x in list) {
       // Ganztägig: In iCal ist das Ende der Tag danach, hier der letzte Tag selbst.
       DateTime? end = x.end;
@@ -1498,8 +1570,16 @@ class AppStore extends ChangeNotifier {
       }
       final have = byKey[x.key];
       if (have != null) {
-        if (have.title == x.title && have.start == x.start && have.end == end && have.allDay == x.allDay &&
-            have.location == x.location) {
+        final sameFile = fileName == null || have.extra[icsFileField] == fileName;
+        final sameContent = have.title == x.title && have.start == x.start && have.end == end &&
+            have.allDay == x.allDay && have.location == x.location;
+        if (sameContent && sameFile) continue;
+        if (fileName != null) have.extra[icsFileField] = fileName;
+        if (sameContent) {
+          // Nur der Dateiname kommt dazu (früher importiert): kein „aktualisiert“.
+          have.updatedAt = DateTime.now();
+          await _writeJson(p.join(root.path, 'events', '${have.id}.json'), have.toJson());
+          renamed++;
           continue;
         }
         have
@@ -1522,14 +1602,14 @@ class AppStore extends ChangeNotifier {
         location: x.location,
         note: x.description,
         reminderMinutes: reminderMinutes,
-        extra: {icsKeyField: x.key},
+        extra: {icsKeyField: x.key, icsFileField: ?fileName},
       );
       _events[ev.id] = ev;
       byKey[x.key] = ev;
       await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
       added++;
     }
-    if (added + updated > 0) {
+    if (added + updated + renamed > 0) {
       _changed();
       notifyListeners();
     }
@@ -2143,6 +2223,23 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// ETag/Last-Modified der letzten Antwort eines Kalender-Abos.
+  Future<Map<String, String>> _readFeedMeta(File meta) async {
+    try {
+      if (!await meta.exists()) return const {};
+      return (jsonDecode(await meta.readAsString()) as Map<String, dynamic>).map((k, v) => MapEntry(k, v as String));
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// Nur das Datum der Datei auffrischen (zeigt der anderen App: gerade erst geladen).
+  Future<void> _touch(File f) async {
+    try {
+      await f.setLastModified(DateTime.now());
+    } catch (_) {}
+  }
+
   List<ExternalEvent> _parseFeed(IcsFeed f, String raw) {
     final now = DateTime.now();
     return parseIcs(raw, from: DateTime(now.year - 1), to: DateTime(now.year + 2))
@@ -2189,11 +2286,42 @@ class AppStore extends ChangeNotifier {
     for (final f in feeds) {
       final url = f.url.trim().replaceFirst(RegExp(r'^webcal://', caseSensitive: false), 'https://');
       try {
-        final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+        final file = File(_cacheFile(f));
+        final meta = File('${file.path}.meta');
+        final had = await file.exists();
+        // Der Server darf mit „nicht geändert“ (304) antworten, dann wird nichts übertragen.
+        final validators = had ? await _readFeedMeta(meta) : const <String, String>{};
+        final res = await http.get(Uri.parse(url), headers: {
+          if (validators['etag'] != null) 'If-None-Match': validators['etag']!,
+          if (validators['lastModified'] != null) 'If-Modified-Since': validators['lastModified']!,
+        }).timeout(const Duration(seconds: 20));
+        if (res.statusCode == 304 && had) {
+          await _touch(file);
+          list.addAll(_parseFeed(f, await file.readAsString()));
+          continue;
+        }
         if (res.statusCode != 200) throw 'HTTP ${res.statusCode}';
         final body = utf8.decode(res.bodyBytes, allowMalformed: true);
         if (!body.contains('BEGIN:VCALENDAR')) throw tr('kein iCal-Kalender');
-        await File(_cacheFile(f)).writeAsString(body);
+        // Nur schreiben, wenn sich der Kalender wirklich geändert hat (der Zeitstempel DTSTAMP ändert
+        // sich bei manchen Anbietern bei jedem Abruf und zählt nicht).
+        final old = had ? await file.readAsString() : null;
+        if (old != null && icsContentEqual(old, body)) {
+          await _touch(file);
+        } else {
+          await file.writeAsString(body);
+        }
+        final next = {
+          if (res.headers['etag'] != null) 'etag': res.headers['etag']!,
+          if (res.headers['last-modified'] != null) 'lastModified': res.headers['last-modified']!,
+        };
+        if (!mapEquals(next, validators)) {
+          if (next.isEmpty) {
+            if (await meta.exists()) await meta.delete();
+          } else {
+            await meta.writeAsString(jsonEncode(next));
+          }
+        }
         list.addAll(_parseFeed(f, body));
       } catch (e) {
         feedError = tr('„{0}“ konnte nicht geladen werden ({e}).', {'0': f.name, 'e': e});
@@ -2207,7 +2335,10 @@ class AppStore extends ChangeNotifier {
     try {
       final keep = {for (final f in feeds) p.basename(_cacheFile(f))};
       await for (final f in cacheDir.list()) {
-        if (f is File && f.path.endsWith('.ics') && !keep.contains(p.basename(f.path))) await f.delete();
+        if (f is! File) continue;
+        final name = p.basename(f.path);
+        final base = name.endsWith('.ics.meta') ? name.substring(0, name.length - 5) : name;
+        if (base.endsWith('.ics') && !keep.contains(base)) await f.delete();
       }
     } catch (_) {}
     refreshing = false;
@@ -2376,4 +2507,22 @@ class DoneItem {
   final Entry? entry;
   final CalEvent? event;
   final ExternalDone? external;
+}
+
+/// Tiefe Kopie eines JSON-Werts (Maps und Listen werden neu angelegt), damit Änderungen an geladenen
+/// Daten nie den Zwischenspeicher verändern.
+Map<String, dynamic> deepCopyJson(Map<String, dynamic> m) => _copyJson(m) as Map<String, dynamic>;
+
+Object? _copyJson(Object? v) {
+  if (v is Map) return <String, dynamic>{for (final e in v.entries) e.key as String: _copyJson(e.value)};
+  if (v is List) return <dynamic>[for (final x in v) _copyJson(x)];
+  return v;
+}
+
+/// Gleicher Kalenderinhalt? Zeilen mit DTSTAMP (Zeitpunkt des Abrufs) und Zeilenenden zählen nicht.
+bool icsContentEqual(String a, String b) {
+  if (a == b) return true;
+  Iterable<String> norm(String s) =>
+      const LineSplitter().convert(s).where((l) => !l.startsWith('DTSTAMP'));
+  return listEquals(norm(a).toList(), norm(b).toList());
 }

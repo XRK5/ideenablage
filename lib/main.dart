@@ -16,6 +16,7 @@ import 'notifications.dart';
 import 'store.dart';
 import 'sync/process_locks.dart';
 import 'today_widget.dart';
+import 'updater.dart';
 import 'ui/alarm_view.dart';
 import 'ui/mini_calendar.dart';
 import 'ui/missing_folder_page.dart';
@@ -103,6 +104,7 @@ Future<void> main(List<String> args) async {
   // AppImage: Startmenü-Eintrag; AppImage, Windows und Android: nach neuer Version fragen.
   unawaited(LinuxDesktop.integrateAppImage());
   unawaited(startupUpdateCheck());
+  unawaited(Updater.cleanupDownloads());
 }
 
 final navigatorKey = GlobalKey<NavigatorState>();

@@ -1044,5 +1044,12 @@
   "Werkzeuge einklappen": "Hide tools",
   "Rückgängig": "Undo",
   "Duplizieren": "Duplicate",
-  "Auswahl aufheben": "Clear selection"
+  "Auswahl aufheben": "Clear selection",
+  "Früher importiert (ohne Dateinamen)": "Imported earlier (no file name)",
+  "1 Termin": "1 event",
+  "{n} Termine": "{n} events",
+  "Importierte Termine löschen": "Delete imported events",
+  "Importierte Termine löschen?": "Delete imported events?",
+  "Alle {n} Termine aus „{0}“ werden gelöscht, auf allen Geräten.": "All {n} events from “{0}” will be deleted on all devices.",
+  "{n} Termine gelöscht.": "{n} events deleted."
 }

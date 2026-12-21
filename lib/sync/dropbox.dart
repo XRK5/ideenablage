@@ -6,11 +6,15 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import 'remote_list_cache.dart';
 import 'sync_engine.dart';
 
 class DropboxException implements Exception {
-  DropboxException(this.message);
+  DropboxException(this.message, {this.status});
   final String message;
+
+  /// HTTP-Status der Antwort, falls bekannt.
+  final int? status;
   @override
   String toString() => message;
 }
@@ -72,10 +76,17 @@ class DropboxAuth {
 }
 
 class DropboxRemote implements Remote {
-  DropboxRemote({required this.appKey, required this.refreshToken, http.Client? client})
+  DropboxRemote({required this.appKey, required this.refreshToken, http.Client? client, this.listCacheFile})
       : _http = client ?? http.Client();
   final String appKey;
   final String refreshToken;
+
+  /// Wo die Dateiliste samt Cursor gemerkt wird (ohne: jedes Mal die ganze Liste holen).
+  final Future<File> Function()? listCacheFile;
+  RemoteListCache? _listCache;
+
+  /// Cursor der letzten Dateiliste (null ohne gemerkte Liste).
+  String? get listCursor => _listCache?.cursor;
   final http.Client _http;
   String? _access;
   DateTime _expires = DateTime(2000);
@@ -117,49 +128,84 @@ class DropboxRemote implements Remote {
     return b.toString();
   }
 
-  Future<Map<String, dynamic>> _rpc(String endpoint, Map<String, dynamic>? args) async {
+  Future<Map<String, dynamic>> _rpc(String endpoint, Map<String, dynamic>? args) => _retry(() => _rpcOnce(endpoint, args));
+
+  Future<Map<String, dynamic>> _rpcOnce(String endpoint, Map<String, dynamic>? args) async {
     final res = await _http.post(
       Uri.parse('https://api.dropboxapi.com/2/$endpoint'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
       body: jsonEncode(args),
     ).timeout(answerTimeout);
-    if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}');
+    if (res.statusCode != 200) throw DropboxException('Dropbox-Fehler ($endpoint): ${res.statusCode} ${res.body}', status: res.statusCode);
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
 
   /// Belegter und gesamter Speicherplatz des Dropbox-Kontos (braucht die Berechtigung account_info.read).
   Future<SpaceUsage> spaceUsage() async => SpaceUsage.fromApi(await _rpc('users/get_space_usage', null));
 
+  /// Dateiliste der Dropbox. Mit gemerkter Liste werden nur die Änderungen seit dem letzten Mal
+  /// abgefragt; [fresh] holt trotzdem die ganze Liste (Knopf „Abgleichen“).
   @override
-  Future<List<RemoteFile>> listAll() async {
-    final out = <RemoteFile>[];
-    var j = await _rpc('files/list_folder', {'path': '', 'recursive': true, 'include_deleted': false});
-    while (true) {
-      for (final e in (j['entries'] as List).cast<Map<String, dynamic>>()) {
-        if (e['.tag'] != 'file') continue;
-        out.add(RemoteFile(
-          e['path_display'] as String,
-          e['content_hash'] as String,
-          DateTime.parse(e['server_modified'] as String).toLocal(),
-        ));
+  Future<List<RemoteFile>> listAll({bool fresh = false}) async {
+    final cacheFile = listCacheFile;
+    if (cacheFile == null) return RemoteListCache.fullListOnly((e, a) => _rpc(e, a));
+    final cache = _listCache ??= RemoteListCache(await cacheFile(), owner: _owner);
+    return cache.list((endpoint, args) async {
+      try {
+        return await _rpc(endpoint, args);
+      } on DropboxException catch (e) {
+        // 409 bei „continue“: Cursor abgelaufen oder ungültig.
+        if (endpoint == 'files/list_folder/continue' && e.status == 409) throw const ListCursorInvalid();
+        rethrow;
       }
-      if (j['has_more'] != true) break;
-      j = await _rpc('files/list_folder/continue', {'cursor': j['cursor']});
+    }, fresh: fresh);
+  }
+
+  /// Kurzer Fingerabdruck der Anmeldung (nicht der Zugang selbst).
+  String get _owner => sha1.convert(utf8.encode('$appKey|$refreshToken')).toString().substring(0, 16);
+
+  /// Gemerkte Dateiliste verwerfen.
+  Future<void> clearListCache() async {
+    final cacheFile = listCacheFile;
+    if (cacheFile == null) return;
+    await (_listCache ??= RemoteListCache(await cacheFile(), owner: _owner)).clear();
+  }
+
+  @override
+  Future<void> downloadTo(String path, File target) => _retry(() => _downloadToOnce(path, target));
+
+  @override
+  Future<List<int>> download(String path) => _retry(() => _downloadOnce(path));
+
+  @override
+  Future<String> upload(String path, File file) => _retry(() => _uploadOnce(path, file));
+
+  @override
+  Future<void> delete(String path) => _retry(() => _deleteOnce(path));
+
+  /// Dropbox bremst bei vielen gleichzeitigen Anfragen (429 „zu viele Schreibvorgänge“) oder ist kurz
+  /// überlastet (503): dann kurz warten und noch einmal versuchen.
+  static Future<T> _retry<T>(Future<T> Function() f) async {
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await f();
+      } on DropboxException catch (e) {
+        if (attempt >= 4 || (e.status != 429 && e.status != 503)) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 500 * (1 << attempt) + Random().nextInt(400)));
+      }
     }
-    return out;
   }
 
   /// Verbindung schließen (wenn die Anmeldung wechselt).
   void close() => _http.close();
 
-  @override
-  Future<void> downloadTo(String path, File target) async {
+  Future<void> _downloadToOnce(String path, File target) async {
     final req = http.Request('POST', Uri.parse('https://content.dropboxapi.com/2/files/download'))
       ..headers.addAll({'Authorization': 'Bearer ${await _token()}', 'Dropbox-API-Arg': _headerJson({'path': path})});
     final res = await _http.send(req).timeout(answerTimeout);
     if (res.statusCode != 200) {
       await res.stream.drain<void>();
-      throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}');
+      throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}', status: res.statusCode);
     }
     final sink = target.openWrite();
     try {
@@ -171,13 +217,12 @@ class DropboxRemote implements Remote {
     }
   }
 
-  @override
-  Future<List<int>> download(String path) async {
+  Future<List<int>> _downloadOnce(String path) async {
     final res = await _http.post(
       Uri.parse('https://content.dropboxapi.com/2/files/download'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Dropbox-API-Arg': _headerJson({'path': path})},
     ).timeout(const Duration(minutes: 2));
-    if (res.statusCode != 200) throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}');
+    if (res.statusCode != 200) throw DropboxException('Download fehlgeschlagen ($path): ${res.statusCode}', status: res.statusCode);
     return res.bodyBytes;
   }
 
@@ -185,8 +230,7 @@ class DropboxRemote implements Remote {
   static const _single = 64 * 1024 * 1024;
   static const _chunk = 32 * 1024 * 1024;
 
-  @override
-  Future<String> upload(String path, File file) async {
+  Future<String> _uploadOnce(String path, File file) async {
     final size = await file.length();
     if (size <= _single) {
       final req = http.StreamedRequest('POST', Uri.parse('https://content.dropboxapi.com/2/files/upload'))
@@ -201,7 +245,7 @@ class DropboxRemote implements Remote {
       await req.sink.addStream(file.openRead()).timeout(limit);
       await req.sink.close();
       final res = await http.Response.fromStream(await sending.timeout(limit)).timeout(answerTimeout);
-      if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen ($path): ${res.statusCode} ${res.body}');
+      if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen ($path): ${res.statusCode} ${res.body}', status: res.statusCode);
       return (jsonDecode(res.body) as Map<String, dynamic>)['content_hash'] as String;
     }
     // Große Datei (z. B. Video): in Stücken hochladen.
@@ -252,12 +296,11 @@ class DropboxRemote implements Remote {
       },
       body: body,
     ).timeout(_transferTimeout(body.length));
-    if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen: ${res.statusCode} ${res.body}');
+    if (res.statusCode != 200) throw DropboxException('Upload fehlgeschlagen: ${res.statusCode} ${res.body}', status: res.statusCode);
     return res.body.isEmpty || res.body == 'null' ? const {} : jsonDecode(res.body) as Map<String, dynamic>;
   }
 
-  @override
-  Future<void> delete(String path) async {
+  Future<void> _deleteOnce(String path) async {
     final res = await _http.post(
       Uri.parse('https://api.dropboxapi.com/2/files/delete_v2'),
       headers: {'Authorization': 'Bearer ${await _token()}', 'Content-Type': 'application/json'},
@@ -265,7 +308,7 @@ class DropboxRemote implements Remote {
     ).timeout(answerTimeout);
     // 409 = schon weg, das ist in Ordnung
     if (res.statusCode != 200 && res.statusCode != 409) {
-      throw DropboxException('Löschen fehlgeschlagen ($path): ${res.statusCode}');
+      throw DropboxException('Löschen fehlgeschlagen ($path): ${res.statusCode}', status: res.statusCode);
     }
   }
 }

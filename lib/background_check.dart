@@ -11,6 +11,8 @@ import 'package:workmanager/workmanager.dart';
 import 'i18n.dart';
 import 'notifications.dart';
 import 'store.dart';
+import 'sync/dropbox.dart';
+import 'sync/sync_service.dart';
 
 /// Handy (Android): Prüfung im Hintergrund, auch wenn die App zu ist.
 ///
@@ -19,6 +21,10 @@ import 'store.dart';
 /// keine Benachrichtigung für einen Termin, der auf einem anderen Gerät schon abgehakt wurde.
 ///
 /// Läuft die App gerade (oder war sie vor Kurzem offen), tut die Prüfung nichts: Dann gleicht die App selbst ab.
+///
+/// Sparsam: Zuerst wird nur kurz bei Dropbox nachgefragt, ob sich seit dem letzten Abgleich etwas
+/// geändert hat (eine winzige Antwort). Nur dann, oder spätestens alle [_fullEvery] (damit die
+/// Erinnerungen weiter vorausgeplant werden), werden die Daten eingelesen.
 class BackgroundCheck {
   BackgroundCheck._();
 
@@ -34,6 +40,12 @@ class BackgroundCheck {
   static const _changedKey = 'backgroundCheckChanged';
 
   static const _quiet = Duration(minutes: 10);
+
+  /// Zuletzt komplett geprüft (ms): Daten eingelesen und Erinnerungen neu geplant.
+  static const _fullAtKey = 'backgroundCheckFullAt';
+
+  /// Ohne Änderungen in Dropbox wird höchstens so oft alles eingelesen.
+  static const _fullEvery = Duration(hours: 6);
 
   static bool get supported => !kIsWeb && Platform.isAndroid;
 
@@ -86,6 +98,8 @@ class BackgroundCheck {
     final now = DateTime.now().millisecondsSinceEpoch;
     final active = prefs.getInt(_activeKey) ?? 0;
     if (now - active < _quiet.inMilliseconds) return true;
+    final fullAt = prefs.getInt(_fullAtKey) ?? 0;
+    if (now - fullAt < _fullEvery.inMilliseconds && now >= fullAt && !await _dropboxChanged(prefs)) return true;
     await prefs.setInt(_runningKey, now);
     try {
       await I18n.load(prefs.getString('language'));
@@ -101,6 +115,7 @@ class BackgroundCheck {
       }
       final reminders = Reminders(store);
       await reminders.initBackground();
+      await prefs.setInt(_fullAtKey, now);
       return true;
     } catch (e) {
       debugPrint('Hintergrundprüfung fehlgeschlagen: $e');
@@ -108,6 +123,25 @@ class BackgroundCheck {
     } finally {
       await prefs.setInt(_runningKey, 0);
     }
+  }
+}
+
+/// Gibt es in Dropbox etwas Neues seit dem letzten vollständigen Abgleich? Fragt nur die Änderungen ab.
+/// Im Zweifel (Fehler, nicht verbunden mit ausstehendem Abgleich) true, dann prüft die volle Runde.
+Future<bool> _dropboxChanged(SharedPreferences prefs) async {
+  final appKey = prefs.getString('dropboxAppKey') ?? '';
+  final token = prefs.getString('dropboxRefreshToken');
+  if (appKey.isEmpty || token == null || !(prefs.getBool('dropboxAutoSync') ?? true)) return false;
+  final synced = prefs.getString(SyncService.syncedCursorKey);
+  if (synced == null) return true;
+  final remote = DropboxRemote(appKey: appKey, refreshToken: token, listCacheFile: SyncService.listCacheFile);
+  try {
+    await remote.listAll();
+    return remote.listCursor != synced;
+  } catch (_) {
+    return true;
+  } finally {
+    remote.close();
   }
 }
 

@@ -3,6 +3,21 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## v1.25.0
+
+**Sparsamer im Hintergrund** (gleiche Funktionen, weniger Netz, Akku und Schreibzugriffe)
+- Dropbox: Die App fragt nur noch nach Änderungen statt jedes Mal die ganze Dateiliste zu holen. Der Knopf „Abgleichen“ holt zur Sicherheit weiter die ganze Liste, sonst einmal am Tag.
+- Mehrere Dateien werden gleichzeitig hoch- und heruntergeladen: Große Importe und der erste Abgleich auf einem neuen Gerät gehen deutlich schneller.
+- Handy-Hintergrundprüfung: liest die Daten nur noch ein, wenn sich in Dropbox etwas geändert hat (sonst höchstens alle 6 Stunden, damit Erinnerungen vorausgeplant bleiben).
+- Nach einem Abgleich werden nur geänderte Dateien neu gelesen.
+- Abgleich-Merkdatei und abonnierte Kalender werden nur noch geschrieben, wenn sich etwas geändert hat; Kalender-Server dürfen „nicht geändert“ melden.
+- Reste von Updates werden gelöscht (Handy: alte APK, Windows: Setup-Dateien im Temp-Ordner).
+- Sehr große Landkarten-Bilder werden verkleinert im Arbeitsspeicher gehalten (Datei und Pins bleiben unverändert).
+
+**Kleine Wünsche**
+- Landkarten: Die zuletzt geöffnete Karte wird beim nächsten Öffnen wieder gezeigt (pro Welt).
+- Importierte .ics-Dateien stehen in den Einstellungen unter „Abonnierte Kalender“ mit (x): Damit lassen sich alle Termine einer Datei auf einmal löschen. Früher importierte Dateien stehen dort als „Früher importiert“; einmal neu importieren, dann erscheint ihr Name.
+
 ## v1.24.0
 
 **Karten-Editor**

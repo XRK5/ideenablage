@@ -58,7 +58,7 @@ class SyncService extends ChangeNotifier {
     final r = _remote;
     if (r != null && r.appKey == appKey && r.refreshToken == _refreshToken) return r;
     r?.close();
-    return _remote = DropboxRemote(appKey: appKey, refreshToken: _refreshToken!);
+    return _remote = DropboxRemote(appKey: appKey, refreshToken: _refreshToken!, listCacheFile: listCacheFile);
   }
 
   /// Fragt den freien Dropbox-Speicher ab. Fehler stören den Abgleich nicht.
@@ -119,12 +119,25 @@ class SyncService extends ChangeNotifier {
     await store.prefs.remove('dropboxSpaceUsed');
     await store.prefs.remove('dropboxSpaceAllocated');
     spaceError = null;
+    await store.prefs.remove(syncedCursorKey);
     final state = await _stateFile();
     if (await state.exists()) await state.delete();
+    try {
+      final list = await listCacheFile();
+      if (await list.exists()) await list.delete();
+    } catch (_) {}
     await _dropKey();
     needsPassword = false;
     notifyListeners();
   }
+
+  /// Gemerkte Dropbox-Dateiliste (damit nur Änderungen abgefragt werden).
+  static Future<File> listCacheFile() async =>
+      File(p.join((await getApplicationSupportDirectory()).path, 'dropbox_liste.json'));
+
+  /// Cursor der Dropbox-Liste beim letzten vollständigen Abgleich (für die Hintergrundprüfung:
+  /// Ist der Cursor noch derselbe, hat sich in Dropbox nichts geändert).
+  static const syncedCursorKey = 'dropboxSyncedCursor';
 
   Future<File> _stateFile() async =>
       File(p.join((await getApplicationSupportDirectory()).path, 'sync_state.json'));
@@ -267,7 +280,8 @@ class SyncService extends ChangeNotifier {
     SyncEngine? engine;
     try {
       final remote = _remoteFor();
-      final list = await remote.listAll();
+      // Knopf „Abgleichen“: zur Sicherheit die ganze Liste holen, sonst nur die Änderungen.
+      final list = await remote.listAll(fresh: reloadAlways);
       if (!await _checkKey(remote, list)) {
         lastError = tr('Die Dropbox-Daten sind verschlüsselt. Bitte Passwort eingeben (Einstellungen).');
         hardError = true;
@@ -288,6 +302,12 @@ class SyncService extends ChangeNotifier {
       done = result;
       lastResult = result.toString();
       await store.prefs.setInt('dropboxLastSync', DateTime.now().millisecondsSinceEpoch);
+      final cursor = remote.listCursor;
+      if (result.failed.isEmpty && cursor != null) {
+        await store.prefs.setString(syncedCursorKey, cursor);
+      } else {
+        await store.prefs.remove(syncedCursorKey);
+      }
       // Nur neu einlesen, wenn sich hier etwas geändert hat (reines Hochladen ändert nichts auf dem Gerät).
       // Steht von einem abgebrochenen Abgleich noch Heruntergeladenes aus, jetzt nachholen.
       if (result.downloaded + result.deletedLocal > 0 || _reloadOwed || reloadAlways) {
