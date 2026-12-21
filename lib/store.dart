@@ -1514,12 +1514,51 @@ class AppStore extends ChangeNotifier {
   /// Übernimmt Termine aus einer .ics-Datei als eigene Termine (werden abgeglichen, können erinnern).
   /// Schon früher importierte (gleiche Kennung) werden nur aktualisiert, nicht doppelt angelegt;
   /// Haken und Verknüpfungen bleiben dabei erhalten. Gibt (neu, aktualisiert) zurück.
-  Future<(int, int)> importIcsEvents(List<IcsEvent> list, {int? reminderMinutes}) async {
+  /// Name der .ics-Datei, aus der ein Termin stammt (für die Liste „Importierte Kalenderdateien“).
+  static const icsFileField = 'icsFile';
+
+  /// Importierte .ics-Dateien: Dateiname → Zahl der Termine (null = früher importiert, ohne Namen).
+  Map<String?, int> get icsImports {
+    final out = <String?, int>{};
+    for (final ev in _events.values) {
+      if (ev.deleted || ev.extra[icsKeyField] is! String) continue;
+      final name = ev.extra[icsFileField];
+      final key = name is String && name.isNotEmpty ? name : null;
+      out[key] = (out[key] ?? 0) + 1;
+    }
+    return out;
+  }
+
+  /// Löscht alle Termine, die aus der .ics-Datei [file] importiert wurden ([file] null: die früher
+  /// importierten ohne Dateinamen). Gibt die Zahl zurück.
+  Future<int> deleteIcsImport(String? file) async {
+    var n = 0;
+    final now = DateTime.now();
+    for (final ev in _events.values.toList()) {
+      if (ev.deleted || ev.extra[icsKeyField] is! String) continue;
+      final name = ev.extra[icsFileField];
+      final key = name is String && name.isNotEmpty ? name : null;
+      if (key != file) continue;
+      ev
+        ..deleted = true
+        ..entryIds = []
+        ..updatedAt = now;
+      await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
+      n++;
+    }
+    if (n > 0) {
+      _changed();
+      notifyListeners();
+    }
+    return n;
+  }
+
+  Future<(int, int)> importIcsEvents(List<IcsEvent> list, {int? reminderMinutes, String? fileName}) async {
     final byKey = <String, CalEvent>{
       for (final ev in _events.values)
         if (!ev.deleted && ev.extra[icsKeyField] is String) ev.extra[icsKeyField] as String: ev,
     };
-    var added = 0, updated = 0;
+    var added = 0, updated = 0, renamed = 0;
     for (final x in list) {
       // Ganztägig: In iCal ist das Ende der Tag danach, hier der letzte Tag selbst.
       DateTime? end = x.end;
@@ -1531,8 +1570,16 @@ class AppStore extends ChangeNotifier {
       }
       final have = byKey[x.key];
       if (have != null) {
-        if (have.title == x.title && have.start == x.start && have.end == end && have.allDay == x.allDay &&
-            have.location == x.location) {
+        final sameFile = fileName == null || have.extra[icsFileField] == fileName;
+        final sameContent = have.title == x.title && have.start == x.start && have.end == end &&
+            have.allDay == x.allDay && have.location == x.location;
+        if (sameContent && sameFile) continue;
+        if (fileName != null) have.extra[icsFileField] = fileName;
+        if (sameContent) {
+          // Nur der Dateiname kommt dazu (früher importiert): kein „aktualisiert“.
+          have.updatedAt = DateTime.now();
+          await _writeJson(p.join(root.path, 'events', '${have.id}.json'), have.toJson());
+          renamed++;
           continue;
         }
         have
@@ -1555,14 +1602,14 @@ class AppStore extends ChangeNotifier {
         location: x.location,
         note: x.description,
         reminderMinutes: reminderMinutes,
-        extra: {icsKeyField: x.key},
+        extra: {icsKeyField: x.key, icsFileField: ?fileName},
       );
       _events[ev.id] = ev;
       byKey[x.key] = ev;
       await _writeJson(p.join(root.path, 'events', '${ev.id}.json'), ev.toJson());
       added++;
     }
-    if (added + updated > 0) {
+    if (added + updated + renamed > 0) {
       _changed();
       notifyListeners();
     }

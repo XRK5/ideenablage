@@ -94,8 +94,29 @@ Future<void> importIcsFile(BuildContext context) async {
     ),
   );
   if (ok != true) return;
-  final (added, updated) = await store.importIcsEvents(events, reminderMinutes: reminder);
+  final (added, updated) = await store.importIcsEvents(events, reminderMinutes: reminder, fileName: file.name);
   messenger.showSnackBar(SnackBar(
     content: Text(tr('{a} Termine importiert, {u} aktualisiert.', {'a': added, 'u': updated})),
   ));
+}
+
+/// (x) bei einer importierten .ics-Datei: nach Rückfrage alle ihre Termine löschen.
+Future<void> deleteIcsImportFlow(BuildContext context, String? fileName, int count) async {
+  final store = AppScope.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final name = fileName ?? tr('Früher importiert (ohne Dateinamen)');
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(tr('Importierte Termine löschen?')),
+      content: Text(tr('Alle {n} Termine aus „{0}“ werden gelöscht, auf allen Geräten.', {'n': count, '0': name})),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  final n = await store.deleteIcsImport(fileName);
+  messenger.showSnackBar(SnackBar(content: Text(tr('{n} Termine gelöscht.', {'n': n}))));
 }

@@ -137,6 +137,7 @@ class SyncEngine {
     this.folderId,
     this.adoptLegacyFolder = false,
     this.downloadOnly = false,
+    this.parallel = 4,
   });
   final Directory root;
 
@@ -151,6 +152,9 @@ class SyncEngine {
   /// Nur herunterladen (Mini-Kalender): Dropbox wird nie verändert. Was hier neu oder geändert ist,
   /// bleibt liegen, bis die große App abgleicht.
   final bool downloadOnly;
+
+  /// So viele Dateien werden gleichzeitig abgeglichen.
+  final int parallel;
 
   /// Ordner, zu dem der gemerkte Stand gehört.
   String? _stateFolder;
@@ -295,23 +299,37 @@ class SyncEngine {
     final keys = {...local.keys, ...remoteMap.keys, ..._skip.keys};
     result.failed.addAll(_skip.values);
     try {
-      for (final key in keys) {
-        if (_skip.containsKey(key)) continue;
-        try {
-          await _syncOne(key, local[key], remoteMap[key], result);
-        } on SocketException {
-          rethrow;
-        } on TimeoutException {
-          // Dropbox antwortet nicht: abbrechen statt bei jeder weiteren Datei erneut zu warten.
-          rethrow;
-        } on FatalSyncException {
-          rethrow;
-        } catch (e) {
-          // Eine Problemdatei (z. B. von Dropbox abgelehnt) hält nicht den ganzen Abgleich auf.
-          final name = local[key]?.rel ?? remoteMap[key]?.path.substring(1) ?? key;
-          result.failed.add('$name (${_short(e)})');
+      // Mehrere Dateien gleichzeitig übertragen ([parallel]): Bei vielen kleinen Dateien (z. B. 200
+      // importierte Termine) wartet sonst jede einzeln auf ihre Antwort.
+      final queue = [for (final key in keys) if (!_skip.containsKey(key)) key];
+      var next = 0;
+      Object? abort;
+      StackTrace? abortTrace;
+      Future<void> worker() async {
+        while (abort == null && next < queue.length) {
+          final key = queue[next++];
+          try {
+            await _syncOne(key, local[key], remoteMap[key], result);
+          } on SocketException catch (e, s) {
+            abort ??= e;
+            abortTrace ??= s;
+          } on TimeoutException catch (e, s) {
+            // Dropbox antwortet nicht: abbrechen statt bei jeder weiteren Datei erneut zu warten.
+            abort ??= e;
+            abortTrace ??= s;
+          } on FatalSyncException catch (e, s) {
+            abort ??= e;
+            abortTrace ??= s;
+          } catch (e) {
+            // Eine Problemdatei (z. B. von Dropbox abgelehnt) hält nicht den ganzen Abgleich auf.
+            final name = local[key]?.rel ?? remoteMap[key]?.path.substring(1) ?? key;
+            result.failed.add('$name (${_short(e)})');
+          }
         }
       }
+
+      await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+      if (abort != null) Error.throwWithStackTrace(abort!, abortTrace!);
     } catch (_) {
       // Was bis hierher geklappt hat, bleibt gemerkt.
       await _saveState();

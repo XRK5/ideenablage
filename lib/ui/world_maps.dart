@@ -177,7 +177,21 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   WorldMap? _map(AppStore store) {
     final maps = store.maps;
     if (maps.isEmpty) return null;
-    return store.map(_mapId) ?? maps.first;
+    final shown = store.map(_mapId);
+    if (shown != null) return shown;
+    // Sonst die Karte, die in dieser Welt zuletzt offen war (pro Gerät gemerkt).
+    final last = store.map(store.prefs.getString(_lastMapKey(store)));
+    if (last != null && maps.contains(last)) return last;
+    return maps.first;
+  }
+
+  static String _lastMapKey(AppStore store) => 'lastMap_${store.currentWorldId}';
+
+  /// Merkt sich die gezeigte Karte, damit sie beim nächsten Öffnen wieder kommt.
+  void _rememberMap(AppStore store, WorldMap map) {
+    final key = _lastMapKey(store);
+    if (store.prefs.getString(key) == map.id || !store.maps.contains(map)) return;
+    unawaited(store.prefs.setString(key, map.id));
   }
 
   void _loadSize(String path) {
@@ -619,7 +633,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final map = _map(store);
-    if (map != null) _mapId = map.id;
+    if (map != null) {
+      _mapId = map.id;
+      _rememberMap(store, map);
+    }
     final maps = store.maps;
     final path = map == null ? null : store.mapImagePath(map);
     if (path != null) _loadSize(path);

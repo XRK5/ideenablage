@@ -146,6 +146,18 @@ class SettingsPage extends StatelessWidget {
                   icon: const Icon(Icons.file_upload_outlined, size: 18),
                   label: Text(tr('.ics-Datei importieren')),
                 ),
+                for (final imp in store.icsImports.entries)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.event_note_outlined, color: p.muted),
+                    title: Text(imp.key ?? tr('Früher importiert (ohne Dateinamen)')),
+                    subtitle: Text(countLabel(imp.value, tr('1 Termin'), tr('{n} Termine'))),
+                    trailing: IconButton(
+                      tooltip: tr('Importierte Termine löschen'),
+                      icon: const Icon(Icons.close),
+                      onPressed: () => deleteIcsImportFlow(context, imp.key, imp.value),
+                    ),
+                  ),
                 if (store.feedError != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),

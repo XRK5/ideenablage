@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ideenablage/ics.dart';
 import 'package:ideenablage/models.dart';
 import 'package:ideenablage/store.dart';
 import 'package:ideenablage/sync/remote_list_cache.dart';
@@ -134,6 +135,22 @@ void main() {
     expect(jsonDecode(state.readAsStringSync())['synced'], contains('b.json'));
   });
 
+  test('Viele Dateien werden gleichzeitig abgeglichen, alle kommen an', () async {
+    final remote = FakeRemote();
+    final a = Directory('${tmp.path}/a')..createSync();
+    for (var i = 0; i < 50; i++) {
+      File('${a.path}/events/e$i.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('{"i":$i}');
+    }
+    final up = await SyncEngine(root: a, stateFile: File('${tmp.path}/sa.json'), remote: remote).run();
+    expect(up.uploaded, 50);
+    final b = Directory('${tmp.path}/b')..createSync();
+    final down = await SyncEngine(root: b, stateFile: File('${tmp.path}/sb.json'), remote: remote).run();
+    expect(down.downloaded, 50);
+    expect(File('${b.path}/events/e49.json').readAsStringSync(), '{"i":49}');
+  });
+
   test('iCal-Vergleich ignoriert DTSTAMP und Zeilenenden', () {
     const a = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTAMP:20261221T100000Z\r\nSUMMARY:Müll\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';
     const b = 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTAMP:20261221T113000Z\nSUMMARY:Müll\nEND:VEVENT\nEND:VCALENDAR\n';
@@ -177,6 +194,25 @@ void main() {
       f.deleteSync();
       await store.reload();
       expect(store.events, isEmpty);
+    });
+
+    test('.ics-Import erscheint mit Dateinamen und lässt sich ganz löschen', () async {
+      final list = [
+        for (var i = 0; i < 5; i++) IcsEvent('Abfuhr $i', DateTime(2027, 1, i + 1), null, true, key: 'u$i'),
+      ];
+      // Früherer Import ohne Dateinamen.
+      await store.importIcsEvents(list.take(2).toList());
+      expect(store.icsImports, {null: 2});
+      // Gleiche Datei mit Namen erneut: nichts doppelt, Name kommt dazu, nichts „aktualisiert“.
+      final (added, updated) = await store.importIcsEvents(list, fileName: 'abfuhr.ics');
+      expect((added, updated), (3, 0));
+      expect(store.icsImports, {'abfuhr.ics': 5});
+      await store.importIcsEvents([IcsEvent('Arzt', DateTime(2027, 2, 1), null, true, key: 'x')], fileName: 'arzt.ics');
+      expect(await store.deleteIcsImport('abfuhr.ics'), 5);
+      expect(store.icsImports, {'arzt.ics': 1});
+      expect(store.events.map((e) => e.title), ['Arzt']);
+      await store.reload();
+      expect(store.events.map((e) => e.title), ['Arzt'], reason: 'gelöscht auch auf der Platte');
     });
   });
 }
