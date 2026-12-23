@@ -5,7 +5,7 @@ Thanks for helping! Issues and pull requests are welcome in English or German.
 ## Report a bug or suggest an idea
 
 Use the [issue forms](https://github.com/XRK5/ideenablage/issues/new/choose).
-Please include the app version (number of the release you installed), your device (Linux or Android) and the steps to reproduce.
+Please include the app version (number of the release you installed), your device (Linux, Windows or Android) and the steps to reproduce.
 Do not post passwords, recovery codes, Dropbox keys or private notes.
 
 ## Pull requests

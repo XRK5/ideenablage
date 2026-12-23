@@ -1,22 +1,46 @@
 # Ideenablage
 
-Collect ideas with pictures and files, plan them on storyboards and keep a calendar next to them.
-For **Linux** (Arch), **Windows** and **Android**. Syncs through your own Dropbox, optionally encrypted. No account, no server.
+A workspace for ideas, stories and fictional worlds: collect notes with pictures and files, plan on storyboards,
+build worlds with profiles, relationships, timelines and maps, and keep your calendar in the same place.
+
+For **Linux** (Arch and others), **Windows** and **Android**. Syncs through your own Dropbox, optionally encrypted. No account, no server.
 
 > The app will be renamed to **KASP** with version 2.0.
 > 🇩🇪 Deutsch: [siehe unten](#deutsch)
 
 ## Features
 
-- Idea board with categories, tags, search, filters and pinning
-- Ideas with text and attached files (images, PDFs, anything); ideas can link to each other
-- Storyboards: drag cards, connect them with lines, group them in sections, timeline view
-- Calendar: your events, reminders, holidays (Germany by state, USA) and iCal subscriptions (e.g. Google Calendar, read-only)
+**Ideas**
+- Idea board with categories, tags, search, filters, sorting and pinning
+- Text and attached files (images, PDFs, anything); ideas can link to each other
+- Mark ideas as done, with an overview and statistics
+
+**Storyboards**
+- Place ideas and notes freely, connect them with lines, group them in sections
+- Templates (three acts, hero's journey) and a timeline view
+- Share a board as a file, or turn it into a text prompt for an AI assistant
+
+**Worldbuilding**
+- Several worlds, each with its own categories, idea board and storyboards
+- Profiles for characters, places, peoples, organizations, creatures, items, events, rules and cultures, plus your own types
+- Lexicon of everything in a world; known names in your texts are recognized
+- Relationship map between characters
+- World timeline with your own eras and years
+- Maps from your own image or on blank parchment, with pins, detail maps, symbols and map stamps
+
+**Calendar**
+- Your own events with repeats and reminders, holidays (Germany by state, USA and more countries)
+- Subscribe to iCal calendars (e.g. Google Calendar, read-only) and import .ics files
 - Link events and ideas, mark both as done
+- Mini calendar window on the desktop (Linux and Windows)
+
+**Everywhere**
 - Dropbox sync (automatic or by button), optional password encryption of the Dropbox copy
 - Backup, restore and export (Markdown, .ics)
-- Mini calendar window on the desktop (Linux and Windows), Android widgets ("New idea", "Today") and "Share with"
+- Android widgets ("New idea", "Today") and "Share with"
 - English and German, light and dark mode
+
+You only use what you need: without worlds it stays a simple place for ideas with a calendar.
 
 ## Install
 
@@ -73,7 +97,7 @@ Every user connects their own Dropbox app (one time):
 ## Your data
 
 Everything is stored as plain files in `Documents/Ideenablage`
-(`categories/`, `entries/<id>/entry.json` + `files/`, `events/`, `boards/`).
+(`entries/<id>/entry.json` + `files/`, `categories/`, `events/`, `boards/`, `worlds/`, `types/`, `maps/` and a few more).
 Sync compares file by file: the newer one wins, deletions are carried over.
 With encryption on, only the Dropbox copy is encrypted; local files stay readable.
 Update all your devices together when a new version changes the data format.
@@ -107,8 +131,14 @@ Bundled symbols and map stamps: see [CREDITS.md](CREDITS.md) (game-icons.net, CC
 
 ## Deutsch
 
-Ideenablage sammelt Ideen mit Bildern und Dateien, dazu Storyboards und ein Kalender mit Feiertagen
-und Erinnerungen. Für Linux (Arch), Windows und Android, Abgleich über die eigene Dropbox, auf Wunsch verschlüsselt.
+Ideenablage ist ein Arbeitsplatz für Ideen, Geschichten und eigene Welten. Für Linux (Arch und andere), Windows und Android,
+Abgleich über die eigene Dropbox, auf Wunsch verschlüsselt. Ohne Konto, ohne Server.
+
+- **Ideen:** Pinnwand mit Kategorien, Tags, Suche und Filtern; Text, Bilder und Dateien; Ideen untereinander verknüpfen.
+- **Storyboards:** Karten frei anordnen, mit Linien verbinden, in Abschnitte gruppieren; Vorlagen und Zeitleiste.
+- **Worldbuilding:** mehrere Welten, Steckbriefe (Figuren, Orte, Völker …), Lexikon, Beziehungsnetz,
+  Welt-Zeitleiste mit eigenen Zeitaltern, Landkarten mit Pins und Stempeln.
+- **Kalender:** Termine, Erinnerungen, Feiertage, abonnierte Kalender, .ics-Import, Mini-Kalender auf dem Desktop.
 
 - **Installieren:** neueste Datei unter [Releases](https://github.com/XRK5/ideenablage/releases/latest),
   Arch-Paketquelle und Befehle wie oben unter [Install](#install).

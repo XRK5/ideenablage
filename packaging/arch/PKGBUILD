@@ -5,7 +5,7 @@
 pkgname=ideenablage
 pkgver=1.25.0
 pkgrel=1
-pkgdesc="Ideen sammeln mit Bildern und Dokumenten, dazu Kalender mit Erinnerungen"
+pkgdesc="Ideen sammeln, Storyboards planen, Welten bauen, mit Kalender und Erinnerungen"
 arch=('x86_64')
 license=('GPL-3.0-only')
 depends=('gtk3' 'libnotify')

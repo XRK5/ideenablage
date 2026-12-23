@@ -1,7 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Ideenablage
-Comment=Ideen sammeln und Kalender
+Comment=Ideen, Storyboards, Welten und Kalender
+Comment[en]=Ideas, storyboards, worlds and calendar
 Exec=ideenablage
 Icon=ideenablage
 Categories=Office;Calendar;

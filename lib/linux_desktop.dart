@@ -405,7 +405,7 @@ String applyKwinRule(String content, Map<String, String>? rule, {String id = Lin
 String appImageDesktopEntry(String path, {required bool widget}) => '[Desktop Entry]\n'
     'Type=Application\n'
     'Name=${widget ? 'Ideenablage Mini-Kalender' : 'Ideenablage'}\n'
-    'Comment=${widget ? 'Kalenderübersicht, die auf dem Desktop offen bleibt' : 'Ideen sammeln und Kalender'}\n'
+    'Comment=${widget ? 'Kalenderübersicht, die auf dem Desktop offen bleibt' : 'Ideen, Storyboards, Welten und Kalender\nComment[en]=Ideas, storyboards, worlds and calendar'}\n'
     'Exec="$path"${widget ? ' --widget' : ''}\n'
     'Icon=ideenablage\n'
     'Categories=Office;Calendar;\n'
