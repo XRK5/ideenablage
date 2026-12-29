@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../errors.dart';
 import '../i18n.dart';
 import '../main.dart';
 import '../sync/crypto.dart';
@@ -27,7 +28,7 @@ class _EncryptionSettingsState extends State<EncryptionSettings> {
     try {
       await body();
     } catch (e) {
-      _snack(e.toString());
+      _snack(friendlyError(e));
     } finally {
       if (mounted) setState(() => busy = false);
     }

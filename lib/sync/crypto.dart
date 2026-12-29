@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as c;
 import 'package:pointycastle/export.dart';
 
+import '../i18n.dart';
 import 'sync_engine.dart';
 
 /// Verschlüsselung der Dropbox-Kopie.
@@ -95,14 +96,14 @@ class FileCrypto {
   /// so werden alte, noch lesbare Dateien in der Dropbox beim Umstellen einfach übernommen.
   Uint8List decryptBytes(List<int> data, String rel) {
     if (!_startsWithMagic(data)) return Uint8List.fromList(data);
-    if (data.length < encMagic.length + _ivLen) throw CryptoException('Datei zu kurz: $rel');
+    if (data.length < encMagic.length + _ivLen) throw CryptoException(tr('Datei beschädigt: {0}', {'0': rel}));
     final iv = Uint8List.fromList(data.sublist(encMagic.length, encMagic.length + _ivLen));
     final plain = _ctr(iv).process(Uint8List.fromList(data.sublist(encMagic.length + _ivLen)));
     final sink = _Sink();
     _startIv(rel, sink)
       ..add(plain)
       ..close();
-    if (!_same(_ivOf(sink), iv)) throw CryptoException('Falscher Schlüssel oder beschädigte Datei: $rel');
+    if (!_same(_ivOf(sink), iv)) throw CryptoException(tr('Falscher Schlüssel oder beschädigte Datei: {0}', {'0': rel}));
     return plain;
   }
 
@@ -142,7 +143,7 @@ class FileCrypto {
       await cipher.copy(out.path);
       return;
     }
-    if (head.length < encMagic.length + _ivLen) throw CryptoException('Datei zu kurz: $rel');
+    if (head.length < encMagic.length + _ivLen) throw CryptoException(tr('Datei beschädigt: {0}', {'0': rel}));
     final iv = Uint8List.fromList(head.sublist(encMagic.length));
     final ctr = _ctr(iv);
     final sink = _Sink();
@@ -164,7 +165,7 @@ class FileCrypto {
     }
     if (!_same(_ivOf(sink), iv)) {
       await tmp.delete();
-      throw CryptoException('Falscher Schlüssel oder beschädigte Datei: $rel');
+      throw CryptoException(tr('Falscher Schlüssel oder beschädigte Datei: {0}', {'0': rel}));
     }
     await tmp.rename(out.path);
   }

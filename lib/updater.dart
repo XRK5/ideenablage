@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app_info.dart';
 import 'github_roots.dart';
+import 'i18n.dart';
 
 /// Wie diese Installation aktualisiert wird.
 enum UpdateKind {
@@ -150,7 +151,7 @@ class Updater {
         Uri.parse(Platform.environment['IDEENABLAGE_UPDATE_FEED'] ?? 'https://api.github.com/repos/$repo/releases/latest'),
         headers: {'Accept': 'application/vnd.github+json', 'User-Agent': 'Ideenablage/$appVersion'},
       ).timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) throw HttpException('GitHub: ${r.statusCode}');
+      if (r.statusCode != 200) throw UpdateException(tr('GitHub antwortet nicht wie erwartet (Fehler {0}).', {'0': r.statusCode}));
       return parseRelease(jsonDecode(r.body) as Map<String, dynamic>);
     } catch (e) {
       debugPrint('Update-Prüfung fehlgeschlagen: $e');
@@ -164,13 +165,13 @@ class Updater {
   /// Lädt [info] nach [target] (über eine Zwischendatei daneben) und prüft Größe und Prüfsumme.
   static Future<void> download(UpdateInfo info, File target, {void Function(double)? onProgress}) async {
     final url = info.downloadUrl;
-    if (url == null) throw const UpdateException('Keine passende Datei im Release.');
+    if (url == null) throw UpdateException(tr('Keine passende Datei im Release.'));
     final part = File('${target.path}.part');
     final client = newClient();
     IOSink? sink;
     try {
       final res = await client.send(http.Request('GET', Uri.parse(url))).timeout(const Duration(seconds: 30));
-      if (res.statusCode != 200) throw UpdateException('Download: ${res.statusCode}');
+      if (res.statusCode != 200) throw UpdateException(tr('Download fehlgeschlagen (Fehler {0}).', {'0': res.statusCode}));
       final total = res.contentLength ?? info.size ?? 0;
       sink = part.openWrite();
       var got = 0;
@@ -185,9 +186,9 @@ class Updater {
       await sink.close();
       sink = null;
       hasher.close();
-      if (info.size != null && got != info.size) throw const UpdateException('Download unvollständig.');
+      if (info.size != null && got != info.size) throw UpdateException(tr('Download unvollständig.'));
       if (info.sha256 != null && hashSink.value.toString() != info.sha256) {
-        throw const UpdateException('Prüfsumme stimmt nicht.');
+        throw UpdateException(tr('Prüfsumme stimmt nicht.'));
       }
       await part.rename(target.path);
     } catch (_) {
@@ -233,19 +234,19 @@ class Updater {
   /// Vorher sollte alles gespeichert sein: die App beendet sich danach.
   static Future<void> installAppImage(UpdateInfo info, {void Function(double)? onProgress}) async {
     final path = appImagePath;
-    if (path == null) throw const UpdateException('Keine AppImage.');
+    if (path == null) throw UpdateException(tr('Diese App läuft nicht als AppImage.'));
     final dir = File(path).parent;
     final probe = File(p.join(dir.path, '.ideenablage-update-test'));
     try {
       await probe.writeAsString('');
       await probe.delete();
     } catch (_) {
-      throw UpdateException('Kein Schreibrecht in ${dir.path}.');
+      throw UpdateException(tr('Kein Schreibrecht in {0}.', {'0': dir.path}));
     }
     final next = File('$path.new');
     await download(info, next, onProgress: onProgress);
     final chmod = await Process.run('chmod', ['755', next.path]);
-    if (chmod.exitCode != 0) throw const UpdateException('Datei nicht ausführbar.');
+    if (chmod.exitCode != 0) throw UpdateException(tr('Datei nicht ausführbar.'));
     // Unter Linux darf man eine laufende Datei ersetzen: die alte Version läuft bis zum Beenden weiter.
     await next.rename(path);
     // Neue Version erst starten, wenn diese beendet ist (sonst gibt der Start nur das alte Fenster nach vorne).

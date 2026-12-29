@@ -11,6 +11,7 @@ import '../app_info.dart';
 import 'crypto.dart';
 import 'dropbox.dart';
 import 'sync_engine.dart';
+import '../errors.dart';
 import '../i18n.dart';
 
 /// Verbindet Datenhaltung und Dropbox, merkt sich Status und Zugangsdaten.
@@ -333,7 +334,7 @@ class SyncService extends ChangeNotifier {
       hardError = true;
       _pending = true;
     } catch (e) {
-      lastError = e.toString();
+      lastError = friendlyError(e);
       hardError = true;
       debugPrint('Sync-Fehler: $e');
       _pending = true; // beim nächsten Anlass erneut versuchen

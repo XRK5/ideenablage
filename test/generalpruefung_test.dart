@@ -1,5 +1,6 @@
 // Fehler aus der Generalüberprüfung vom Dezember 2026 (v1.25.0), damit sie nicht wiederkommen.
 // Zeitumstellung: am besten mit TZ=Europe/Berlin laufen lassen.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -12,6 +13,7 @@ import 'package:ideenablage/models.dart';
 import 'package:ideenablage/notifications.dart';
 import 'package:ideenablage/store.dart';
 import 'package:ideenablage/storyboard_model.dart';
+import 'package:ideenablage/sync/sync_engine.dart';
 import 'package:ideenablage/sync/sync_service.dart';
 import 'package:ideenablage/ui/calendar.dart';
 import 'package:ideenablage/ui/event_dialog.dart';
@@ -24,6 +26,8 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'sync_test.dart' show FakeRemote;
 
 late Directory tmp;
 late AppStore store;
@@ -232,6 +236,106 @@ void main() {
     await t.pump(const Duration(seconds: 5));
   });
 
+  group('Speichern und Abgleich', () {
+    test('Zwei gleichzeitige Speicherungen derselben Idee stören sich nicht', () async {
+      final c = await store.addCategory('A', 0);
+      final e = await store.createEntry(c.id);
+      final all = <Future<void>>[];
+      for (var i = 0; i < 20; i++) {
+        e.title = 'Stand $i';
+        all.add(store.saveEntry(e));
+      }
+      await Future.wait(all);
+      expect((await newStore2()).entry(e.id)!.title, 'Stand 19');
+      expect(Directory('${tmp.path}/entries/${e.id}').listSync().length, 1);
+    });
+
+    test('Konflikt: die ältere Fassung einer Idee bleibt als Kopie', () async {
+      final remote = FakeRemote();
+      final (pc, handy) = twoDevices(remote);
+      void write(SyncEngine s, String text, int day) => File('${s.root.path}/entries/e1/entry.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode({
+          'id': 'e1',
+          'title': 'Drache',
+          'text': text,
+          'reminderAt': '2027-01-01T10:00:00Z',
+          'updatedAt': DateTime.utc(2026, 12, day).toIso8601String(),
+        }));
+      write(pc, 'Anfang', 1);
+      await pc.run();
+      await handy.run();
+      write(pc, 'vom PC', 3);
+      write(handy, 'vom Handy', 2);
+      await handy.run();
+      final r = await pc.run();
+      expect((r.conflicts, r.copies), (1, 1));
+      expect(r.toString(), contains('1 ältere Fassung als Kopie'));
+      await handy.run();
+      for (final d in [pc, handy]) {
+        final all = [
+          for (final x in Directory('${d.root.path}/entries').listSync())
+            jsonDecode(File('${x.path}/entry.json').readAsStringSync()) as Map<String, dynamic>,
+        ]..sort((a, b) => (a['title'] as String).compareTo(b['title'] as String));
+        expect(all.map((e) => e['text']), ['vom PC', 'vom Handy']);
+        expect(all.last['title'], 'Drache (ältere Fassung)');
+        expect(all.last['links'], ['e1']);
+        expect(all.last['reminderAt'], isNull);
+      }
+      expect((await pc.run()).nothingChanged, isTrue);
+      expect((await handy.run()).nothingChanged, isTrue);
+    });
+
+    test('Konflikt ohne Textverlust macht keine Kopie', () {
+      final a = {'id': 'e', 'title': 'T', 'text': 'x', 'tags': ['a'], 'pinned': true};
+      expect(SyncEngine.olderCopy('entries/e/entry.json', a, {...a, 'pinned': false, 'tags': <String>[]}), isNull);
+      expect(SyncEngine.olderCopy('entries/e/entry.json', a, {...a, 'text': ''}), isNull);
+      expect(SyncEngine.olderCopy('events/e.json', {'title': 'T', 'start': '1'}, {'title': 'T', 'start': '2'}), isNotNull);
+      expect(SyncEngine.olderCopy('categories/e.json', {'title': 'T'}, {'title': 'U'}), isNull);
+    });
+
+    test('Landkarte auf zwei Geräten geändert: zusammengeführt', () async {
+      final remote = FakeRemote();
+      final (pc, handy) = twoDevices(remote);
+      void write(SyncEngine s, List<String> pins, int day) => File('${s.root.path}/maps/m.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(jsonEncode({
+          'id': 'm',
+          'name': 'K',
+          'pins': [for (final x in pins) {'id': x, 'x': .5, 'y': .5}],
+          'updatedAt': DateTime.utc(2026, 12, day).toIso8601String(),
+        }));
+      write(pc, ['a'], 1);
+      await pc.run();
+      await handy.run();
+      write(pc, ['a', 'pc'], 3);
+      write(handy, ['handy'], 2);
+      await handy.run();
+      await pc.run();
+      await handy.run();
+      final j = jsonDecode(File('${handy.root.path}/maps/m.json').readAsStringSync()) as Map<String, dynamic>;
+      expect([for (final x in j['pins'] as List) (x as Map)['id']], unorderedEquals(['pc', 'handy']));
+    });
+
+    test('Verworfenes Board: neu angelegte Ideen verschwinden mit, Name bleibt gespeichert', () async {
+      await store.addCategory('A', 0);
+      final b = await store.createBoard('Alt', BoardTemplate.empty);
+      final note = BoardCard(id: 'n', kind: CardKind.note, text: 'Titel', x: 0, y: 0);
+      b.cards.add(note);
+      final e = await store.convertNoteToIdea(b, note);
+      store.holdBoard(b.id, true);
+      b.name = 'Neu';
+      await store.saveBoardProps(b, {'name'});
+      final other = await newStore2();
+      expect(other.board(b.id)!.name, 'Neu');
+      expect(other.board(b.id)!.cards, isEmpty);
+      await store.discardBoard(b.id);
+      expect(store.entry(e.id)!.deleted, isTrue);
+      expect(b.cards, isEmpty);
+      expect(b.name, 'Neu');
+    });
+  });
+
   group('Kalender', () {
     test('Erinnerung im Google-Termin (VALARM) ändert den Titel nicht', () {
       final e = parse('BEGIN:VEVENT\r\nUID:a\r\nDTSTART:20270105T100000\r\nDTEND:20270105T110000\r\nSUMMARY:Zahnarzt\r\n'
@@ -392,6 +496,12 @@ void main() {
       expect(find.text('Neuer Termin'), findsOneWidget);
     });
   });
+}
+
+/// Dropbox-Attrappe aus sync_test.dart, zwei Geräte.
+(SyncEngine, SyncEngine) twoDevices(FakeRemote remote) {
+  SyncEngine on(String n) => SyncEngine(root: Directory('${tmp.path}/$n')..createSync(), stateFile: File('${tmp.path}/$n-state/state.json'), remote: remote);
+  return (on('pc'), on('handy'));
 }
 
 /// Zweites Gerät bzw. Neustart: liest dieselben Dateien frisch ein.

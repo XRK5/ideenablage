@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
 
 import '../board_merge.dart';
 import '../i18n.dart';
@@ -42,6 +43,9 @@ class FatalSyncException implements Exception {
 class SyncResult {
   int uploaded = 0, downloaded = 0, deletedLocal = 0, deletedRemote = 0, conflicts = 0;
 
+  /// Ältere Fassungen, die nach einem Konflikt als Kopie aufgehoben wurden.
+  int copies = 0;
+
   /// Dateien, die nicht abgeglichen werden konnten (Pfad und Grund). Der Rest läuft trotzdem durch.
   final failed = <String>[];
   bool get nothingChanged => uploaded + downloaded + deletedLocal + deletedRemote == 0;
@@ -53,6 +57,7 @@ class SyncResult {
       if (uploaded > 0) tr('{0} hochgeladen', {'0': uploaded}),
       if (downloaded > 0) tr('{0} heruntergeladen', {'0': downloaded}),
       if (deletedLocal + deletedRemote > 0) tr('{0} gelöscht', {'0': deletedLocal + deletedRemote}),
+      if (copies > 0) countLabel(copies, tr('1 ältere Fassung als Kopie aufgehoben'), tr('{n} ältere Fassungen als Kopie aufgehoben')),
     ];
     return parts.join(', ');
   }
@@ -342,14 +347,14 @@ class SyncEngine {
     return result;
   }
 
-  // ---- Storyboards: letzter gemeinsamer Stand, damit beim Abgleich zusammengeführt werden kann ----
+  // ---- Storyboards und Landkarten: letzter gemeinsamer Stand, damit beim Abgleich zusammengeführt werden kann ----
   Directory get _baseDir => Directory(p.join(stateFile.parent.path, 'sync_base'));
-  static bool _isBoard(String key) => key.startsWith('boards/') && key.endsWith('.json');
+  static bool _canMerge(String key) => (key.startsWith('boards/') || key.startsWith('maps/')) && key.endsWith('.json');
   File _baseFile(String key) => File(p.join(_baseDir.path, key.replaceAll('/', '__')));
 
   /// Merkt sich [f] (unverschlüsselt, so wie hier gespeichert) als gemeinsamen Stand.
   Future<void> _keepBase(String key, File f) async {
-    if (!_isBoard(key)) return;
+    if (!_canMerge(key)) return;
     try {
       await _baseDir.create(recursive: true);
       await f.copy(_baseFile(key).path);
@@ -376,9 +381,9 @@ class SyncEngine {
     } catch (_) {}
   }
 
-  /// Beide Seiten haben das Storyboard geändert: Karten, Abschnitte und Pfeile einzeln zusammenführen,
-  /// hier speichern und hochladen.
-  Future<bool> _mergeBoard(String key, _Local l, RemoteFile r) async {
+  /// Beide Seiten haben das Storyboard oder die Landkarte geändert: Karten, Abschnitte, Pfeile, Pins und
+  /// Stempel einzeln zusammenführen, hier speichern und hochladen.
+  Future<bool> _mergeBoth(String key, _Local l, RemoteFile r) async {
     try {
       final lj = jsonDecode(await l.file.readAsString()) as Map<String, dynamic>;
       final bytes = await remote.download(r.path);
@@ -386,7 +391,8 @@ class SyncEngine {
       final plain = c != null && c.handles(l.rel) ? c.decodeBytes(bytes, l.rel) : bytes;
       final rj = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
       // Ohne abgeglichenen Stand (z. B. neu verbunden) ist der alte gemeinsame Stand nicht verlässlich.
-      final merged = mergeBoardJson(_state[key] == null ? null : await _readBase(key), lj, rj);
+      final merge = key.startsWith('maps/') ? mergeMapJson : mergeBoardJson;
+      final merged = merge(_state[key] == null ? null : await _readBase(key), lj, rj);
       final tmp = File('${l.file.path}.m.tmp');
       await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(merged));
       await tmp.rename(l.file.path);
@@ -412,22 +418,26 @@ class SyncEngine {
     if (l != null && r != null) {
       if (l.hash == r.hash) {
         _state[key] = l.hash;
-        if (_isBoard(key) && !await _baseFile(key).exists()) await _keepBase(key, l.file);
+        if (_canMerge(key) && !await _baseFile(key).exists()) await _keepBase(key, l.file);
         return;
       }
       final localChanged = l.hash != last;
       final remoteChanged = r.hash != last;
       var upload = localChanged && !remoteChanged;
       List<int>? remoteBytes;
+      Map<String, dynamic>? older;
       if (localChanged && remoteChanged) {
         result.conflicts++;
-        if (_isBoard(key) && await _mergeBoard(key, l, r)) {
+        if (_canMerge(key) && await _mergeBoth(key, l, r)) {
           // Zusammengeführt: hier neu geschrieben (neu einlesen) und hochgeladen.
           result.uploaded++;
           result.downloaded++;
           return;
         }
-        (upload, remoteBytes) = await _localIsNewer(l, r);
+        final (newer, bytes, lj, rj) = await _localIsNewer(l, r);
+        upload = newer;
+        remoteBytes = bytes;
+        if (lj != null && rj != null) older = olderCopy(key, upload ? lj : rj, upload ? rj : lj);
       }
       if (upload) {
         _state[key] = await _upload(l);
@@ -436,6 +446,7 @@ class SyncEngine {
         await _download(r, l.file, bytes: remoteBytes);
         result.downloaded++;
       }
+      if (older != null) await _saveCopy(key, older, result);
       await _keepBase(key, l.file);
     } else if (l != null) {
       if (last != null && last == l.hash) {
@@ -464,6 +475,46 @@ class SyncEngine {
     }
   }
 
+  /// Idee oder Termin wurde auf zwei Geräten geändert: Die neuere Fassung gilt, die ältere kommt als
+  /// eigene Idee bzw. eigener Termin dazu. null, wenn dabei nichts Geschriebenes verloren ginge.
+  static Map<String, dynamic>? olderCopy(String key, Map<String, dynamic> winner, Map<String, dynamic> loser) {
+    final entry = key.startsWith('entries/') && key.endsWith('/entry.json');
+    if (!entry && !(key.startsWith('events/') && key.endsWith('.json'))) return null;
+    if (loser['deleted'] == true) return null;
+    final fields = entry
+        ? const ['title', 'text', 'fields']
+        : const ['title', 'note', 'location', 'start', 'end', 'allDay', 'repeat'];
+    bool empty(Object? v) => v == null || (v is String && v.trim().isEmpty) || (v is Map && v.isEmpty);
+    if (fields.every((k) => empty(loser[k]) || jsonEncode(loser[k]) == jsonEncode(winner[k]))) return null;
+    if (empty(loser['title']) && empty(loser['text']) && empty(loser['fields']) && entry) return null;
+    final id = const Uuid().v4();
+    final title = (loser['title'] as String? ?? '').trim();
+    return {
+      ...loser,
+      'id': id,
+      'title': tr('{0} (ältere Fassung)', {'0': title.isEmpty ? tr('Ohne Titel') : title}),
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      // Nicht doppelt erinnern oder oben anheften.
+      if (entry) ...{'reminderAt': null, 'pinned': false, 'links': [loser['id']], 'calendarLinks': const <Object>[]},
+      if (!entry) 'reminderMinutes': null,
+    };
+  }
+
+  Future<void> _saveCopy(String key, Map<String, dynamic> copy, SyncResult result) async {
+    final id = copy['id'] as String;
+    final rel = key.startsWith('entries/') ? 'entries/$id/entry.json' : 'events/$id.json';
+    final f = File(p.join(root.path, rel));
+    await f.parent.create(recursive: true);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(copy));
+    await tmp.rename(f.path);
+    result
+      ..copies += 1
+      ..downloaded += 1; // hier dazugekommen: neu einlesen
+    await _upload(_Local(rel, f, '', DateTime.now()));
+    result.uploaded++;
+  }
+
   /// Nur herunterladen: holt, was nur in Dropbox geändert wurde, und löscht hier, was dort gelöscht
   /// wurde. Alles andere (hier geändert, beide geändert, hier gelöscht) bleibt für die große App.
   Future<void> _pullOne(String key, _Local? l, RemoteFile? r, SyncResult result) async {
@@ -471,7 +522,7 @@ class SyncEngine {
     if (l != null && r != null) {
       if (l.hash == r.hash) {
         _state[key] = l.hash;
-        if (_isBoard(key) && !await _baseFile(key).exists()) await _keepBase(key, l.file);
+        if (_canMerge(key) && !await _baseFile(key).exists()) await _keepBase(key, l.file);
         return;
       }
       if (l.hash != last || r.hash == last) return;
@@ -556,23 +607,24 @@ class SyncEngine {
 
   /// Welche Seite ist neuer? Bei JSON wird die Dropbox-Fassung dafür geladen und zurückgegeben,
   /// damit sie nicht ein zweites Mal heruntergeladen werden muss.
-  Future<(bool, List<int>?)> _localIsNewer(_Local l, RemoteFile r) async {
+  Future<(bool, List<int>?, Map<String, dynamic>?, Map<String, dynamic>?)> _localIsNewer(_Local l, RemoteFile r) async {
     if (l.rel.endsWith('.json')) {
       List<int>? bytes;
+      Map<String, dynamic>? lj, rj;
       try {
-        final lj = jsonDecode(await l.file.readAsString()) as Map<String, dynamic>;
+        lj = jsonDecode(await l.file.readAsString()) as Map<String, dynamic>;
         bytes = await remote.download(r.path);
         final c = codec;
         final plain = c != null && c.handles(l.rel) ? c.decodeBytes(bytes, l.rel) : bytes;
-        final rj = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+        rj = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
         final lu = DateTime.tryParse(lj['updatedAt'] as String? ?? '');
         final ru = DateTime.tryParse(rj['updatedAt'] as String? ?? '');
-        if (lu != null && ru != null) return (!lu.isBefore(ru), bytes);
+        if (lu != null && ru != null) return (!lu.isBefore(ru), bytes, lj, rj);
       } on SocketException {
         rethrow;
       } catch (_) {}
-      return (!l.modified.isBefore(r.modified), bytes);
+      return (!l.modified.isBefore(r.modified), bytes, lj, rj);
     }
-    return (!l.modified.isBefore(r.modified), null);
+    return (!l.modified.isBefore(r.modified), null, null, null);
   }
 }

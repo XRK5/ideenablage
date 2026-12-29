@@ -14,6 +14,7 @@ import '../main.dart';
 import '../models.dart';
 import '../storyboard_model.dart';
 import 'theme.dart';
+import '../errors.dart';
 import '../i18n.dart';
 
 final _stamp = DateFormat('yyyy-MM-dd');
@@ -43,7 +44,7 @@ Future<T?> _withProgress<T>(BuildContext context, String label, Future<T> Functi
   try {
     return await work();
   } catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(tr('Hat nicht geklappt: {e}', {'e': e}))));
+    messenger.showSnackBar(SnackBar(content: Text(tr('Hat nicht geklappt: {e}', {'e': friendlyError(e)}))));
     return null;
   } finally {
     nav.pop();

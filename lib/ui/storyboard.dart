@@ -47,6 +47,9 @@ class _Drag {
   /// Handy: Karte erst nach kurzem Halten verschieben (vorher schiebt der Finger die Ansicht).
   bool waitHold = false;
   Size size = Size.zero;
+
+  /// Größe vor dem Ziehen am Griff (null = Standardgröße).
+  double? oldW, oldH;
   final String? id;
   final Offset downLocal;
 
@@ -572,7 +575,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
       ..cards = {for (final c in b.cards) c.id: Offset(c.x, c.y)}
       ..groups = {for (final g in b.groups) g.id: g.rect};
     if (h.kind == _DragKind.card) d.home = b.groupAt(b.card(h.id!)!)?.id;
-    if (h.kind == _DragKind.cardResize) d.size = b.card(h.id!)!.size;
+    if (h.kind == _DragKind.cardResize) {
+      final c = b.card(h.id!)!;
+      d
+        ..size = c.size
+        ..oldW = c.w
+        ..oldH = c.h;
+    }
     if (h.kind == _DragKind.group) d.members = b.membersOf(b.group(h.id!)!).map((c) => c.id).toList();
     drag = d;
     // Handy: Eine nicht ausgewählte Karte wandert erst nach kurzem Halten mit dem Finger.
@@ -630,6 +639,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
           _beginFast();
         case _DragKind.card when !connect:
           final ids = sel.contains(d.id) ? {...sel} : {d.id!};
+          // Was man zieht, liegt oben (Reihenfolge der Karten = Stapelung).
+          final top = b.cards.where((c) => ids.contains(c.id)).toList();
+          b.cards
+            ..removeWhere((c) => ids.contains(c.id))
+            ..addAll(top);
           _beginFast(cards: ids, groups: {?d.home});
         case _DragKind.group || _DragKind.resize:
           final g = b.group(d.id!)!;
@@ -737,7 +751,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
       }
       return;
     }
-    if (cancel) return;
+    if (cancel) {
+      // Zweiter Finger beim Ziehen: Gezogenes springt zurück, statt halb verschoben liegenzubleiben.
+      if (d.moved) _putBack(b, d);
+      return;
+    }
     if (d.kind == _DragKind.select) return;
     if (d.moved) {
       // Einrasten: alles landet auf einem 20er-Raster und steht so sauber in Reihe.
@@ -779,6 +797,34 @@ class _StoryboardPageState extends State<StoryboardPage> {
       return;
     }
     _tap(d, b, store);
+  }
+
+  void _putBack(Board b, _Drag d) {
+    final order = {for (final (i, id) in d.cards.keys.indexed) id: i};
+    setState(() {
+      for (final c in b.cards) {
+        final at = d.cards[c.id];
+        if (at == null) continue;
+        c
+          ..x = at.dx
+          ..y = at.dy;
+        if (d.kind == _DragKind.cardResize && c.id == d.id) {
+          c
+            ..w = d.oldW
+            ..h = d.oldH;
+        }
+      }
+      b.cards.sort((x, y) => (order[x.id] ?? 0).compareTo(order[y.id] ?? 0));
+      for (final g in b.groups) {
+        final r = d.groups[g.id];
+        if (r == null) continue;
+        g
+          ..x = r.left
+          ..y = r.top
+          ..w = r.width
+          ..h = r.height;
+      }
+    });
   }
 
   void _tap(_Drag d, Board b, AppStore store) {
@@ -989,6 +1035,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Future<void> _createIdeaAt(Board b, Offset at) async {
     final store = AppScope.of(context);
     final e = await store.createEntry(await _newIdeaCategory(b, store));
+    store.bornOnBoard(b, e);
     if (!mounted) return;
     final card = BoardCard(
       id: store.newId(),
@@ -1288,6 +1335,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
           ..text = e.text
           ..tags = [...e.tags];
         await store.saveEntry(copy);
+        store.bornOnBoard(b, copy);
         entryId = copy.id;
       }
       final id = store.newId();
@@ -2510,14 +2558,14 @@ class _BoardMenu extends StatelessWidget {
               } else {
                 board.extra['worldId'] = w;
               }
-              await store.saveBoard(board);
+              await store.saveBoardProps(board, {'worldId'});
               store.currentWorldId = w;
             }
           case '+rename':
             final name = await _askName(context, tr('Board umbenennen'), board.name);
             if (name != null && name.trim().isNotEmpty) {
               board.name = name.trim();
-              await store.saveBoard(board);
+              await store.saveBoardProps(board, {'name'});
             }
           case '+delete':
             final ok = await showDialog<bool>(

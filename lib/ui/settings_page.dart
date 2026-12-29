@@ -22,6 +22,7 @@ import 'theme.dart';
 import 'type_settings.dart';
 import 'worlds_ui.dart';
 import 'update_ui.dart';
+import '../errors.dart';
 import '../i18n.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -404,7 +405,7 @@ class _DropboxSectionState extends State<DropboxSection> {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(sync.lastError ?? tr('Dropbox verbunden. {0}', {'0': sync.lastResult ?? ''}))));
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
     } finally {
       if (mounted) setState(() => busy = false);
     }

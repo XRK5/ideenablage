@@ -27,6 +27,7 @@ import 'storyboard_model.dart';
 import 'worldbuilding.dart';
 import 'sync/process_locks.dart';
 import 'sync/sync_service.dart';
+import 'errors.dart';
 import 'i18n.dart';
 
 const _uuid = Uuid();
@@ -630,13 +631,31 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  Future<void> _writeJson(String path, Map<String, dynamic> json) async {
-    _jsonCache.remove(path);
-    final f = File(path);
-    await f.parent.create(recursive: true);
-    final tmp = File('$path.tmp');
-    await tmp.writeAsString(const JsonEncoder.withIndent('  ').convert(json));
-    await tmp.rename(path);
+  /// Laufendes Schreiben je Datei. Zwei Speicherungen derselben Datei kommen nacheinander dran, sonst
+  /// nähme die eine der anderen die Zwischendatei weg.
+  final Map<String, Future<void>> _writing = {};
+
+  Future<void> _writeJson(String path, Map<String, dynamic> json) {
+    final text = const JsonEncoder.withIndent('  ').convert(json);
+    final before = _writing[path];
+    late final Future<void> run;
+    run = () async {
+      try {
+        await before;
+      } catch (_) {}
+      try {
+        _jsonCache.remove(path);
+        final f = File(path);
+        await f.parent.create(recursive: true);
+        final tmp = File('$path.tmp');
+        await tmp.writeAsString(text);
+        await tmp.rename(path);
+        _jsonCache.remove(path);
+      } finally {
+        if (identical(_writing[path], run)) _writing.remove(path);
+      }
+    }();
+    return _writing[path] = run;
   }
 
   // ---- Backup und Export ----
@@ -1328,16 +1347,16 @@ class AppStore extends ChangeNotifier {
 
   /// Leere Idee, die beim Schließen wieder verschwinden darf: nichts eingetragen, und auch sonst
   /// zeigt nichts auf sie (Verknüpfung, Beziehung, Termin, Board, Landkarte).
-  bool isDisposable(Entry e, {String? exceptCard}) =>
-      !e.deleted &&
-      e.isBlank &&
-      !_entries.values.any((x) =>
+  bool isDisposable(Entry e, {String? exceptCard}) => !e.deleted && e.isBlank && !_isReferenced(e, exceptCard: exceptCard);
+
+  bool _isReferenced(Entry e, {String? exceptCard}) =>
+      _entries.values.any((x) =>
           !x.deleted &&
           x.id != e.id &&
-          (x.links.contains(e.id) || x.parentId == e.id || x.relations.any((r) => r.to == e.id) || _refersTo(x, e.id))) &&
-      eventsOfEntry(e).isEmpty &&
-      !allBoards.any((b) => b.cards.any((c) => c.entryId == e.id && c.id != exceptCard)) &&
-      mapsOfEntry(e).isEmpty;
+          (x.links.contains(e.id) || x.parentId == e.id || x.relations.any((r) => r.to == e.id) || _refersTo(x, e.id))) ||
+      eventsOfEntry(e).isNotEmpty ||
+      allBoards.any((b) => b.cards.any((c) => c.entryId == e.id && c.id != exceptCard)) ||
+      mapsOfEntry(e).isNotEmpty;
 
   static bool _refersTo(Entry x, String id) =>
       x.extra['fields'] is Map && (x.extra['fields'] as Map).values.any((v) => v is List && v.contains(id));
@@ -1863,9 +1882,15 @@ class AppStore extends ChangeNotifier {
     return b;
   }
 
+  /// Ideen, die in einem Board seit dem letzten Speichern neu angelegt wurden. Verwirft man die
+  /// Änderungen am Board, verschwinden sie mit (sonst lägen sie ohne Zusammenhang auf der Pinnwand).
+  final Map<String, Set<String>> _bornOnBoard = {};
+  void bornOnBoard(Board b, Entry e) => (_bornOnBoard[b.id] ??= {}).add(e.id);
+
   Future<void> saveBoard(Board b) async {
     b.updatedAt = DateTime.now();
     _boards[b.id] = b;
+    _bornOnBoard.remove(b.id);
     _dirtyBoards.remove(b.id);
     _dirtyAt.remove(b.id);
     final json = b.toJson();
@@ -2041,6 +2066,7 @@ class AppStore extends ChangeNotifier {
   /// Verwirft ungespeicherte Änderungen am Board: zurück auf den zuletzt gespeicherten Stand.
   Future<void> discardBoard(String id) async {
     _heldBoards.remove(id);
+    final born = _bornOnBoard.remove(id) ?? const {};
     if (!_dirtyBoards.remove(id)) return;
     _dirtyAt.remove(id);
     await _dropRecovery(id);
@@ -2050,6 +2076,10 @@ class AppStore extends ChangeNotifier {
       b.assignFrom(Board.fromJson(jsonDecode(jsonEncode(base)) as Map<String, dynamic>));
     } else if (base == null) {
       _boards.remove(id);
+    }
+    for (final x in born) {
+      final e = _entries[x];
+      if (e != null && !e.deleted && !_isReferenced(e)) await deleteEntry(e);
     }
     notifyListeners();
   }
@@ -2217,6 +2247,7 @@ class AppStore extends ChangeNotifier {
     final e = Entry(id: newId(), categoryId: categoryId ?? await newIdeaCategoryIn(boardWorld(b)),
         title: lines.first.trim(), text: lines.skip(1).join('\n').trim());
     await saveEntry(e);
+    bornOnBoard(b, e);
     c.kind = CardKind.idea;
     c.entryId = e.id;
     c.text = '';
@@ -2488,7 +2519,7 @@ class AppStore extends ChangeNotifier {
         }
         list.addAll(_parseFeed(f, body));
       } catch (e) {
-        feedError = tr('„{0}“ konnte nicht geladen werden ({e}).', {'0': f.name, 'e': e});
+        feedError = tr('„{0}“ konnte nicht geladen werden ({e}).', {'0': f.name, 'e': friendlyError(e)});
         final file = File(_cacheFile(f));
         if (await file.exists()) list.addAll(_parseFeed(f, await file.readAsString()));
       }

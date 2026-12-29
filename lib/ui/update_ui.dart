@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_info.dart';
+import '../errors.dart';
 import '../i18n.dart';
 import '../main.dart';
 import '../updater.dart';
@@ -78,7 +79,7 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
     } catch (e) {
       setState(() {
         busy = false;
-        error = '$e';
+        error = friendlyError(e);
       });
     }
   }
@@ -164,7 +165,7 @@ class _UpdateSettingsState extends State<UpdateSettings> {
     } catch (e) {
       if (mounted) {
         // Grund kurz mit anzeigen, damit Fehler gemeldet werden können.
-        final why = e.toString().split('\n').first;
+        final why = friendlyError(e).split('\n').first;
         setState(() => status = '${tr('Keine Verbindung zu GitHub.')}\n${why.length > 120 ? '${why.substring(0, 120)}…' : why}');
       }
     } finally {
