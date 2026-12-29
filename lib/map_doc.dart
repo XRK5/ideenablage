@@ -6,7 +6,7 @@ import 'dart:ui' show Offset, Rect, Size;
 import 'i18n.dart';
 import 'worldbuilding.dart' show defaultWorldId;
 
-// Landkarten (ab 1.21.0, gezeichnete Karten ab 1.27.0): `maps/<id>.json`, Bilder in `maps/<id>/`.
+// Landkarten (ab 1.21.0, gezeichnete Karten ab 1.26.0): `maps/<id>.json`, Bilder in `maps/<id>/`.
 //
 // Gezeichnetes wird als Form gespeichert (Linien, Flächen, Raster), nie als fertiges Bild. So bleibt eine
 // Karte klein im Abgleich, lässt sich später ändern und in jedem Stil und jeder Größe neu zeichnen.
@@ -23,7 +23,7 @@ enum MapKind {
   building,
   dungeon,
 
-  /// Leer oder eigenes Bild (auch alle Karten von vor 1.27.0).
+  /// Leer oder eigenes Bild (auch alle Karten von vor 1.26.0).
   free;
 
   static MapKind parse(Object? v) => values.asNameMap()[v] ?? free;
@@ -117,7 +117,7 @@ class MapPin implements MapItem {
   /// Symbol statt Bild/Nadel (ab 1.23.0), Name aus der Symbol-Bibliothek.
   String? symbol;
 
-  /// Name unter dem Pin (ab 1.27.0 abschaltbar).
+  /// Name unter dem Pin (ab 1.26.0 abschaltbar).
   bool showName;
 
   @override
@@ -175,13 +175,13 @@ class MapStamp implements MapItem {
   /// Drehung in Vierteldrehungen im Uhrzeigersinn (0..3, ab 1.24.0).
   int rot;
 
-  /// Freie Drehung in Grad, kommt zu [rot] dazu (ab 1.27.0).
+  /// Freie Drehung in Grad, kommt zu [rot] dazu (ab 1.26.0).
   double angle;
 
-  /// Gespiegelt (ab 1.27.0).
+  /// Gespiegelt (ab 1.26.0).
   bool flip;
 
-  /// Eigene Strichfarbe (ab 1.27.0), sonst die des Kartenstils.
+  /// Eigene Strichfarbe (ab 1.26.0), sonst die des Kartenstils.
   int? tint;
 
   /// Richtet sich beim Setzen und Verschieben an den Kacheln der Karte aus (ab 1.24.0).
@@ -245,7 +245,7 @@ class MapStamp implements MapItem {
   }
 }
 
-/// Fluss, Straße, Handelsweg oder Grenze (ab 1.27.0).
+/// Fluss, Straße, Handelsweg oder Grenze (ab 1.26.0).
 class MapLine implements MapItem {
   MapLine({
     required this.id,
@@ -303,7 +303,7 @@ class MapLine implements MapItem {
   }
 }
 
-/// Reich als farbige Fläche (ab 1.27.0), auf Wunsch mit einer Idee verknüpft.
+/// Reich als farbige Fläche (ab 1.26.0), auf Wunsch mit einer Idee verknüpft.
 class MapRealm implements MapItem {
   MapRealm({
     required this.id,
@@ -359,7 +359,7 @@ class MapRealm implements MapItem {
   }
 }
 
-/// Freie Schrift auf der Karte (ab 1.27.0), gerade oder gebogen.
+/// Freie Schrift auf der Karte (ab 1.26.0), gerade oder gebogen.
 class MapText implements MapItem {
   MapText({
     required this.id,
@@ -681,7 +681,7 @@ class WorldMap {
 
   MapKind kind;
 
-  /// Gewählter Kartenstil; null bei Karten von vor 1.27.0, die dann aussehen wie bisher.
+  /// Gewählter Kartenstil; null bei Karten von vor 1.26.0, die dann aussehen wie bisher.
   MapStyle? chosenStyle;
   MapStyle get style => chosenStyle ?? MapStyle.parchment;
 

@@ -1,4 +1,4 @@
-// Landkarten-Editor (ab 1.27.0): Bedienung aller Werkzeuge am PC und am Handy.
+// Landkarten-Editor (ab 1.26.0): Bedienung aller Werkzeuge am PC und am Handy.
 import 'dart:convert';
 import 'dart:io';
 

@@ -641,7 +641,7 @@ class MapScene {
     return _legendArt;
   }
 
-  /// Karten von vor 1.27.0 behalten ihr Aussehen: Stempel ohne Füllung.
+  /// Karten von vor 1.26.0 behalten ihr Aussehen: Stempel ohne Füllung.
   bool get plainStamps => map.chosenStyle == null;
 
   void paintStamps(Canvas c, Rect area, {required double px, bool vector = false, List<MapStamp>? only, ui.Image? Function(String file)? own}) {

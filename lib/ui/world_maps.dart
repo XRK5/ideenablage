@@ -30,7 +30,7 @@ import 'worlds_ui.dart';
 /// Wunsch, eine bestimmte Karte zu zeigen (z. B. aus „Liegt auf“ in einer Idee).
 final mapRequest = ValueNotifier<String?>(null);
 
-/// Landkarten einer Welt: gezeichnet (ab 1.27.0) oder ein Bild, darauf Pins zu Ideen und Detailkarten.
+/// Landkarten einer Welt: gezeichnet (ab 1.26.0) oder ein Bild, darauf Pins zu Ideen und Detailkarten.
 /// Oben die Werkzeuge, rechts die Einstellungen des Werkzeugs und die Ebenen; am Handy schwebende
 /// Leiste und Blätter von unten wie im Storyboard.
 class WorldMapsPage extends StatefulWidget {

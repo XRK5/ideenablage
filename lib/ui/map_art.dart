@@ -147,7 +147,7 @@ class StampLibrary {
       ? _Group.stone
       : _Group.house;
 
-  /// Farben eines Stempels im Stil [look]. [plain]: ohne Füllung wie vor 1.27.0.
+  /// Farben eines Stempels im Stil [look]. [plain]: ohne Füllung wie vor 1.26.0.
   static StampColors colors(String id, MapLook look, {int? tint, bool plain = false}) {
     var ink = plain ? const Color(0xFF2A2A2A) : look.stampInk;
     if (tint != null) {
