@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ideenablage/map_assets.dart';
 import 'package:ideenablage/models.dart';
+import 'package:ideenablage/ui/map_art.dart';
 import 'package:ideenablage/worldbuilding.dart';
 
 void main() {
@@ -15,8 +16,9 @@ void main() {
       }
     }
     expect(ids.length, 247);
+    StampLibrary.use(File('assets/map_art/stamps.txt').readAsStringSync());
     for (final s in mapStamps) {
-      expect(File(s.asset).existsSync(), isTrue, reason: s.asset);
+      expect(StampLibrary.loaded![s.id], isNotNull, reason: s.id);
       expect(stampGroups, contains(s.group));
     }
     for (final p in parchments) {

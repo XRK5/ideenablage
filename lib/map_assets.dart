@@ -5,7 +5,8 @@ part 'map_assets_data.dart';
 /// Eingebaute Symbole und Karten-Stempel (ab 1.23.0). Herkunft und Lizenzen: CREDITS.md.
 ///
 /// - Symbole: game-icons.net (CC BY 3.0), als weiße PNGs in `assets/symbols/`, werden eingefärbt.
-/// - Stempel und Pergament: Kenney „Cartography Pack“ (CC0), `assets/map_stamps/`, `assets/parchment/`.
+/// - Stempel und Pergament: Kenney „Cartography Pack“ (CC0). Stempel als Vektorzeichnung in
+///   `assets/map_art/stamps.txt` (gezeichnet von `ui/map_art.dart`), Pergament in `assets/parchment/`.
 
 class MapSymbol {
   const MapSymbol(this.id, this.de, this.en);
@@ -25,7 +26,6 @@ class MapStampAsset {
   const MapStampAsset(this.id, this.group, this.de, this.en);
   final String id, group, de, en;
   String get name => I18n.lang == 'de' ? de : en;
-  String get asset => 'assets/map_stamps/$id.png';
 }
 
 List<SymbolGroup> get symbolGroups => _symbolGroups;

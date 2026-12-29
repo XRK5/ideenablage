@@ -651,6 +651,16 @@ class MapPanel extends StatelessWidget {
     ];
   }
 
+  /// Name des Reichs als Schrift in seine Mitte.
+  void _writeName(MapRealm r, String name) {
+    final (size, spacing, bend) = MapEditor.textDefaults(TextKind.realm);
+    final at = boundsOf(r.points).center;
+    final t = MapText(id: ed.store.newId(), text: name, x: at.dx, y: at.dy, kind: TextKind.realm, size: size, spacing: spacing, bend: bend);
+    ed.edit(() => ed.put(t));
+    ed.tool = MapTool.text;
+    ed.select([t.id]);
+  }
+
   List<Widget> _realm(BuildContext context, MapRealm? x) {
     final p = Palette.of(context);
     void set(void Function(MapRealm r) f, {String? merge}) {
@@ -689,8 +699,12 @@ class MapPanel extends StatelessWidget {
               ],
             ),
           )
-        else
+        else ...[
+          _Field(key: ValueKey('reich-${x.id}'), value: x.name, hint: tr('Name'), onChanged: (v) => set((r) => r.name = v.trim(), merge: 'name')),
           PanelButton.icon(Icons.link, tr('Idee verknüpfen …'), () => host.linkRealm(x)),
+        ],
+        if ((e?.title ?? x.name).trim() case final name when name.isNotEmpty)
+          PanelButton.icon(Icons.title, tr('Namen auf die Karte schreiben'), () => _writeName(x, name)),
         PanelNote(tr('Farbe')),
         PanelColors(colors: realmColors, value: x.color, onPick: (c) => set((r) => r.color = c)),
       ],

@@ -662,7 +662,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> implements MapPanelHost {
               ),
             ),
             if (map != null) ...[
-              StyleButton(style: map.chosenStyle, onPick: _setStyle),
+              if (ed != null) _onEditor(ed, () => StyleButton(style: ed.map.chosenStyle, onPick: _setStyle)),
               const SizedBox(width: 12),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 200),
@@ -975,7 +975,14 @@ class _WorldMapsPageState extends State<WorldMapsPage> implements MapPanelHost {
 
   Widget _floatSep(Palette p) => Container(width: 1, height: 24, color: p.line, margin: const EdgeInsets.symmetric(horizontal: 2));
 
-  void _open(_Sheet s) => setState(() => _sheet = _sheet == s ? null : s);
+  void _open(_Sheet s) {
+    setState(() => _sheet = _sheet == s ? null : s);
+    final x = _ed?.one;
+    if (_sheet != _Sheet.settings || x == null) return;
+    // Das Markierte in den freien Teil über dem Blatt holen.
+    final stage = _stage;
+    stage?.reveal(_ed!.boundsOfItem(x), stage.view.height * (1 - _sheetFrac));
+  }
 
   Widget _dock(Palette p, MapEditor ed) {
     final tool = MapToolIcon(ed.tool, size: 22, color: p.accent);

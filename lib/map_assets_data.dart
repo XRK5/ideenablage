@@ -327,6 +327,7 @@ const _stamps = <MapStampAsset>[
   MapStampAsset('treePinesSmall', 'natur', 'Kleine Tannen', 'Tree pines small'),
   MapStampAsset('treeTall', 'natur', 'Hoher Baum', 'Tree tall'),
   MapStampAsset('vulcano', 'natur', 'Vulkan', 'Vulcano'),
+  MapStampAsset('waves', 'natur', 'Wellen', 'Waves'),
   MapStampAsset('arrowCorner', 'zeichen', 'Pfeil Ecke', 'Arrow corner'),
   MapStampAsset('arrowCornerSquare', 'zeichen', 'Pfeil Ecke eckig', 'Arrow corner square'),
   MapStampAsset('arrowCrossing', 'zeichen', 'Pfeil Kreuzung', 'Arrow crossing'),

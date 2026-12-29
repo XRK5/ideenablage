@@ -3,6 +3,24 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## v1.27.0
+
+**Landkarten: neuer Editor** (Welt und Region)
+- Neue Karte: Kartenart (Welt, Region, leer oder eigenes Bild) und Stil wählen. Vier Stile, jederzeit umschaltbar: Pergament, Farbig, Tusche, Blaupause.
+- Land malen: Die Küste mit Uferlinien zeichnet die App selbst, glatt bis zackig.
+- Gelände malen: Wald, Gras, Wüste, Schnee, Sumpf, Fels, auf Wunsch gleich mit passenden Stempeln.
+- Linien: Fluss, Straße, Handelsweg, Grenze. Alle Punkte lassen sich später verschieben.
+- Streupinsel: viele Bäume, Berge, Häuser … auf einmal, Wege bleiben frei.
+- Reiche als farbige Flächen, mit einer Idee verknüpft.
+- Freie, gebogene Schrift für Meere, Gebirge, Reiche und Orte.
+- Stempel: mehrere markieren, kopieren, spiegeln, frei drehen, färben, vor und zurück; eigene Bilder als Stempel. Beim Vergrößern bleiben sie scharf.
+- Ebenen ausblenden, sperren und umsortieren. Maßstab und Legende.
+- Als PNG oder PDF speichern.
+- Rückgängig und Wiederholen für alles. Handy: Werkzeuge schweben unten, ein Finger zeichnet, zwei verschieben und zoomen.
+- Vorhandene Karten, Pins und Stempel bleiben, wie sie sind.
+
+Neues Datenformat für Karten: bitte alle Geräte zusammen aktualisieren.
+
 ## v1.25.0
 
 **Sparsamer im Hintergrund** (gleiche Funktionen, weniger Netz, Akku und Schreibzugriffe)

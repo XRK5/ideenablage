@@ -1227,5 +1227,8 @@
   "stark": "strong",
   "{0} Stempel markiert": "{0} stamps selected",
   "{0} Teile markiert": "{0} items selected",
-  "Über das Meer malen fügt Land an. Die Küste zeichnet die App selbst.": "Painting over the sea adds land. The app draws the coast itself."
+  "Über das Meer malen fügt Land an. Die Küste zeichnet die App selbst.": "Painting over the sea adds land. The app draws the coast itself.",
+  "Kartenschrift": "Map font",
+  "IM FELL English, digital umgesetzt von Igino Marini, Lizenz OFL 1.1 (frei).": "IM FELL English, digitized by Igino Marini, license OFL 1.1 (free).",
+  "Namen auf die Karte schreiben": "Write the name on the map"
 }

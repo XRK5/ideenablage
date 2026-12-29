@@ -14,8 +14,14 @@ Willdabeast, Kier Heyl, DarkZaitzev, Lucas, Zeromancer, Cathelineau.
 ## Karten-Stempel und Pergament: Kenney
 
 „Cartography Pack“ von [Kenney](https://kenney.nl), Lizenz [CC0](https://creativecommons.org/publicdomain/zero/1.0/)
-([Download](https://opengameart.org/content/cartography-pack)). Dateien: `assets/map_stamps/` (Retina-PNGs),
-`assets/parchment/` (Pergament-Texturen, als JPEG verkleinert).
+([Download](https://opengameart.org/content/cartography-pack)). Dateien: `assets/map_art/stamps.txt`
+(als Vektorzeichnungen mit Füllfläche nachgezeichnet), `assets/parchment/` (Pergament-Texturen, als JPEG verkleinert).
+
+## Kartenschrift: IM FELL
+
+„IM FELL English“ und „IM FELL English SC“, digital umgesetzt von Igino Marini
+([iginomarini.com](https://iginomarini.com/fell/)), Lizenz [SIL Open Font License 1.1](https://openfontlicense.org).
+Dateien und Lizenztext: `assets/fonts/`.
 
 ---
 
@@ -23,4 +29,5 @@ Willdabeast, Kier Heyl, DarkZaitzev, Lucas, Zeromancer, Cathelineau.
 
 Symbols: [game-icons.net](https://game-icons.net), CC BY 3.0, by Lorc, Delapouite, Skoll, Sbed, Carl Olsen,
 Caro Asercion, Willdabeast, Kier Heyl, DarkZaitzev, Lucas, Zeromancer, Cathelineau.
-Map stamps and parchment: “Cartography Pack” by [Kenney](https://kenney.nl), CC0.
+Map stamps (traced as vector drawings) and parchment: “Cartography Pack” by [Kenney](https://kenney.nl), CC0.
+Map font: “IM FELL English” and “IM FELL English SC” by [Igino Marini](https://iginomarini.com/fell/), SIL OFL 1.1.

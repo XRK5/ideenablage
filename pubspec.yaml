@@ -82,7 +82,6 @@ flutter:
     - assets/i18n/
     - assets/symbols/
     - assets/map_art/
-    - assets/map_stamps/
     - assets/parchment/
 
   # To add assets to your application, add an assets section, like this:

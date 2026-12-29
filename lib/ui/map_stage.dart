@@ -143,6 +143,12 @@ class MapStageState extends State<MapStage> with PanZoom {
 
   void fit() => setState(() => fitRect((Offset.zero & ed.size).inflate(ed.size.longestSide * .012)));
 
+  /// Handy: Die Karte füllt den Bildschirm, statt als schmaler Streifen in der Mitte zu liegen.
+  void _cover() {
+    zoom = math.max(view.width / ed.size.width, view.height / ed.size.height).clamp(minZoom, maxZoom);
+    pan = view.center(Offset.zero) - ed.size.center(Offset.zero) * zoom;
+  }
+
   /// [r] (Karten-Einheiten) in den oberen, freien Teil holen (Handy, Blatt ist offen).
   void reveal(Rect r, double freeHeight) {
     final at = MapView(pan, zoom).toScreen(r.center);
@@ -349,7 +355,7 @@ class MapStageState extends State<MapStage> with PanZoom {
             pan = v.pan;
             zoom = v.zoom;
           } else {
-            fitRect((Offset.zero & ed.size).inflate(ed.size.longestSide * .012));
+            view.width < 600 ? _cover() : fitRect((Offset.zero & ed.size).inflate(ed.size.longestSide * .012));
           }
         }
         seen[key] = (pan: pan, zoom: zoom);
