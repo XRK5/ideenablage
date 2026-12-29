@@ -91,6 +91,13 @@ Future<void> main(List<String> args) async {
       // Wecker klingelt gerade? Dann das Weckerfenster zeigen.
       reminders.checkRingingAlarm();
     },
+    // PC: Klick ins Fenster, das die ganze Zeit offen war. Dann kurz nach Neuem fragen (kein Timer; war
+    // der letzte Abgleich gerade erst, passiert nichts).
+    onResume: () {
+      if (!Desktop.isLinux && !Desktop.isWindows) return;
+      store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
+      store.sync.pullIfStale();
+    },
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
       await store.discardHeldBoards();
