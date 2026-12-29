@@ -13,7 +13,7 @@ bool typingInField() {
   return c != null && (c.widget is EditableText || c.findAncestorStateOfType<EditableTextState>() != null);
 }
 
-/// Gemeinsame Bedienung von Beziehungsnetz und Landkarten, genauso wie im Storyboard:
+/// Gemeinsame Bedienung von Beziehungsnetz, Landkarten und Welt-Zeitleiste, genauso wie im Storyboard:
 /// Ziehen schiebt, Mausrad zoomt an der Maus (mit Umschalt schieben), zwei Finger auf Touchscreen
 /// und Touchpad zoomen und schieben, + − F auf der Tastatur.
 mixin PanZoom<T extends StatefulWidget> on State<T> {
@@ -37,14 +37,16 @@ mixin PanZoom<T extends StatefulWidget> on State<T> {
   double _zoomStart = 1;
   Offset _anchor = Offset.zero;
 
+  /// Bildschirmstelle → Stelle auf der Fläche; [fromWorld] ist der Weg zurück (noch ohne [pan]).
   Offset toWorld(Offset local) => (local - pan) / zoom;
+  Offset fromWorld(Offset world) => world * zoom;
 
   double _clamp(double z) => z.clamp(minZoom, maxZoom).toDouble();
 
   void zoomAt(Offset local, double factor) => setState(() {
     final a = toWorld(local);
     zoom = _clamp(zoom * factor);
-    pan = local - a * zoom;
+    pan = local - fromWorld(a);
   });
 
   void zoomBy(double factor) => zoomAt(view.center(Offset.zero), factor);
@@ -59,6 +61,8 @@ mixin PanZoom<T extends StatefulWidget> on State<T> {
   /// Aufgesetzt. true = zweiter Finger: Zoomen beginnt, Gezogenes loslassen.
   bool pointerDown(PointerDownEvent ev) {
     if (pointers.isEmpty) moved = false;
+    // Daumentasten der Maus heißen Zurück und Vorwärts, nicht Ziehen oder Klicken.
+    if (ev.buttons & (kBackMouseButton | kForwardMouseButton) != 0) return true;
     pointers[ev.pointer] = ev.localPosition;
     if (pointers.length == 1) {
       downAt = ev.localPosition;
@@ -84,7 +88,7 @@ mixin PanZoom<T extends StatefulWidget> on State<T> {
       final ps = pointers.values.toList();
       setState(() {
         zoom = _clamp(_zoomStart * (ps[0] - ps[1]).distance / _pinchDist!);
-        pan = (ps[0] + ps[1]) / 2 - _anchor * zoom;
+        pan = (ps[0] + ps[1]) / 2 - fromWorld(_anchor);
       });
       return null;
     }
@@ -124,7 +128,7 @@ mixin PanZoom<T extends StatefulWidget> on State<T> {
 
   void padUpdate(PointerPanZoomUpdateEvent ev) => setState(() {
     zoom = _clamp(_zoomStart * ev.scale);
-    pan = ev.localPosition + ev.pan - _anchor * zoom;
+    pan = ev.localPosition + ev.pan - fromWorld(_anchor);
   });
 
   /// + − F wie im Storyboard.
