@@ -12,6 +12,7 @@ import '../store.dart';
 import '../sync/sync_service.dart' show SyncLogEntry;
 import 'package:url_launcher/url_launcher.dart';
 import '../calendar_file.dart';
+import '../kde_calendar.dart';
 import '../desktop.dart';
 import '../linux_desktop.dart';
 import 'data_actions.dart';
@@ -135,12 +136,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: Text(tr('Eigene Termine im KDE-Kalender')),
                 subtitle: Text(tr('Hält eine Kalenderdatei aktuell, die KDE mitliest. Nur zum Ansehen, ohne Erinnerungen.')),
                 value: store.calendarFile,
-                onChanged: (v) => store.calendarFile = v,
+                onChanged: (v) => _kdeCalendar(context, v),
               ),
             if (CalendarFile.offered(store) && store.calendarFile) ...[
               const SizedBox(height: 4),
               Text(
-                tr('Einmal einrichten: in KOrganizer oder Merkuro einen Kalender hinzufügen, „ICal-Kalenderdatei“ wählen und diesen Pfad einfügen.'),
+                tr('Fehlt er dort: in KOrganizer oder Merkuro einen Kalender hinzufügen, „ICal-Kalenderdatei“ wählen und diesen Pfad einfügen.'),
                 style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
               ),
               Row(
@@ -350,6 +351,19 @@ class _SettingsPageState extends State<SettingsPage> {
     messenger.showSnackBar(SnackBar(
       content: Text(ok ? tr('Kommt in 1 Minute. Zum Testen die App jetzt schließen.') : tr('Das System hat die Erinnerung nicht angenommen.')),
       duration: const Duration(seconds: 6),
+    ));
+  }
+
+  /// Kalenderdatei ein- oder ausschalten und in KDE gleich mit ein- oder austragen.
+  Future<void> _kdeCalendar(BuildContext context, bool on) async {
+    final store = AppScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final path = CalendarFile.of(store).path;
+    store.calendarFile = on;
+    if (!on) return KdeCalendar.remove(path);
+    final ok = await KdeCalendar.add(path, tr('Ideenablage'));
+    messenger.showSnackBar(SnackBar(
+      content: Text(ok ? tr('Deine Termine stehen jetzt im KDE-Kalender.') : tr('KDE-Kalender nicht erreichbar, bitte von Hand eintragen.')),
     ));
   }
 
