@@ -395,7 +395,10 @@ class MapPanel extends StatelessWidget {
   /// Nichts markiert: Maßstab und Legende der Karte.
   List<Widget> _mapPanel() {
     final l = _map.legend;
-    void set(MapLegend Function(MapLegend l) f, {String? merge}) => ed.edit(() => _map.legend = f(l ?? defaultLegend(_map.kind).copyWith(legend: false, scale: false)), merge: merge);
+    void set(MapLegend Function(MapLegend l) f, {String? merge}) => ed.edit(() {
+      _map.legend = f(l ?? defaultLegend(_map.kind).copyWith(legend: false, scale: false));
+      if (!_map.layers.visible(MapLayer.legend)) _map.layers = _map.layers.toggleHidden(MapLayer.legend);
+    }, merge: merge);
     return [
       PanelTitle(_map.name),
       PanelNote(tr('Nichts markiert')),
@@ -565,21 +568,34 @@ class MapPanel extends StatelessWidget {
     ];
   }
 
+  Widget _scatterTile(ScatterSet s) {
+    final on = !_set.scatterErase && _set.scatter == s;
+    void pick() => _pick(() {
+      _set
+        ..scatter = s
+        ..scatterErase = false;
+    });
+    if (s == ScatterSet.own && _set.stamp.startsWith(MapStamp.ownPrefix)) return _ownTile(_set.stamp, on, pick);
+    return StampTile(ids: ed.stampsOf(s), name: scatterName(s), on: on, look: _look, onTap: pick);
+  }
+
+  /// Eigenes Bild als Knopf.
+  Widget _ownTile(String asset, bool on, VoidCallback pick) => PanelButton(
+    on: on,
+    height: 52,
+    tip: tr('Eigenes Bild'),
+    padding: const EdgeInsets.all(4),
+    onTap: pick,
+    child: ListenableBuilder(
+      listenable: ed.canvas,
+      builder: (_, _) => RawImage(image: ed.images.file(ed.stampFile(asset.substring(MapStamp.ownPrefix.length))), fit: BoxFit.contain),
+    ),
+  );
+
   List<Widget> _scatter() => [
     PanelTitle(tr('Streuen')),
     PanelGrid(4, gap: 6, [
-      for (final s in ScatterSet.values)
-        StampTile(
-          ids: ed.stampsOf(s),
-          name: scatterName(s),
-          on: !_set.scatterErase && _set.scatter == s,
-          look: _look,
-          onTap: () => _pick(() {
-            _set
-              ..scatter = s
-              ..scatterErase = false;
-          }),
-        ),
+      for (final s in ScatterSet.values) _scatterTile(s),
     ]),
     PanelButton(
       on: _set.scatterErase,
@@ -627,16 +643,7 @@ class MapPanel extends StatelessWidget {
         PanelNote(tr('Eigene Bilder')),
         wrap([
           for (final a in own)
-            SizedBox(
-              width: 52,
-              child: PanelButton(
-                on: _set.stamp == a,
-                height: 52,
-                padding: const EdgeInsets.all(4),
-                onTap: () => _pick(() => _set.stamp = a),
-                child: RawImage(image: ed.images.file(ed.stampFile(a.substring(MapStamp.ownPrefix.length))), fit: BoxFit.contain),
-              ),
-            ),
+            SizedBox(width: 52, child: _ownTile(a, _set.stamp == a, () => _pick(() => _set.stamp = a))),
         ]),
       ],
       for (final g in stampGroups)

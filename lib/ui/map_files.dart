@@ -25,9 +25,21 @@ const exportSide = 4000;
 Future<ui.Image> renderMap(MapEditor ed, {int side = exportSide}) async {
   ed.prepareScene();
   await ed.scene.settled();
+  final size = ed.size, k = side / size.longestSide;
+  // Bilder von Pins und eigenen Stempeln außerhalb des gezeigten Ausschnitts werden erst beim Zeichnen
+  // geladen: einmal zur Probe, dann richtig.
+  _record(ed, k).dispose();
   await ed.images.settled();
-  final size = ed.size, k = side / size.longestSide, sheet = Offset.zero & size;
-  final rec = ui.PictureRecorder(), c = Canvas(rec);
+  final pic = _record(ed, k);
+  try {
+    return await pic.toImage((size.width * k).round(), (size.height * k).round());
+  } finally {
+    pic.dispose();
+  }
+}
+
+ui.Picture _record(MapEditor ed, double k) {
+  final sheet = Offset.zero & ed.size, rec = ui.PictureRecorder(), c = Canvas(rec);
   c.scale(k);
   c.clipRect(sheet);
   ed.scene.paintGround(c);
@@ -42,15 +54,11 @@ Future<ui.Image> renderMap(MapEditor ed, {int side = exportSide}) async {
     }
     c.restore();
   }
-  final pic = rec.endRecording();
-  try {
-    return await pic.toImage((size.width * k).round(), (size.height * k).round());
-  } finally {
-    pic.dispose();
-  }
+  return rec.endRecording();
 }
 
 Future<void> exportMap(BuildContext context, MapEditor ed, {required bool pdf}) async {
+  if (ed.size.isEmpty) return;
   final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context, rootNavigator: true);
   void say(String t) => messenger.showSnackBar(SnackBar(content: Text(t)));
   showDialog<void>(

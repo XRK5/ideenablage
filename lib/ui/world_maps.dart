@@ -10,6 +10,7 @@ import '../i18n.dart';
 import '../main.dart';
 import '../map_assets.dart';
 import '../models.dart';
+import '../search.dart';
 import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
@@ -138,6 +139,8 @@ class _WorldMapsPageState extends State<WorldMapsPage> implements MapPanelHost {
     final ed = MapEditor(_store!, map);
     // Karten, die nur aus Land bestehen, beginnen mit dem Wasserpinsel.
     ed.set.land = map.land?.grid.cells.contains(0) ?? false;
+    // Eigene Stempelbilder gehören zur Karte, von der sie stammen.
+    if (ed.set.stamp.startsWith(MapStamp.ownPrefix)) ed.set.stamp = 'castle';
     multi = false;
     _sheet = null;
     _hint = true;
@@ -1300,7 +1303,7 @@ class _IdeaPickerState extends State<_IdeaPicker> {
         store
             .worldEntries()
             .where((e) => !onMap.contains(e.id) && !e.isEmpty)
-            .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
+            .where((e) => matchesQuery(store.searchText(e), q))
             .toList()
           // Orte zuerst.
           ..sort((a, b) => (a.typeId == 'ort' ? 0 : 1).compareTo(b.typeId == 'ort' ? 0 : 1));

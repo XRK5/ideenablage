@@ -120,7 +120,8 @@ class MapStageState extends State<MapStage> with PanZoom {
   void _stopImage() {
     _stream?.removeListener(_onImage);
     _stream = null;
-    ed.scene.background = null;
+    // Nur das eigene Bild wegnehmen: Beim Austausch des Bildes zeigt schon die neue Fläche ihres.
+    if (_image == null || identical(ed.scene.background, _image!.image)) ed.scene.background = null;
     _image?.dispose();
     _image = null;
   }
