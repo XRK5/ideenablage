@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 
 import 'models.dart';
+import 'search.dart' show matchesQuery;
 import 'i18n.dart';
 
 enum EntrySort {
@@ -97,12 +98,13 @@ class EntryFilter {
   }
 
   /// Filtert und sortiert. Angeheftete Ideen stehen immer oben.
-  List<Entry> apply(Iterable<Entry> entries, {String? categoryId, String query = ''}) {
-    final q = query.trim().toLowerCase();
+  /// [textOf]: worin gesucht wird, sonst Titel, Text, Dateinamen und Tags.
+  List<Entry> apply(Iterable<Entry> entries, {String? categoryId, String query = '', String Function(Entry e)? textOf}) {
+    textOf ??= (e) => '${e.title} ${e.text} ${e.files.join(' ')} ${e.tags.join(' ')}';
+    final searching = query.trim().isNotEmpty;
     final list = entries
         .where((e) => categoryId == null || e.categoryId == categoryId)
-        .where((e) =>
-            q.isEmpty || '${e.title} ${e.text} ${e.files.join(' ')} ${e.tags.join(' ')}'.toLowerCase().contains(q))
+        .where((e) => !searching || matchesQuery(textOf!(e), query))
         .where(matches)
         .toList();
     final pos = {for (var i = 0; i < manualOrder.length; i++) manualOrder[i]: i};

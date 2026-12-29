@@ -17,10 +17,12 @@ import '../storyboard_model.dart';
 import 'board.dart';
 import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
 import 'menus.dart';
+import 'nav.dart';
 import 'prompt_panel.dart';
 import 'shell.dart' show Section;
 import 'entry_page.dart';
 import 'theme.dart';
+import 'view_memory.dart';
 import 'worlds_ui.dart';
 import 'lexicon.dart' show steckbriefFacts;
 import 'steckbrief.dart';
@@ -29,9 +31,6 @@ import '../i18n.dart';
 
 /// Wunsch, ein bestimmtes Board zu zeigen (z. B. aus dem Rückverweis in einer Idee). Die Shell hört darauf.
 final storyboardRequest = ValueNotifier<String?>(null);
-
-/// Zurück-Taste im Storyboard: schließt erst das Bearbeitungsfeld bzw. die Auswahl. true = erledigt.
-bool Function()? storyboardBackHandler;
 
 enum _View { board, timeline }
 
@@ -103,7 +102,6 @@ class _StoryboardPageState extends State<StoryboardPage> {
   double? pinchDist, pinchZoom;
   Offset? pinchMid, pinchPan;
   String? shownId;
-  final Map<String, ({Offset pan, double zoom})> views = {};
   String? lastTapId;
   DateTime lastTap = DateTime(2000);
   final focus = FocusNode();
@@ -260,7 +258,17 @@ class _StoryboardPageState extends State<StoryboardPage> {
   @override
   void initState() {
     super.initState();
-    storyboardBackHandler = _onBack;
+    pageBack = _onBack;
+  }
+
+  void _showAsBoard() => setState(() {
+        view = _View.board;
+        ViewMemory.of(_store!).boardAsTimeline = false;
+      });
+
+  /// Ausschnitt und Zoom des gezeigten Boards merken (gilt, solange die App läuft).
+  void _rememberView() {
+    if (shownId != null && _store != null) ViewMemory.of(_store!).canvas[shownId!] = (pan: pan, zoom: zoom);
   }
 
   @override
@@ -268,6 +276,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     super.didChangeDependencies();
     if (_store == null) {
       _store = AppScope.of(context);
+      if (ViewMemory.of(_store!).boardAsTimeline) view = _View.timeline;
       // Solange das Storyboard offen ist, wird nicht automatisch abgeglichen. Vorher aber den neuesten
       // Stand holen; ungespeicherte Änderungen werden dabei zusammengeführt, nicht überschrieben.
       _store!.sync.pullIfStale(minGap: const Duration(seconds: 30));
@@ -277,7 +286,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
 
   @override
   void dispose() {
-    if (storyboardBackHandler == _onBack) storyboardBackHandler = null;
+    if (pageBack == _onBack) pageBack = null;
+    _rememberView();
     // Storyboard verlassen: Änderungen speichern (oder mit Schalter aus verwerfen), danach wird abgeglichen.
     final store = _store;
     final shown = _shownBoard;
@@ -1538,8 +1548,10 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (_shownBoard != b.id) {
       // Board von außen gewechselt: das vorige nach Schalterstellung behandeln.
       final prev = _shownBoard;
-      if (prev != null && _saveMode == false) unawaited(store.discardBoard(prev));
-      if (prev != null) _saveMode = null;
+      if (prev != null) {
+        unawaited(_saveMode == false ? store.discardBoard(prev) : store.commitBoards());
+        _saveMode = null;
+      }
       _shownBoard = b.id;
       promptOpen = false;
       _clearSelection();
@@ -1570,11 +1582,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
             selected: sel,
             onPick: (id) {
               // Karte im Board zeigen.
-              setState(() => view = _View.board);
+              _showAsBoard();
               _jumpTo(b.id, id);
             },
             onJump: (boardId, cardId) {
-              setState(() => view = _View.board);
+              _showAsBoard();
               _jumpTo(boardId, cardId);
             },
           );
@@ -1789,6 +1801,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     selected: {view},
     onSelectionChanged: (v) => setState(() {
       view = v.first;
+      if (_store != null) ViewMemory.of(_store!).boardAsTimeline = view == _View.timeline;
       connect = false;
       from = null;
       // Bearbeitungsfeld schließen, es gehört zur Board-Ansicht.
@@ -2112,9 +2125,9 @@ class _StoryboardPageState extends State<StoryboardPage> {
           canvasSize = box.biggest;
           if (shownId != b.id) {
             // Jedes Board merkt sich Ausschnitt und Zoom; beim ersten Öffnen wird alles gezeigt.
-            if (shownId != null) views[shownId!] = (pan: pan, zoom: zoom);
+            _rememberView();
             shownId = b.id;
-            final v = views[b.id];
+            final v = ViewMemory.of(store).canvas[b.id];
             if (pendingFocus != null) {
               WidgetsBinding.instance.addPostFrameCallback((_) => _focusPending());
             } else if (v != null) {

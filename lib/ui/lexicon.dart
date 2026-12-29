@@ -5,10 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n.dart';
 import '../main.dart';
 import '../models.dart';
+import '../search.dart';
 import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
+import 'nav.dart';
+import 'shell.dart' show SettingsGear;
 import 'theme.dart';
+import 'view_memory.dart';
 import 'worlds_ui.dart';
 
 /// Lexikon: alle Ideen mit Typ der gewählten Welt, nach Typ gruppiert, mit Lese-Ansicht.
@@ -21,37 +25,94 @@ class LexiconPage extends StatefulWidget {
 
 class _LexiconPageState extends State<LexiconPage> {
   final _search = TextEditingController();
-  String? _selected;
+  final _searchFocus = FocusNode();
+  ViewMemory? _memory;
+  String? get _selected => _memory?.lexiconEntry;
+
+  /// Vorher gelesene Einträge (breites Fenster), für „Zurück“.
+  final List<String> _read = [];
+
+  @override
+  void initState() {
+    super.initState();
+    pageBack = _onBack;
+    pageFind = _onFind;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_memory != null) return;
+    _memory = ViewMemory.of(AppScope.of(context));
+    _search.text = _memory!.lexiconQuery;
+  }
 
   @override
   void dispose() {
+    if (pageBack == _onBack) pageBack = null;
+    if (pageFind == _onFind) pageFind = null;
     _search.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
-  List<Entry> _items(AppStore store) {
-    final q = _search.text.trim().toLowerCase();
-    return store
-        .worldEntries()
-        .where((e) => store.typeOf(e) != null)
-        .where((e) => q.isEmpty || e.title.toLowerCase().contains(q) || e.text.toLowerCase().contains(q))
-        .toList()
-      ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+  void _onFind() {
+    _searchFocus.requestFocus();
+    _search.selection = TextSelection(baseOffset: 0, extentOffset: _search.text.length);
   }
+
+  /// Zurück: zum vorher gelesenen Eintrag, dann die Suche leeren.
+  bool _onBack() {
+    final store = AppScope.of(context);
+    while (_read.isNotEmpty) {
+      final id = _read.removeLast();
+      final e = store.entry(id);
+      if (e == null || e.deleted) continue;
+      setState(() => _memory!.lexiconEntry = id);
+      return true;
+    }
+    if (_search.text.isEmpty) return false;
+    _setQuery('');
+    return true;
+  }
+
+  void _setQuery(String v) {
+    if (_search.text != v) _search.text = v;
+    setState(() => _memory!.lexiconQuery = v);
+  }
+
+  List<Entry> _items(AppStore store) =>
+      store.worldEntries().where((e) => store.typeOf(e) != null).where((e) => matchesQuery(store.searchText(e), _search.text)).toList()
+        ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
 
   void _open(BuildContext context, Entry e, bool narrow) {
     if (narrow) {
+      final store = AppScope.of(context);
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (c) => Scaffold(
-            backgroundColor: Palette.of(c).ground,
-            appBar: AppBar(title: Text(e.title)),
-            body: LexiconReader(entryId: e.id, onOpen: (x) => _open(c, x, true)),
+          builder: (_) => IdeaTrail(
+            first: e.id,
+            from: tr('Lexikon'),
+            builder: (c, id, trail) => Scaffold(
+              backgroundColor: Palette.of(c).ground,
+              appBar: AppBar(
+                title: Text(trail.backLabel(store), style: const TextStyle(fontSize: 15)),
+                actions: [
+                  if (trail.canForward)
+                    IconButton(tooltip: tr('Vorwärts (Alt+→)'), onPressed: trail.forward, icon: const Icon(Icons.arrow_forward)),
+                  if (trail.deep) IconButton(tooltip: tr('Schließen'), onPressed: trail.close, icon: const Icon(Icons.close)),
+                ],
+              ),
+              body: LexiconReader(entryId: id, onOpen: (x) => trail.open(x.id)),
+            ),
           ),
         ),
       );
-    } else {
-      setState(() => _selected = e.id);
+    } else if (e.id != _selected) {
+      setState(() {
+        if (_selected != null) _read.add(_selected!);
+        _memory!.lexiconEntry = e.id;
+      });
     }
   }
 
@@ -71,9 +132,16 @@ class _LexiconPageState extends State<LexiconPage> {
     final list = ListView(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 24, narrow ? 16 : 28, narrow ? 12 : 16, 48),
       children: [
-        Text(
-          tr('Lexikon'),
-          style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                tr('Lexikon'),
+                style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+              ),
+            ),
+            const SettingsGear(),
+          ],
         ),
         const SizedBox(height: 4),
         Text(
@@ -85,10 +153,14 @@ class _LexiconPageState extends State<LexiconPage> {
         const SizedBox(height: 14),
         TextField(
           controller: _search,
-          onChanged: (_) => setState(() {}),
+          focusNode: _searchFocus,
+          onChanged: _setQuery,
           decoration: InputDecoration(
             isDense: true,
             prefixIcon: const Icon(Icons.search, size: 20),
+            suffixIcon: _search.text.isEmpty
+                ? null
+                : IconButton(tooltip: tr('Suche leeren'), onPressed: () => _setQuery(''), icon: const Icon(Icons.close, size: 18)),
             hintText: tr('Im Lexikon suchen'),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
           ),
@@ -98,7 +170,9 @@ class _LexiconPageState extends State<LexiconPage> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 32),
             child: Text(
-              tr('Noch keine Einträge. Gib einer Idee einen Typ (z. B. Figur oder Ort), dann erscheint sie hier.'),
+              _search.text.trim().isNotEmpty
+                  ? tr('Keine Einträge gefunden.')
+                  : tr('Noch keine Einträge. Gib einer Idee einen Typ (z. B. Figur oder Ort), dann erscheint sie hier.'),
               style: TextStyle(color: p.muted),
             ),
           ),
@@ -136,7 +210,15 @@ class _LexiconPageState extends State<LexiconPage> {
                 ? Center(
                     child: Text(tr('Eintrag links auswählen'), style: TextStyle(color: p.muted)),
                   )
-                : LexiconReader(key: ValueKey(selected.id), entryId: selected.id, onOpen: (x) => _open(context, x, false)),
+                : LexiconReader(
+                    key: ValueKey(selected.id),
+                    entryId: selected.id,
+                    onOpen: (x) => _open(context, x, false),
+                    back: switch (_read.isEmpty ? null : store.entry(_read.last)) {
+                      final e? when !e.deleted => (label: tr('Zurück: {0}', {'0': e.title.isEmpty ? tr('Ohne Titel') : e.title}), onTap: _onBack),
+                      _ => null,
+                    },
+                  ),
           ),
         ],
       ),
@@ -205,9 +287,12 @@ class _LexiconRow extends StatelessWidget {
 
 /// Lese-Ansicht einer Idee: Bild, Steckbrief, Text mit erkannten Namen, Beziehungen, Teile.
 class LexiconReader extends StatelessWidget {
-  const LexiconReader({super.key, required this.entryId, required this.onOpen});
+  const LexiconReader({super.key, required this.entryId, required this.onOpen, this.back});
   final String entryId;
   final void Function(Entry e) onOpen;
+
+  /// Zurück zum vorher gelesenen Eintrag (Lexikon im breiten Fenster).
+  final ({String label, VoidCallback onTap})? back;
 
   @override
   Widget build(BuildContext context) {
@@ -234,8 +319,18 @@ class LexiconReader extends StatelessWidget {
     final facts = steckbriefFacts(context, e, onOpen);
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow ? 16 : 28, narrow ? 16 : 32, 48),
+      padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow || back != null ? 16 : 28, narrow ? 16 : 32, 48),
       children: [
+        if (back != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: p.muted, padding: const EdgeInsets.only(right: 12)),
+              onPressed: back!.onTap,
+              icon: const Icon(Icons.arrow_back, size: 18),
+              label: Text(back!.label, overflow: TextOverflow.ellipsis),
+            ),
+          ),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

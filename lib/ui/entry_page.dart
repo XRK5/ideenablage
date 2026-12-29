@@ -13,6 +13,8 @@ import '../storyboard_model.dart';
 import 'board.dart';
 import 'calendar.dart';
 import 'event_dialog.dart';
+import 'entry_actions.dart' show confirmDeleteEntries;
+import 'nav.dart';
 import 'steckbrief.dart';
 import 'storyboard.dart';
 import 'world_maps.dart';
@@ -23,9 +25,12 @@ import '../i18n.dart';
 
 /// Ansicht und Bearbeitung eines Eintrags. Änderungen werden automatisch gespeichert.
 class EntryPage extends StatefulWidget {
-  const EntryPage({super.key, required this.entryId, this.isNew = false});
+  const EntryPage({super.key, required this.entryId, this.isNew = false, this.trail});
   final String entryId;
   final bool isNew;
+
+  /// Verlauf, in dem die Idee geöffnet wurde (Zurück, Vorwärts, Schließen).
+  final IdeaTrailState? trail;
 
   @override
   State<EntryPage> createState() => _EntryPageState();
@@ -161,21 +166,11 @@ class _EntryPageState extends State<EntryPage> {
   }
 
   Future<void> _delete() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(tr('Eintrag löschen?')),
-        content: Text(tr('Der Eintrag und alle angehängten Dateien werden entfernt.')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Abbrechen'))),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Löschen'))),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    if (!await confirmDeleteEntries(context, 1)) return;
     _debounce?.cancel();
     await store.deleteEntry(entry!);
-    if (mounted) Navigator.pop(context);
+    if (!mounted) return;
+    widget.trail != null ? widget.trail!.leaveDeleted() : Navigator.pop(context);
   }
 
   @override
@@ -350,16 +345,25 @@ class _EntryPageState extends State<EntryPage> {
       ],
     );
 
-    return Scaffold(
+    final trail = widget.trail;
+    final page = Scaffold(
       appBar: AppBar(
-        title: Text(tr('Zurück zur Pinnwand'), style: TextStyle(fontSize: 15)),
+        title: Text(trail?.backLabel(store) ?? tr('Zurück'), style: TextStyle(fontSize: 15)),
         actions: [
-          TextButton.icon(
-            onPressed: () => store.setEntryDone(e, !e.done),
-            icon: Icon(e.done ? Icons.check_circle : Icons.radio_button_unchecked,
-                color: e.done ? Palette.of(context).kind(DayItemKind.event) : null),
-            label: Text(e.done ? tr('Erledigt {0}', {'0': DateFormat(tr('d.M.')).format(e.doneAt!)}) : tr('Erledigt')),
-          ),
+          if (trail != null && trail.canForward)
+            IconButton(tooltip: tr('Vorwärts (Alt+→)'), onPressed: trail.forward, icon: const Icon(Icons.arrow_forward)),
+          if (MediaQuery.sizeOf(context).width >= 600)
+            TextButton.icon(
+              onPressed: () => store.setEntryDone(e, !e.done),
+              icon: _doneIcon(e, p),
+              label: Text(e.done ? tr('Erledigt {0}', {'0': DateFormat(tr('d.M.')).format(e.doneAt!)}) : tr('Erledigt')),
+            )
+          else
+            IconButton(
+              tooltip: e.done ? tr('Haken entfernen') : tr('Als erledigt abhaken'),
+              onPressed: () => store.setEntryDone(e, !e.done),
+              icon: _doneIcon(e, p),
+            ),
           IconButton(
             tooltip: e.pinned ? tr('Nicht mehr anheften') : tr('Anheften (steht dann oben)'),
             onPressed: () => store.togglePinned(e),
@@ -371,6 +375,9 @@ class _EntryPageState extends State<EntryPage> {
             icon: const Icon(Icons.ios_share_outlined),
           ),
           IconButton(tooltip: tr('Eintrag löschen'), onPressed: _delete, icon: const Icon(Icons.delete_outline)),
+          // Mehrere Ideen tief: in einem Schritt dorthin zurück, wo die erste geöffnet wurde.
+          if (trail != null && trail.deep)
+            IconButton(tooltip: tr('Schließen'), onPressed: trail.close, icon: const Icon(Icons.close)),
           const SizedBox(width: 8),
         ],
       ),
@@ -388,7 +395,17 @@ class _EntryPageState extends State<EntryPage> {
             : Column(children: [article, const SizedBox(height: 16), side]),
       ),
     );
+    // Beim Schließen sofort speichern: gerade Getipptes zählt schon, wenn geprüft wird, ob die Idee leer ist.
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) unawaited(_save());
+      },
+      child: page,
+    );
   }
+
+  Widget _doneIcon(Entry e, Palette p) =>
+      Icon(e.done ? Icons.check_circle : Icons.radio_button_unchecked, color: e.done ? p.kind(DayItemKind.event) : null);
 }
 
 /// Verknüpfte Ideen: in beiden Ideen sichtbar, ein Tipp öffnet die andere Idee.
@@ -431,7 +448,7 @@ class _LinksCard extends StatelessWidget {
                     leading: Icon(Icons.link, color: _catColor(context, l)),
                     title: Text(l.title.isEmpty ? tr('Ohne Titel') : l.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(store.category(l.categoryId)?.name ?? '', overflow: TextOverflow.ellipsis),
-                    onTap: () => openEntry(context, l, replace: true),
+                    onTap: () => openEntry(context, l),
                     trailing: IconButton(
                       tooltip: tr('Verknüpfung entfernen'),
                       icon: const Icon(Icons.close, size: 18),
@@ -452,7 +469,7 @@ class _LinksCard extends StatelessWidget {
                     leading: Icon(Icons.crop_free, color: _catColor(context, l)),
                     title: Text(l.title.isEmpty ? tr('Ohne Titel') : l.title, overflow: TextOverflow.ellipsis),
                     subtitle: Text(tr('Im selben Abschnitt: {0}', {'0': where}), overflow: TextOverflow.ellipsis),
-                    onTap: () => openEntry(context, l, replace: true),
+                    onTap: () => openEntry(context, l),
                   ),
                 ),
               ),

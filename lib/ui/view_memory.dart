@@ -2,6 +2,9 @@ import 'package:flutter/widgets.dart';
 
 import '../store.dart';
 
+/// Gruppen der Einstellungen.
+enum SettingsGroup { general, ideas, calendar, data }
+
 /// Merkt sich, wo man in jeder Ansicht war (Suche, Ausschnitt, Zoom, Monat …), solange die App läuft.
 /// So steht nach einem Wechsel zwischen den Bereichen alles wieder da, wo man es verlassen hat.
 class ViewMemory {
@@ -11,10 +14,13 @@ class ViewMemory {
   /// Ausschnitt und Zoom je Fläche: Storyboard, Beziehungsnetz (Board-ID) und Landkarte (Karten-ID).
   final Map<String, ({Offset pan, double zoom})> canvas = {};
 
-  // Pinnwand
-  String boardQuery = '';
-  Object? boardFilter;
-  double boardScroll = 0;
+  /// Storyboard zuletzt als Zeitleiste gezeigt.
+  bool boardAsTimeline = false;
+
+  // Pinnwand: Suche, Typ und wie weit gescrollt (je Welt und Kategorie)
+  String wallQuery = '';
+  String? wallType;
+  final Map<String, double> wallScroll = {};
 
   // Kalender
   DateTime? month, day;
@@ -24,7 +30,7 @@ class ViewMemory {
   String? lexiconEntry;
 
   // Welt-Zeitleiste
-  Object? timelineRows;
-  double? timelineScale;
-  double timelineX = 0;
+  bool timelineByType = false;
+
+  SettingsGroup settings = SettingsGroup.general;
 }

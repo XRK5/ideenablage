@@ -28,9 +28,15 @@ import 'worlds_ui.dart';
 final mapRequest = ValueNotifier<String?>(null);
 
 class WorldMapsPage extends StatefulWidget {
-  const WorldMapsPage({super.key, this.mapId, this.onBack});
+  const WorldMapsPage({super.key, this.mapId, this.onMap, this.backTo, this.onBack});
 
-  /// Zurück zum Storyboard (Knopf links neben dem Titel).
+  /// Meldet die gezeigte Karte. [step]: vom Nutzer gewechselt, also ein Schritt für „Zurück“.
+  final void Function(String id, {required bool step})? onMap;
+
+  /// Name der Karte, zu der „Zurück“ führt (null = zu etwas anderem).
+  final String? backTo;
+
+  /// Zurück zur vorigen Karte bzw. zum Storyboard (Knopf links neben dem Titel).
   final VoidCallback? onBack;
 
   /// Zuerst gezeigte Karte.
@@ -46,16 +52,9 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
   @override
   void didUpdateWidget(WorldMapsPage old) {
     super.didUpdateWidget(old);
-    if (widget.mapId != old.mapId && widget.mapId != null) {
-      unawaited(_finish());
-      _trail.clear();
-      _mapId = widget.mapId;
-      _fitted = null;
-    }
+    if (widget.mapId != null && widget.mapId != _mapId) _show(widget.mapId!);
   }
 
-  /// Karten, von denen aus über Pins hierher gesprungen wurde („Zurück“).
-  final List<String> _trail = [];
   @override
   double get minZoom => .05;
   @override
@@ -245,15 +244,18 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
     return null;
   }
 
-  void _show(String id, {bool remember = true}) {
+  void _show(String id) {
     if (_mapId != id) unawaited(_finish());
-    setState(() {
-      if (remember && _mapId != null && _mapId != id) _trail.add(_mapId!);
-      _mapId = id;
-      _fitted = null;
-      _placing = false;
-      _stampSel = null;
-    });
+    _mapId = id;
+    _fitted = null;
+    _placing = false;
+    _stampSel = null;
+  }
+
+  /// Andere Karte zeigen. Zurück führt wieder zu dieser.
+  void _switchTo(String id) {
+    setState(() => _show(id));
+    widget.onMap?.call(id, step: true);
   }
 
   Future<void> _newMap(AppStore store) async {
@@ -280,7 +282,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
       await store.saveMap(m);
     }
     if (!mounted) return;
-    _show(m.id);
+    _switchTo(m.id);
   }
 
   Future<void> _pickPinSymbol(AppStore store, WorldMap m, MapPin pin) async {
@@ -437,7 +439,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
     final e = pin.entryId == null ? null : store.entry(pin.entryId!);
     final target = pin.mapId == null ? null : store.map(pin.mapId);
     if ((e == null || e.deleted) && target != null) {
-      _show(target.id);
+      _switchTo(target.id);
       return;
     }
     final v = await showDialog<String>(
@@ -448,7 +450,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
     if (v == 'open' && e != null) {
       await openEntry(context, e);
     } else if (v == 'map' && target != null) {
-      _show(target.id);
+      _switchTo(target.id);
     } else if (v == 'symbol') {
       await _pickPinSymbol(store, m, pin);
     } else if (v == 'remove') {
@@ -476,7 +478,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
     if (v == 'open' && e != null) {
       await openEntry(context, e);
     } else if (v == 'map' && target != null) {
-      _show(target.id);
+      _switchTo(target.id);
     } else if (v == 'symbol') {
       await _pickPinSymbol(store, m, pin);
     } else if (v == 'link') {
@@ -604,13 +606,13 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
     final map = _map(store);
     if (map != null) {
       _mapId = map.id;
+      if (widget.mapId != map.id) widget.onMap?.call(map.id, step: false);
       _rememberMap(store, map);
     }
     final maps = store.maps;
     final path = map == null ? null : store.mapImagePath(map);
     if (path != null) _loadSize(path);
     final img = path == null ? Size.zero : (_sizes[path] ?? Size.zero);
-    final back = _trail.isEmpty ? null : store.map(_trail.last);
 
     final header = Padding(
       padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 8),
@@ -636,9 +638,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
                   underline: const SizedBox.shrink(),
                   items: [for (final m in maps) DropdownMenuItem(value: m.id, child: Text(m.name))],
                   onChanged: (v) {
-                    if (v == null) return;
-                    _trail.clear();
-                    _show(v, remember: false);
+                    if (v != null) _switchTo(v);
                   },
                 ),
               if (map != null) ...[
@@ -680,7 +680,6 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
                     );
                     if (ok == true) {
                       await store.deleteMap(map);
-                      _trail.remove(map.id);
                       setState(() => _mapId = null);
                     }
                   }
@@ -710,11 +709,11 @@ class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
               runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                if (back != null)
+                if (widget.backTo != null)
                   OutlinedButton.icon(
-                    onPressed: () => _show(_trail.removeLast(), remember: false),
+                    onPressed: widget.onBack,
                     icon: const Icon(Icons.arrow_back, size: 18),
-                    label: Text(tr('Zurück zu „{0}“', {'0': back.name})),
+                    label: Text(tr('Zurück zu „{0}“', {'0': widget.backTo})),
                   ),
                 if (map.image != null && !_stamping)
                   _placing

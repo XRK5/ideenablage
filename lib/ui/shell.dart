@@ -1,4 +1,7 @@
-import 'data_actions.dart';
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,21 +12,47 @@ import '../store.dart';
 import 'board.dart';
 import 'calendar.dart';
 import 'done_page.dart';
+import 'data_actions.dart';
 import 'lexicon.dart';
+import 'nav.dart';
+import 'pan_zoom.dart';
+import 'quick_search.dart';
 import 'relations.dart';
 import 'settings_page.dart';
 import 'storyboard.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
+import 'view_memory.dart';
 import 'worlds_ui.dart';
 import '../i18n.dart';
 import '../worldbuilding.dart';
 import 'world_maps.dart';
 import 'world_timeline.dart';
 
-/// Bereiche der App. Lexikon und Beziehungsnetz (ab 1.20.0) stehen hinten, damit die
-/// Handy-Leiste (erste fünf) gleich bleibt.
+/// Bereiche der App.
 enum Section { board, calendar, storyboard, done, settings, lexicon, relations, timeline, maps }
+
+/// Handy-Leiste unten, zugleich Strg+1 bis 5. Einstellungen stehen am Handy oben (Zahnrad).
+const _mainSections = [Section.board, Section.calendar, Section.storyboard, Section.lexicon, Section.done];
+
+/// Liegen im Storyboard, mit Zurück-Knopf.
+const _worldViews = {Section.relations, Section.timeline, Section.maps};
+
+/// Zahnrad oben rechts (nur mit der Handy-Leiste, am PC stehen die Einstellungen in der Seitenleiste).
+class SettingsGear extends StatelessWidget {
+  const SettingsGear({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final shell = context.findAncestorStateOfType<_ShellState>();
+    if (shell == null || MediaQuery.sizeOf(context).width >= 860) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: tr('Einstellungen'),
+      onPressed: () => shell._goSection(Section.settings),
+      icon: const Icon(Icons.settings_outlined),
+    );
+  }
+}
 
 /// Grundgerüst: Seitenleiste am PC, untere Navigationsleiste am Handy.
 class Shell extends StatefulWidget {
@@ -37,34 +66,80 @@ class _ShellState extends State<Shell> {
   /// Storyboard am Handy im Vollbild.
   bool _storyFull = false;
 
-  Section _section = Section.board;
-  Section get section => _section;
+  Section section = Section.board;
+  String? categoryId; // null = alle Ideen
+  String? boardId; // gewähltes Storyboard
+  String? _mapId;
 
-  /// Wechsel zwischen den Bereichen merken, damit die Zurück-Taste dorthin zurückführt.
-  set section(Section s) {
-    if (s == _section) return;
-    _history.remove(s);
-    _history.add(_section);
-    _section = s;
-  }
-
-  final List<Section> _history = [];
+  // ---- Zurück und Vorwärts ----
+  // Jeder Wechsel von Bereich, Kategorie, Storyboard oder Landkarte ist ein Schritt.
+  final List<Place> _past = [], _future = [];
   DateTime _lastBack = DateTime(2000);
 
-  /// Zurück-Taste (Android): erst innerhalb der App zurück, auf der obersten Ebene erst beim zweiten Druck beenden.
+  /// Welt des gezeigten Ortes (der Wechsel der Welt steht schon im Store, bevor hier der Ort wechselt).
+  late String _worldId;
+  late AppStore _store;
+
+  Place get _place => Place(section, categoryId: categoryId, boardId: boardId, mapId: _mapId, worldId: _worldId);
+
+  void _go(VoidCallback change) {
+    final from = _place;
+    setState(change);
+    _worldId = _store.currentWorldId;
+    if (_place == from) return;
+    // Hin und her zwischen zwei Orten füllt den Verlauf nicht.
+    _past
+      ..remove(from)
+      ..add(from);
+    if (_past.length > 30) _past.removeAt(0);
+    _future.clear();
+  }
+
+  void _goSection(Section s) => _go(() => section = s);
+
+  /// Vom Abgleich-Knopf aus: gleich zu Dropbox.
+  void _syncSettings() {
+    ViewMemory.of(_store).settings = SettingsGroup.data;
+    _goSection(Section.settings);
+  }
+
+  /// Letzter Ort aus [from], den es noch gibt; der jetzige kommt nach [to].
+  bool _step(List<Place> from, List<Place> to) {
+    final now = _place;
+    while (from.isNotEmpty) {
+      final p = from.removeLast();
+      if (p == now || !p.exists(_store)) continue;
+      to.add(now);
+      setState(() {
+        section = p.section;
+        if (p.section == Section.board) categoryId = p.id;
+        if (p.section == Section.storyboard) boardId = p.id;
+        if (p.section == Section.maps) _mapId = p.id;
+      });
+      if (p.worldId != null && p.worldId != _store.currentWorldId) _store.currentWorldId = p.worldId!;
+      _worldId = _store.currentWorldId;
+      return true;
+    }
+    return false;
+  }
+
+  /// Zurück: erst innerhalb der Ansicht, dann zum vorigen Ort. Auf der obersten Ebene beendet am Handy
+  /// erst der zweite Druck die App.
   void _back() {
-    if (section == Section.storyboard && (storyboardBackHandler?.call() ?? false)) return;
-    if (_history.isNotEmpty) {
-      setState(() => _section = _history.removeLast());
+    if (pageBack?.call() ?? false) return;
+    if (_step(_past, _future)) return;
+    if (_worldViews.contains(section)) {
+      setState(() => section = Section.storyboard);
       return;
     }
     if (section != Section.board || categoryId != null) {
       setState(() {
-        _section = Section.board;
+        section = Section.board;
         categoryId = null;
       });
       return;
     }
+    if (!Platform.isAndroid) return;
     final now = DateTime.now();
     if (now.difference(_lastBack) < const Duration(seconds: 2)) {
       SystemNavigator.pop();
@@ -75,28 +150,148 @@ class _ShellState extends State<Shell> {
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(tr('Nochmal zurück zum Beenden')), duration: Duration(seconds: 2)));
   }
-  static const _worldViews = {Section.relations, Section.timeline, Section.maps};
 
-  /// Beziehungsnetz, Welt-Zeitleiste und Landkarten verlassen: dorthin zurück, woher man kam
-  /// (meist das Storyboard), sonst ins Storyboard.
-  void _leaveWorldView() => setState(() {
-        _section = _history.isNotEmpty ? _history.removeLast() : Section.storyboard;
-      });
+  /// Name des gezeigten Ortes, für „Zurück: …“ in einer Idee.
+  String _placeName() => switch (section) {
+    Section.board => (categoryId == null ? null : _store.category(categoryId!)?.name) ?? tr('Pinnwand'),
+    Section.calendar => tr('Kalender'),
+    Section.storyboard => (boardId == null ? null : _store.board(boardId!)?.name) ?? tr('Storyboard'),
+    Section.done => tr('Erledigt'),
+    Section.settings => tr('Einstellungen'),
+    Section.lexicon => tr('Lexikon'),
+    Section.relations => tr('Beziehungsnetz'),
+    Section.timeline => tr('Welt-Zeitleiste'),
+    Section.maps => _store.map(_mapId)?.name ?? tr('Landkarten'),
+  };
 
-  /// Esc in Beziehungsnetz, Welt-Zeitleiste und Landkarten = zurück (nicht, solange ein Dialog offen ist).
-  bool _onKey(KeyEvent e) {
-    if (e is! KeyDownEvent || e.logicalKey != LogicalKeyboardKey.escape) return false;
-    if (!mounted || !_worldViews.contains(section)) return false;
-    if (ModalRoute.of(context)?.isCurrent == false) return false;
-    // Beim Tippen in ein Textfeld gehört Esc dem Textfeld.
-    final focus = FocusManager.instance.primaryFocus?.context;
-    if (focus != null && (focus.widget is EditableText || focus.findAncestorStateOfType<EditableTextState>() != null)) return false;
-    _leaveWorldView();
-    return true;
+  // ---- Tasten und Maustasten, überall in der App ----
+
+  Route<dynamic>? get _top {
+    Route<dynamic>? top;
+    Navigator.of(context).popUntil((r) {
+      top = r;
+      return true;
+    });
+    return top;
   }
 
-  String? categoryId; // null = alle Ideen
-  String? boardId; // gewähltes Storyboard
+  /// Zurück bzw. Vorwärts über Alt+Pfeil und die Maustasten am Daumen.
+  void _leave(bool forward) {
+    final top = _top;
+    if (top is PopupRoute) {
+      // Fenster: Zurück schließt es, wenn auch ein Klick daneben es schließen würde.
+      if (!forward && top.barrierDismissible) Navigator.of(context).maybePop();
+    } else if (!forward) {
+      Navigator.of(context).maybePop();
+    } else if (top?.isFirst ?? true) {
+      _step(_future, _past);
+    } else {
+      (IdeaTrail.top(editor: true) ?? IdeaTrail.top(editor: false))?.forward();
+    }
+  }
+
+  void _onPointer(PointerEvent e) {
+    if (e is! PointerDownEvent || !mounted) return;
+    if (e.buttons & kBackMouseButton != 0) _leave(false);
+    if (e.buttons & kForwardMouseButton != 0) _leave(true);
+  }
+
+  static bool get _ctrl => HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isMetaPressed;
+
+  /// Vor allen anderen: Alt+Pfeil geht auch aus einem Textfeld heraus zurück, Esc verlässt erst das Textfeld.
+  KeyEventResult _onKeyFirst(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted || _ctrl) return KeyEventResult.ignored;
+    final key = e.logicalKey, alt = HardwareKeyboard.instance.isAltPressed;
+    if (alt && (key == LogicalKeyboardKey.arrowLeft || key == LogicalKeyboardKey.arrowRight)) {
+      _leave(key == LogicalKeyboardKey.arrowRight);
+    } else if (!alt && key == LogicalKeyboardKey.escape && typingInField() && _top is! PopupRoute) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Nur Tasten, die sonst niemand gebraucht hat (Textfeld, Storyboard … gehen vor).
+  KeyEventResult _onKey(KeyEvent e) {
+    if (e is! KeyDownEvent || !mounted) return KeyEventResult.ignored;
+    final kb = HardwareKeyboard.instance;
+    final ctrl = _ctrl;
+    final key = e.logicalKey;
+    final top = _top;
+    if (top is PopupRoute || kb.isAltPressed) return KeyEventResult.ignored;
+    final inShell = top?.isFirst ?? true;
+    if (key == LogicalKeyboardKey.escape && !ctrl) {
+      if (inShell && section == Section.storyboard) {
+        // Auf dem Board bricht Esc nur ab (Verbinden, Auswahl), es verlässt das Board nicht.
+        return KeyEventResult.ignored;
+      } else {
+        Navigator.of(context).maybePop();
+      }
+      return KeyEventResult.handled;
+    }
+    if (!ctrl || kb.isShiftPressed) return KeyEventResult.ignored;
+    final digit = const [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4,
+      LogicalKeyboardKey.digit5,
+    ].indexOf(key);
+    if (digit >= 0) {
+      _home();
+      _goSection(_mainSections[digit]);
+    } else if (key == LogicalKeyboardKey.keyK) {
+      _search();
+    } else if (key == LogicalKeyboardKey.keyF) {
+      inShell && pageFind != null ? pageFind!() : _search();
+    } else if (key == LogicalKeyboardKey.keyN) {
+      _newIdea();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// Offene Ideen schließen.
+  void _home() => Navigator.of(context).popUntil((r) => r.isFirst);
+
+  Future<void> _newIdea() async {
+    final cat = section == Section.board && categoryId != null && _store.category(categoryId!) != null
+        ? categoryId!
+        : await _store.newIdeaCategoryIn(_store.currentWorldId);
+    final e = await _store.createEntry(cat);
+    if (!mounted) return;
+    _home();
+    await openEntry(context, e, isNew: true);
+  }
+
+  Future<void> _search() async {
+    final hit = await showQuickSearch(context);
+    if (hit == null || !mounted) return;
+    if (hit.entry != null) {
+      await openEntry(context, hit.entry!);
+      return;
+    }
+    _home();
+    if (hit.worldId case final w? when w != _store.currentWorldId) _store.currentWorldId = w;
+    if (hit.day != null) {
+      calendarRequest.value = hit.day;
+      return;
+    }
+    _go(() {
+      section = hit.section;
+      switch (section) {
+        case Section.board:
+          categoryId = hit.id;
+        case Section.storyboard:
+          boardId = hit.id ?? boardId;
+        case Section.maps:
+          _mapId = hit.id ?? _mapId;
+        default:
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -104,13 +299,35 @@ class _ShellState extends State<Shell> {
     storyboardRequest.addListener(_onBoardRequest);
     mapRequest.addListener(_onMapRequest);
     calendarRequest.addListener(_onCalendarRequest);
-    HardwareKeyboard.instance.addHandler(_onKey);
+    FocusManager.instance
+      ..addEarlyKeyEventHandler(_onKeyFirst)
+      ..addLateKeyEventHandler(_onKey);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    placeName = _placeName;
   }
+
+  bool _ready = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_ready) return;
+    _ready = true;
+    _store = context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+    _worldId = _store.currentWorldId;
+    _store.addListener(_onStore);
+  }
+
+  /// Welt anderswo gewechselt (Welt-Menü): gilt ab jetzt für diesen Ort. Erst nach dem laufenden Schritt,
+  /// denn meist folgt darin gleich der Wechsel des Ortes, und Zurück soll noch in die alte Welt führen.
+  void _onStore() => scheduleMicrotask(() {
+    if (mounted) _worldId = _store.currentWorldId;
+  });
 
   void _onCalendarRequest() {
     if (calendarRequest.value == null) return;
     // Kalender neu aufbauen, damit er den gewünschten Tag übernimmt.
-    setState(() {
+    _go(() {
       section = Section.calendar;
       _calendarKey = UniqueKey();
     });
@@ -123,7 +340,12 @@ class _ShellState extends State<Shell> {
     storyboardRequest.removeListener(_onBoardRequest);
     mapRequest.removeListener(_onMapRequest);
     calendarRequest.removeListener(_onCalendarRequest);
-    HardwareKeyboard.instance.removeHandler(_onKey);
+    FocusManager.instance
+      ..removeEarlyKeyEventHandler(_onKeyFirst)
+      ..removeLateKeyEventHandler(_onKey);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    if (placeName == _placeName) placeName = null;
+    _store.removeListener(_onStore);
     super.dispose();
   }
 
@@ -131,34 +353,28 @@ class _ShellState extends State<Shell> {
     final id = storyboardRequest.value;
     if (id == null) return;
     storyboardRequest.value = null;
-    setState(() {
-      boardId = id;
-      section = Section.storyboard;
-    });
+    _pickBoard(id);
   }
-
-  String? _mapId;
 
   void _onMapRequest() {
     final id = mapRequest.value;
     if (id == null) return;
     mapRequest.value = null;
-    final store = AppScope.of(context);
-    final m = store.map(id);
+    final m = _store.map(id);
     if (m == null) return;
-    if (store.world(m.worldId) != null) store.currentWorldId = m.worldId;
-    setState(() {
+    if (_store.world(m.worldId) != null && _store.currentWorldId != m.worldId) _store.currentWorldId = m.worldId;
+    _go(() {
       _mapId = id;
       section = Section.maps;
     });
   }
 
-  void _pickBoard(String? id) => setState(() {
+  void _pickBoard(String? id) => _go(() {
         boardId = id;
         section = Section.storyboard;
       });
 
-  void _pickCategory(String? id) => setState(() {
+  void _pickCategory(String? id) => _go(() {
         categoryId = id;
         section = Section.board;
       });
@@ -178,24 +394,32 @@ class _ShellState extends State<Shell> {
       Section.board => BoardPage(
           categoryId: categoryId,
           onCategory: _pickCategory,
-          onSection: (s) => setState(() => section = s),
           showCategoryChips: !wide,
-          openSettings: () => setState(() => section = Section.settings),
+          openSettings: _syncSettings,
+          onSearch: _search,
         ),
       Section.calendar => CalendarPage(key: _calendarKey),
       Section.storyboard => StoryboardPage(
           boardId: boardId,
-          onBoard: (id) => setState(() => boardId = id),
-          onSection: (s) => setState(() => section = s),
+          onBoard: _pickBoard,
+          onSection: _goSection,
           fullscreen: _storyFull && !wide,
           onFullscreen: wide ? null : (v) => setState(() => _storyFull = v),
         ),
       Section.done => const DonePage(),
-      Section.settings => const SettingsPage(),
+      Section.settings => SettingsPage(onBack: wide ? null : _back),
       Section.lexicon => const LexiconPage(),
-      Section.relations => RelationsPage(onBack: _leaveWorldView),
-      Section.timeline => WorldTimelinePage(onBack: _leaveWorldView),
-      Section.maps => WorldMapsPage(mapId: _mapId, onBack: _leaveWorldView),
+      Section.relations => RelationsPage(onBack: _back),
+      Section.timeline => WorldTimelinePage(onBack: _back),
+      Section.maps => WorldMapsPage(
+          mapId: _mapId,
+          onMap: (id, {required step}) => step ? _go(() => _mapId = id) : _mapId = id,
+          backTo: switch (_past.lastOrNull) {
+            Place(section: Section.maps, :final id) => _store.map(id)?.name,
+            _ => null,
+          },
+          onBack: _back,
+        ),
     };
 
     if (wide) {
@@ -209,9 +433,11 @@ class _ShellState extends State<Shell> {
                 section: section,
                 categoryId: categoryId,
                 boardId: boardId,
-                onSection: (s) => setState(() => section = s),
+                onSection: _goSection,
                 onCategory: _pickCategory,
                 onBoard: _pickBoard,
+                onSearch: _search,
+                openSync: _syncSettings,
               ),
             ),
             Expanded(child: SafeArea(child: body)),
@@ -219,6 +445,12 @@ class _ShellState extends State<Shell> {
         ),
       );
     }
+    // Einstellungen haben keinen eigenen Platz in der Leiste: der Bereich, aus dem man kam, bleibt markiert.
+    final shown = _worldViews.contains(section)
+        ? Section.storyboard
+        : section == Section.settings
+            ? _past.reversed.map((p) => _worldViews.contains(p.section) ? Section.storyboard : p.section).firstWhere(_mainSections.contains, orElse: () => Section.board)
+            : section;
     return Scaffold(
       body: SafeArea(child: body),
       // Storyboard-Vollbild: ohne App-Leiste unten.
@@ -226,14 +458,14 @@ class _ShellState extends State<Shell> {
         data: NavigationBarTheme.of(context).copyWith(
             labelTextStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 11, fontWeight: FontWeight.w500))),
         child: NavigationBar(
-        selectedIndex: section.index < 5 ? section.index : (_worldViews.contains(section) ? Section.storyboard.index : 0),
-        onDestinationSelected: (i) => setState(() => section = Section.values[i]),
+        selectedIndex: _mainSections.indexOf(shown),
+        onDestinationSelected: (i) => _goSection(_mainSections[i]),
         destinations: [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), selectedIcon: Icon(Icons.dashboard), label: tr('Pinnwand')),
           NavigationDestination(icon: Icon(Icons.calendar_month_outlined), selectedIcon: Icon(Icons.calendar_month), label: tr('Kalender')),
           NavigationDestination(icon: Icon(Icons.account_tree_outlined), selectedIcon: Icon(Icons.account_tree), label: tr('Storyboard')),
+          NavigationDestination(icon: Icon(Icons.menu_book_outlined), selectedIcon: Icon(Icons.menu_book), label: tr('Lexikon')),
           NavigationDestination(icon: Icon(Icons.task_alt_outlined), selectedIcon: Icon(Icons.task_alt), label: tr('Erledigt')),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: tr('Einstellungen')),
         ],
         ),
       ),
@@ -249,6 +481,8 @@ class _Sidebar extends StatefulWidget {
     required this.onSection,
     required this.onCategory,
     required this.onBoard,
+    required this.onSearch,
+    required this.openSync,
   });
   final Section section;
   final String? categoryId;
@@ -256,6 +490,7 @@ class _Sidebar extends StatefulWidget {
   final ValueChanged<Section> onSection;
   final ValueChanged<String?> onCategory;
   final ValueChanged<String?> onBoard;
+  final VoidCallback onSearch, openSync;
 
   @override
   State<_Sidebar> createState() => _SidebarState();
@@ -295,74 +530,82 @@ class _SidebarState extends State<_Sidebar> {
     final all = store.entries;
     final typed = worldEntries.where((e) => store.typeOf(e) != null).length;
 
+    // Die Welten in der Mitte gehen bis an den Rand, alles andere hat links und rechts Abstand.
+    Widget block(List<Widget> children) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+        );
+
     return Container(
       decoration: BoxDecoration(color: p.card, border: Border(right: BorderSide(color: p.line))),
-      padding: const EdgeInsets.fromLTRB(16, 24, 16, 16),
+      padding: const EdgeInsets.only(top: 24, bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(9)),
-                child: const Icon(Icons.lightbulb_outline, color: Colors.white, size: 18),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(tr('Ideenablage'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: p.ink)),
-              ),
-              IconButton(
-                tooltip: dark ? tr('Hellen Modus einschalten') : tr('Dunklen Modus einschalten'),
-                onPressed: () => store.themeMode = dark ? ThemeModeSetting.light : ThemeModeSetting.dark,
-                icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          _NavTile(
-            icon: Icons.dashboard_outlined,
-            label: tr('Pinnwand'),
-            selected: section == Section.board && widget.categoryId == null,
-            onTap: () => widget.onCategory(null),
-            trailing: '${worldEntries.length}',
-          ),
-          _NavTile(
-            icon: Icons.calendar_month_outlined,
-            label: tr('Kalender'),
-            selected: section == Section.calendar,
-            onTap: () => widget.onSection(Section.calendar),
-          ),
-          _NavTile(
-            icon: Icons.account_tree_outlined,
-            label: tr('Storyboard'),
-            // Beziehungsnetz, Welt-Zeitleiste und Landkarten liegen im Storyboard.
-            selected: section == Section.storyboard ||
-                section == Section.relations ||
-                section == Section.timeline ||
-                section == Section.maps,
-            onTap: () => widget.onBoard(widget.boardId),
-            trailing: '${store.boards.length}',
-          ),
-          _NavTile(
-            icon: Icons.menu_book_outlined,
-            label: tr('Lexikon'),
-            selected: section == Section.lexicon,
-            onTap: () => widget.onSection(Section.lexicon),
-            trailing: typed == 0 ? null : '$typed',
-          ),
-          _NavTile(
-            icon: Icons.task_alt_outlined,
-            label: tr('Erledigt'),
-            selected: section == Section.done,
-            onTap: () => widget.onSection(Section.done),
-            trailing: '${store.doneItems.length}',
-          ),
+          block([
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(color: p.accent, borderRadius: BorderRadius.circular(9)),
+                  child: const Icon(Icons.lightbulb_outline, color: Colors.white, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(tr('Ideenablage'), style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: p.ink)),
+                ),
+                IconButton(
+                  tooltip: dark ? tr('Hellen Modus einschalten') : tr('Dunklen Modus einschalten'),
+                  onPressed: () => store.themeMode = dark ? ThemeModeSetting.light : ThemeModeSetting.dark,
+                  icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            _NavTile(icon: Icons.search, label: tr('Suchen'), selected: false, onTap: widget.onSearch, trailing: tr('Strg+K')),
+            _NavTile(
+              icon: Icons.dashboard_outlined,
+              label: tr('Pinnwand'),
+              selected: section == Section.board && widget.categoryId == null,
+              onTap: () => widget.onCategory(null),
+              trailing: '${worldEntries.length}',
+            ),
+            _NavTile(
+              icon: Icons.calendar_month_outlined,
+              label: tr('Kalender'),
+              selected: section == Section.calendar,
+              onTap: () => widget.onSection(Section.calendar),
+            ),
+            _NavTile(
+              icon: Icons.account_tree_outlined,
+              label: tr('Storyboard'),
+              // Beziehungsnetz, Welt-Zeitleiste und Landkarten liegen im Storyboard.
+              selected: section == Section.storyboard ||
+                  section == Section.relations ||
+                  section == Section.timeline ||
+                  section == Section.maps,
+              onTap: () => widget.onBoard(widget.boardId),
+              trailing: '${store.boards.length}',
+            ),
+            _NavTile(
+              icon: Icons.menu_book_outlined,
+              label: tr('Lexikon'),
+              selected: section == Section.lexicon,
+              onTap: () => widget.onSection(Section.lexicon),
+              trailing: typed == 0 ? null : '$typed',
+            ),
+            _NavTile(
+              icon: Icons.task_alt_outlined,
+              label: tr('Erledigt'),
+              selected: section == Section.done,
+              onTap: () => widget.onSection(Section.done),
+              trailing: '${store.doneItems.length}',
+            ),
+          ]),
           const SizedBox(height: 12),
           Expanded(
             child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: -16),
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
               decoration: BoxDecoration(
                 color: p.ground.withValues(alpha: .5),
@@ -413,14 +656,16 @@ class _SidebarState extends State<_Sidebar> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          SyncCard(openSettings: () => widget.onSection(Section.settings)),
-          _NavTile(
-            icon: Icons.settings_outlined,
-            label: tr('Einstellungen'),
-            selected: section == Section.settings,
-            onTap: () => widget.onSection(Section.settings),
-          ),
+          block([
+            const SizedBox(height: 12),
+            SyncCard(openSettings: widget.openSync),
+            _NavTile(
+              icon: Icons.settings_outlined,
+              label: tr('Einstellungen'),
+              selected: section == Section.settings,
+              onTap: () => widget.onSection(Section.settings),
+            ),
+          ]),
         ],
       ),
     );

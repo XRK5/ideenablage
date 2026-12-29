@@ -1,17 +1,23 @@
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../entry_filter.dart';
 import '../main.dart';
-import '../map_assets.dart';
 import '../models.dart';
+import '../search.dart';
 import '../store.dart';
+import 'entry_actions.dart';
+import 'entry_card.dart';
 import 'entry_page.dart';
+import 'nav.dart';
 import 'shell.dart';
 import 'sync_widgets.dart';
 import 'theme.dart';
+import 'view_memory.dart';
 import 'worlds_ui.dart';
 import '../i18n.dart';
 import '../worldbuilding.dart';
@@ -24,25 +30,104 @@ class BoardPage extends StatefulWidget {
     required this.onCategory,
     required this.showCategoryChips,
     required this.openSettings,
-    this.onSection,
+    this.onSearch,
   });
   final String? categoryId;
   final ValueChanged<String?> onCategory;
-
-  /// Bereich wechseln (Handy: Lexikon und Beziehungsnetz über das Welt-Menü).
-  final ValueChanged<Section>? onSection;
   final bool showCategoryChips;
   final VoidCallback openSettings;
+
+  /// Schnellsuche über alles (am Handy im Welt-Menü, am PC in der Seitenleiste).
+  final VoidCallback? onSearch;
 
   @override
   State<BoardPage> createState() => _BoardPageState();
 }
 
 class _BoardPageState extends State<BoardPage> {
-  String query = '';
+  ViewMemory? _memory;
+  ViewMemory get _mem => _memory!;
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  late final ScrollController _scroll;
 
-  /// Filter nach Ideen-Typ (null = alle).
-  String? _type;
+  /// Welt und Kategorie, für die gerade gescrollt wird (jede merkt sich ihre Stelle).
+  String _place = '';
+
+  /// Markierte Karten (leer = es wird nichts markiert).
+  final Set<String> _picked = {};
+
+  /// Zuletzt einzeln markierte Karte: Umschalt + Klick markiert alles bis dorthin.
+  String? _anchor;
+
+  /// Gezeigte Ideen in der Reihenfolge auf der Pinnwand.
+  List<Entry> _shown = const [];
+
+  String _placeOf(AppStore store) => '${store.currentWorldId}|${widget.categoryId ?? ''}';
+
+  @override
+  void initState() {
+    super.initState();
+    pageBack = _onBack;
+    pageFind = _onFind;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_memory != null) return;
+    final store = AppScope.of(context);
+    _memory = ViewMemory.of(store);
+    _search.text = _mem.wallQuery;
+    _place = _placeOf(store);
+    _scroll = ScrollController(initialScrollOffset: _mem.wallScroll[_place] ?? 0)
+      ..addListener(() => _mem.wallScroll[_place] = _scroll.offset);
+  }
+
+  @override
+  void dispose() {
+    if (pageBack == _onBack) pageBack = null;
+    if (pageFind == _onFind) pageFind = null;
+    _search.dispose();
+    _searchFocus.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Zurück: erst die Markierung aufheben, dann die Suche leeren.
+  bool _onBack() {
+    if (_picked.isNotEmpty) {
+      setState(_picked.clear);
+    } else if (_search.text.isNotEmpty) {
+      _setQuery('');
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  void _onFind() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _searchFocus.requestFocus();
+    _search.selection = TextSelection(baseOffset: 0, extentOffset: _search.text.length);
+  }
+
+  void _setQuery(String v) {
+    if (_search.text != v) _search.text = v;
+    setState(() => _mem.wallQuery = v);
+  }
+
+  /// Andere Welt oder Kategorie: dort weiter, wo man zuletzt war.
+  void _followPlace(AppStore store) {
+    final now = _placeOf(store);
+    if (now == _place) return;
+    _place = now;
+    _picked.clear();
+    final to = _mem.wallScroll[now] ?? 0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) _scroll.jumpTo(to.clamp(0, _scroll.position.maxScrollExtent));
+    });
+  }
 
   Future<void> _newEntry() async {
     final store = AppScope.of(context);
@@ -57,221 +142,332 @@ class _BoardPageState extends State<BoardPage> {
     await openEntry(context, e, isNew: true);
   }
 
+  // ---- Markieren ----
+
+  void _tap(Entry e) {
+    final kb = HardwareKeyboard.instance;
+    final range = kb.isShiftPressed && _anchor != null && _picked.isNotEmpty;
+    if (_picked.isEmpty && !kb.isControlPressed && !kb.isMetaPressed && !kb.isShiftPressed) {
+      openEntry(context, e);
+      return;
+    }
+    setState(() {
+      if (range) {
+        final a = _shown.indexWhere((x) => x.id == _anchor), b = _shown.indexOf(e);
+        if (a >= 0) _picked.addAll([for (final x in _shown.sublist(math.min(a, b), math.max(a, b) + 1)) x.id]);
+        return;
+      }
+      _anchor = e.id;
+      if (!_picked.remove(e.id)) _picked.add(e.id);
+    });
+  }
+
+  List<Entry> get _pickedEntries => [for (final e in _shown) if (_picked.contains(e.id)) e];
+
+  Future<void> _menu(Entry e, Offset at) async {
+    final list = _picked.contains(e.id) ? _pickedEntries : [e];
+    final a = await showEntryMenu(context, at, list, selecting: _picked.isNotEmpty);
+    if (!mounted || a == null) return;
+    if (a == EntryAction.open) {
+      await openEntry(context, e);
+    } else if (a == EntryAction.select) {
+      setState(() => _picked.add(_anchor = e.id));
+    } else {
+      await runEntryAction(context, a, list);
+    }
+  }
+
+  /// Leiste unten, solange Karten markiert sind.
+  Widget _pickBar(Palette p, bool narrow) {
+    final list = _pickedEntries;
+    final all = list.length == _shown.length;
+    Widget action(EntryAction a) {
+      final m = entryActionEntry(a, list);
+      return IconButton(tooltip: m.label, onPressed: () => runEntryAction(context, a, list), icon: Icon(m.icon, size: 22));
+    }
+
+    return Material(
+      color: p.card,
+      elevation: 6,
+      shadowColor: Colors.black38,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: p.line)),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(tooltip: tr('Auswahl aufheben'), onPressed: () => setState(_picked.clear), icon: const Icon(Icons.close, size: 22)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(narrow ? '${list.length}' : tr('{n} ausgewählt', {'n': list.length}),
+                  style: TextStyle(fontWeight: FontWeight.w600, color: p.ink)),
+            ),
+            if (!narrow)
+              IconButton(
+                tooltip: tr('Alle auswählen'),
+                onPressed: all ? null : () => setState(() => _picked.addAll([for (final e in _shown) e.id])),
+                icon: const Icon(Icons.select_all, size: 22),
+              ),
+            for (final a in const [EntryAction.category, EntryAction.tag, EntryAction.pin, EntryAction.done, EntryAction.export, EntryAction.delete])
+              action(a),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
+    _followPlace(store);
     var cat = widget.categoryId == null ? null : store.category(widget.categoryId!);
     // Kategorie aus einer anderen Welt (z. B. nach Weltwechsel): ganze Welt zeigen.
     if (cat != null && store.categoryWorld(cat) != store.currentWorldId) cat = null;
-    final q = query.trim().toLowerCase();
     final filter = store.filter;
     final typeCounts = store.typeCounts();
-    if (_type != null && !typeCounts.containsKey(_type)) _type = null;
-    var list = filter.apply(store.worldEntries(), categoryId: cat?.id, query: q);
-    if (_type != null) list = list.where((e) => e.typeId == _type).toList();
+    if (_mem.wallType != null && !typeCounts.containsKey(_mem.wallType)) _mem.wallType = null;
+    final type = _mem.wallType;
+    var list = filter.apply(store.worldEntries(), categoryId: cat?.id, query: _mem.wallQuery, textOf: store.searchText);
+    if (type != null) list = list.where((e) => e.typeId == type).toList();
     final groups = groupEntries(list, filter.sort, store.categories);
+    _shown = [for (final g in groups) ...g.entries];
+    if (_picked.isNotEmpty) _picked.retainAll({for (final e in _shown) e.id});
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final side = narrow ? 16.0 : 32.0;
+    final heading = cat?.name ?? (store.hasSeveralWorlds ? store.currentWorld.name : tr('Alle Ideen'));
+
+    final titleAndCount = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.showCategoryChips)
+          _worldMenu(context, store, heading, narrow)
+        else
+          Text(heading, style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+        const SizedBox(height: 4),
+        Text(countLabel(list.length, tr('1 Eintrag'), tr('{n} Einträge')), style: TextStyle(fontSize: 14, color: p.muted)),
+      ],
+    );
+    final search = SizedBox(
+      height: 44,
+      child: TextField(
+        controller: _search,
+        focusNode: _searchFocus,
+        onChanged: _setQuery,
+        decoration: InputDecoration(
+          hintText: tr('Ideen durchsuchen…'),
+          prefixIcon: Icon(Icons.search, size: 20),
+          suffixIcon: _mem.wallQuery.isEmpty
+              ? null
+              : IconButton(tooltip: tr('Suche leeren'), onPressed: () => _setQuery(''), icon: const Icon(Icons.close, size: 18)),
+          contentPadding: EdgeInsets.symmetric(horizontal: 12),
+        ),
+      ),
+    );
+    final filterButton = IconButton(
+      tooltip: tr('Sortieren und Filtern'),
+      onPressed: () => showFilterSheet(context),
+      icon: Badge(
+        isLabelVisible: filter.activeCount > 0,
+        label: Text('${filter.activeCount}'),
+        child: const Icon(Icons.tune),
+      ),
+    );
+    final newButton = FilledButton.icon(onPressed: _newEntry, icon: const Icon(Icons.add, size: 18), label: Text(tr('Neue Idee')));
 
     return Scaffold(
       backgroundColor: p.ground,
-      floatingActionButton: narrow
+      floatingActionButton: narrow && _picked.isEmpty
           ? FloatingActionButton(onPressed: _newEntry, tooltip: tr('Neue Idee'), child: const Icon(Icons.add))
           : null,
-      body: CustomScrollView(
-        slivers: [
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow ? 16 : 28, narrow ? 16 : 32, 16),
-            sliver: SliverToBoxAdapter(
-              child: Wrap(
-                spacing: 16,
-                runSpacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (widget.showCategoryChips)
-                        _worldMenu(context, store, cat?.name ?? (store.hasSeveralWorlds ? store.currentWorld.name : tr('Alle Ideen')), narrow)
-                      else
-                        Text(cat?.name ?? (store.hasSeveralWorlds ? store.currentWorld.name : tr('Alle Ideen')),
-                            style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
-                      const SizedBox(height: 4),
-                      Text(countLabel(list.length, tr('1 Eintrag'), tr('{n} Einträge')),
-                          style: TextStyle(fontSize: 14, color: p.muted)),
-                    ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: narrow ? MediaQuery.sizeOf(context).width - 132 : 280,
-                        height: 44,
-                        child: TextField(
-                          onChanged: (v) => setState(() => query = v),
-                          decoration: InputDecoration(
-                            hintText: tr('Ideen durchsuchen…'),
-                            prefixIcon: Icon(Icons.search, size: 20),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 12),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: CustomScrollView(
+              controller: _scroll,
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(side, narrow ? 16 : 28, side, 16),
+                  sliver: SliverToBoxAdapter(
+                    child: widget.showCategoryChips
+                        ? Column(
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: titleAndCount),
+                                  SyncIconButton(openSettings: widget.openSettings),
+                                  const SettingsGear(),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  Expanded(child: search),
+                                  const SizedBox(width: 4),
+                                  filterButton,
+                                  if (!narrow) ...[const SizedBox(width: 12), newButton],
+                                ],
+                              ),
+                            ],
+                          )
+                        : Wrap(
+                            spacing: 16,
+                            runSpacing: 12,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              titleAndCount,
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox(width: 280, child: search),
+                                  const SizedBox(width: 4),
+                                  filterButton,
+                                  const SizedBox(width: 12),
+                                  newButton,
+                                ],
+                              ),
+                            ],
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      IconButton(
-                        tooltip: tr('Sortieren und Filtern'),
-                        onPressed: () => showFilterSheet(context),
-                        icon: Badge(
-                          isLabelVisible: filter.activeCount > 0,
-                          label: Text('${filter.activeCount}'),
-                          child: const Icon(Icons.tune),
-                        ),
-                      ),
-                      if (widget.showCategoryChips) ...[
-                        SyncIconButton(openSettings: widget.openSettings),
-                      ],
-                      if (!narrow) ...[
-                        const SizedBox(width: 12),
-                        FilledButton.icon(onPressed: _newEntry, icon: const Icon(Icons.add, size: 18), label: Text(tr('Neue Idee'))),
-                      ],
-                    ],
                   ),
-                ],
-              ),
+                ),
+                if (widget.showCategoryChips)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 48,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        children: [
+                          _chip(context, tr('Alle'), null, p.muted),
+                          for (final c in store.categories) _chip(context, c.name, c, p.category(c.color)),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 4),
+                            child: ActionChip(
+                              avatar: const Icon(Icons.add, size: 16),
+                              label: Text(tr('Kategorie')),
+                              onPressed: () async {
+                                final c = await showCategoryDialog(context);
+                                if (c != null) widget.onCategory(c.id);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (typeCounts.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 48,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: EdgeInsets.symmetric(horizontal: side),
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(tr('Alle Typen')),
+                              selected: type == null,
+                              showCheckmark: false,
+                              onSelected: (_) => setState(() => _mem.wallType = null),
+                            ),
+                          ),
+                          for (final t in store.types.where((t) => typeCounts.containsKey(t.id)))
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                avatar: Icon(typeIcon(t), size: 16, color: typeColor(context, t)),
+                                label: Text('${t.name} ${typeCounts[t.id]}'),
+                                selected: type == t.id,
+                                showCheckmark: false,
+                                onSelected: (_) => setState(() => _mem.wallType = type == t.id ? null : t.id),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (filter.activeCount > 0 || filter.sort != EntrySort.category)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(side, 4, side, 4),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (filter.sort != EntrySort.category)
+                            InputChip(
+                              avatar: const Icon(Icons.sort, size: 16),
+                              label: Text(filter.sort.label),
+                              onPressed: () => showFilterSheet(context),
+                              onDeleted: () => store.updateFilter((f) => f.sort = EntrySort.category),
+                            ),
+                          for (final t in filter.tags)
+                            InputChip(
+                              label: Text('#$t'),
+                              onDeleted: () => store.updateFilter((f) => f.tags.remove(t)),
+                            ),
+                          if (filter.onlyFiles)
+                            InputChip(label: Text(tr('Mit Dateien')), onDeleted: () => store.updateFilter((f) => f.onlyFiles = false)),
+                          if (filter.onlyImages)
+                            InputChip(label: Text(tr('Mit Bildern')), onDeleted: () => store.updateFilter((f) => f.onlyImages = false)),
+                          if (filter.onlyReminder)
+                            InputChip(
+                                label: Text(tr('Mit Erinnerung')), onDeleted: () => store.updateFilter((f) => f.onlyReminder = false)),
+                          if (filter.activeCount > 0)
+                            TextButton(onPressed: () => store.updateFilter((f) => f.clear()), child: Text(tr('Filter zurücksetzen'))),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (list.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text(
+                          _mem.wallQuery.trim().isNotEmpty || filter.activeCount > 0 || type != null
+                              ? tr('Keine Einträge gefunden.')
+                              : tr('Noch keine Ideen hier. Lege mit „Neue Idee“ die erste an.'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: p.muted, fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  for (final (i, g) in groups.indexed) ...[
+                    if (g.title.isNotEmpty)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(side, i == 0 ? 8 : 20, side, 0),
+                        sliver: SliverToBoxAdapter(child: _groupHeading(context, g)),
+                      ),
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(side, 8, side, i == groups.length - 1 ? 96 : 0),
+                      sliver: EntryRows(
+                        entries: g.entries,
+                        maxWidth: narrow ? 220 : 280,
+                        cardOf: (e) => WallCard(
+                          key: ValueKey(e.id),
+                          entry: e,
+                          draggable: filter.sort.draggable,
+                          selecting: _picked.isNotEmpty,
+                          picked: _picked.contains(e.id),
+                          onTap: () => _tap(e),
+                          onMenu: (at) => _menu(e, at),
+                        ),
+                      ),
+                    ),
+                  ],
+              ],
             ),
           ),
-          if (widget.showCategoryChips)
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 48,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: [
-                    _chip(context, tr('Alle'), null, p.muted),
-                    for (final c in store.categories) _chip(context, c.name, c, p.category(c.color)),
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: ActionChip(
-                        avatar: const Icon(Icons.add, size: 16),
-                        label: Text(tr('Kategorie')),
-                        onPressed: () async {
-                          final c = await showCategoryDialog(context);
-                          if (c != null) widget.onCategory(c.id);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          if (typeCounts.isNotEmpty)
-            SliverToBoxAdapter(
-              child: SizedBox(
-                height: 48,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: EdgeInsets.symmetric(horizontal: narrow ? 16 : 32),
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(tr('Alle Typen')),
-                        selected: _type == null,
-                        showCheckmark: false,
-                        onSelected: (_) => setState(() => _type = null),
-                      ),
-                    ),
-                    for (final t in store.types.where((t) => typeCounts.containsKey(t.id)))
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
-                          avatar: Icon(typeIcon(t), size: 16, color: typeColor(context, t)),
-                          label: Text('${t.name} ${typeCounts[t.id]}'),
-                          selected: _type == t.id,
-                          showCheckmark: false,
-                          onSelected: (_) => setState(() => _type = _type == t.id ? null : t.id),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          if (filter.activeCount > 0 || filter.sort != EntrySort.category)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, 4, narrow ? 16 : 32, 4),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (filter.sort != EntrySort.category)
-                      InputChip(
-                        avatar: const Icon(Icons.sort, size: 16),
-                        label: Text(filter.sort.label),
-                        onPressed: () => showFilterSheet(context),
-                        onDeleted: () => store.updateFilter((f) => f.sort = EntrySort.category),
-                      ),
-                    for (final t in filter.tags)
-                      InputChip(
-                        label: Text('#$t'),
-                        onDeleted: () => store.updateFilter((f) => f.tags.remove(t)),
-                      ),
-                    if (filter.onlyFiles)
-                      InputChip(label: Text(tr('Mit Dateien')), onDeleted: () => store.updateFilter((f) => f.onlyFiles = false)),
-                    if (filter.onlyImages)
-                      InputChip(label: Text(tr('Mit Bildern')), onDeleted: () => store.updateFilter((f) => f.onlyImages = false)),
-                    if (filter.onlyReminder)
-                      InputChip(
-                          label: Text(tr('Mit Erinnerung')), onDeleted: () => store.updateFilter((f) => f.onlyReminder = false)),
-                    if (filter.activeCount > 0)
-                      TextButton(onPressed: () => store.updateFilter((f) => f.clear()), child: Text(tr('Filter zurücksetzen'))),
-                  ],
-                ),
-              ),
-            ),
-          if (list.isEmpty)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: Text(
-                    q.isNotEmpty || filter.activeCount > 0 ? tr('Keine Einträge gefunden.') : tr('Noch keine Ideen hier. Lege mit „Neue Idee“ die erste an.'),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: p.muted, fontSize: 15),
-                  ),
-                ),
-              ),
-            )
-          else
-            for (final (i, g) in groups.indexed) ...[
-              if (g.title.isNotEmpty)
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, i == 0 ? 8 : 20, narrow ? 16 : 32, 0),
-                  sliver: SliverToBoxAdapter(child: _groupHeading(context, g)),
-                ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, 8, narrow ? 16 : 32,
-                    i == groups.length - 1 ? 96 : 0),
-                sliver: SliverGrid(
-                  gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: narrow ? 220 : 280,
-                    mainAxisSpacing: 16,
-                    crossAxisSpacing: 16,
-                    mainAxisExtent: 286,
-                  ),
-                  delegate: SliverChildBuilderDelegate(
-                    (ctx, k) => filter.sort.draggable
-                        ? _MovableCard(key: ValueKey(g.entries[k].id), entry: g.entries[k])
-                        : EntryCard(entry: g.entries[k]),
-                    childCount: g.entries.length,
-                  ),
-                ),
-              ),
-            ],
+          if (_picked.isNotEmpty) Positioned(left: 8, right: 8, bottom: 16, child: Center(child: _pickBar(p, narrow))),
         ],
       ),
     );
@@ -294,7 +490,7 @@ class _BoardPageState extends State<BoardPage> {
     );
   }
 
-  /// Handy: Titel mit Welt-Menü (Welt wechseln, neue Welt, Lexikon, Beziehungsnetz).
+  /// Handy: Titel mit Welt-Menü (Welt wechseln, neue Welt, überall suchen).
   Widget _worldMenu(BuildContext context, AppStore store, String title, bool narrow) {
     final p = Palette.of(context);
     return PopupMenuButton<String>(
@@ -307,14 +503,8 @@ class _BoardPageState extends State<BoardPage> {
             store.currentWorldId = w.id;
             widget.onCategory(null);
           }
-        } else if (v == 'lex') {
-          widget.onSection?.call(Section.lexicon);
-        } else if (v == 'net') {
-          widget.onSection?.call(Section.relations);
-        } else if (v == 'time') {
-          widget.onSection?.call(Section.timeline);
-        } else if (v == 'maps') {
-          widget.onSection?.call(Section.maps);
+        } else if (v == 'search') {
+          widget.onSearch?.call();
         } else if (v == 'edit') {
           await showWorldDialog(context, existing: store.currentWorld);
         } else {
@@ -328,8 +518,10 @@ class _BoardPageState extends State<BoardPage> {
         const PopupMenuDivider(),
         PopupMenuItem(value: '+', child: ListTile(leading: const Icon(Icons.add), title: Text(tr('Neue Welt')))),
         PopupMenuItem(value: 'edit', child: ListTile(leading: const Icon(Icons.edit_outlined), title: Text(tr('Welt bearbeiten')))),
-        const PopupMenuDivider(),
-        PopupMenuItem(value: 'lex', child: ListTile(leading: const Icon(Icons.menu_book_outlined), title: Text(tr('Lexikon')))),
+        if (widget.onSearch != null) ...[
+          const PopupMenuDivider(),
+          PopupMenuItem(value: 'search', child: ListTile(leading: const Icon(Icons.search), title: Text(tr('Überall suchen')))),
+        ],
       ],
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -360,19 +552,32 @@ class _BoardPageState extends State<BoardPage> {
   }
 }
 
-/// Öffnet eine Idee. Mit [replace] ersetzt sie die gerade offene Idee (verknüpfte Ideen öffnen sich
-/// so nicht immer weiter verschachtelt; „Zurück“ führt dorthin, wo die erste Idee geöffnet wurde).
-Future<void> openEntry(BuildContext context, Entry e, {bool isNew = false, bool replace = false}) async {
+/// Öffnet eine Idee. Ist schon eine offen, geht es in deren Verlauf weiter (nicht darüber),
+/// sonst führt „Zurück“ dorthin, wo sie geöffnet wurde.
+Future<void> openEntry(BuildContext context, Entry e, {bool isNew = false}) async {
   final store = AppScope.of(context);
-  final route = MaterialPageRoute<void>(builder: (_) => EntryPage(entryId: e.id, isNew: isNew));
-  if (replace) {
-    await Navigator.of(context).pushReplacement(route);
+  final trail = IdeaTrail.top(editor: true);
+  if (trail != null) {
+    trail.open(e.id);
     return;
   }
-  await Navigator.of(context).push(route);
+  final reader = IdeaTrail.top(editor: false);
+  final from = reader != null ? store.entry(reader.current)?.title : (ModalRoute.of(context)?.isFirst ?? false ? placeName?.call() : null);
+  final opened = {e.id};
+  await Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => IdeaTrail(
+      first: e.id,
+      from: from,
+      opened: opened,
+      editor: true,
+      builder: (_, id, trail) => EntryPage(entryId: id, isNew: isNew && id == e.id, trail: trail),
+    ),
+  ));
   // Leere neue Einträge nicht aufheben
-  final cur = store.entry(e.id);
-  if (cur != null && store.isDisposable(cur)) await store.deleteEntry(cur);
+  for (final id in opened) {
+    final cur = store.entry(id);
+    if (cur != null && store.isDisposable(cur)) await store.deleteEntry(cur);
+  }
 }
 
 String relativeDate(DateTime d) {
@@ -384,267 +589,6 @@ String relativeDate(DateTime d) {
   return DateFormat(tr('d. MMM yyyy')).format(d);
 }
 
-/// Karte, die sich auf der Pinnwand an eine andere Stelle ziehen lässt
-/// (am PC einfach ziehen, am Handy lange drücken und ziehen).
-class _MovableCard extends StatefulWidget {
-  const _MovableCard({super.key, required this.entry});
-  final Entry entry;
-
-  @override
-  State<_MovableCard> createState() => _MovableCardState();
-}
-
-class _MovableCardState extends State<_MovableCard> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final store = AppScope.of(context);
-    final p = Palette.of(context);
-    final touch = Platform.isAndroid || Platform.isIOS;
-    return LayoutBuilder(
-      builder: (context, box) {
-        final card = EntryCard(entry: widget.entry);
-        final feedback = Material(
-          color: Colors.transparent,
-          elevation: 8,
-          borderRadius: BorderRadius.circular(16),
-          child: SizedBox(width: box.maxWidth, height: box.maxHeight, child: Opacity(opacity: 0.9, child: card)),
-        );
-        final placeholder = Opacity(opacity: 0.3, child: card);
-        final drag = touch
-            ? LongPressDraggable<String>(
-                data: widget.entry.id,
-                feedback: feedback,
-                childWhenDragging: placeholder,
-                child: card,
-              )
-            : Draggable<String>(
-                data: widget.entry.id,
-                feedback: feedback,
-                childWhenDragging: placeholder,
-                child: card,
-              );
-        return DragTarget<String>(
-          onWillAcceptWithDetails: (d) {
-            final ok = d.data != widget.entry.id;
-            if (ok != _hover) setState(() => _hover = ok);
-            return ok;
-          },
-          onLeave: (_) => setState(() => _hover = false),
-          onAcceptWithDetails: (d) {
-            setState(() => _hover = false);
-            store.moveEntry(d.data, widget.entry.id);
-          },
-          builder: (context, _, _) => DecoratedBox(
-            position: DecorationPosition.foreground,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: _hover ? Border.all(color: p.accent, width: 3) : null,
-            ),
-            child: drag,
-          ),
-        );
-      },
-    );
-  }
-}
-
-class EntryCard extends StatelessWidget {
-  const EntryCard({super.key, required this.entry});
-  final Entry entry;
-
-  @override
-  Widget build(BuildContext context) {
-    final store = AppScope.of(context);
-    final p = Palette.of(context);
-    final cat = store.category(entry.categoryId);
-    final color = cat == null ? p.muted : p.category(cat.color);
-    final type = store.typeOf(entry);
-    final image = type != null ? portraitOf(store, entry) : entry.files.where(isImageFile).firstOrNull;
-    final n = entry.files.length;
-    final links = store.linkedEntries(entry).length;
-
-    final card = Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => openEntry(context, entry),
-        // Langes Drücken gehört am Handy dem Verschieben (LongPressDraggable), Anheften geht in der Idee.
-        // Am PC heftet ein Rechtsklick an.
-        onSecondaryTap: () => _togglePin(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(
-              height: 120,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  image != null
-                      ? Image(
-                          image: thumbnailImage(store.filePath(entry, image), 800),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => _placeholder(color),
-                        )
-                      : type != null || symbolById(entry.symbol) != null
-                          ? Container(
-                              color: (type == null ? color : Color(type.color)).withValues(alpha: .14),
-                              alignment: Alignment.center,
-                              child: EntryAvatar(entry: entry, size: 64),
-                            )
-                          : _placeholder(color),
-                  if (entry.done)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(99)),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.check_circle, size: 14, color: p.muted),
-                            const SizedBox(width: 4),
-                            Text(tr('Erledigt {0}', {'0': relativeDate(entry.doneAt!)}),
-                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.muted)),
-                          ],
-                        ),
-                      ),
-                    ),
-                  if (entry.pinned)
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Tooltip(
-                        message: tr('Angeheftet'),
-                        child: CircleAvatar(
-                          radius: 14,
-                          backgroundColor: p.card,
-                          child: Icon(Icons.push_pin, size: 16, color: color),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      clipBehavior: Clip.hardEdge,
-                      children: [
-                        if (cat != null) CategoryChip(name: cat.name, color: color),
-                        if (type != null) TypeChip(type: type),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      entry.title.isEmpty ? tr('Ohne Titel') : entry.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        height: 1.25,
-                        color: p.ink,
-                        decoration: entry.done ? TextDecoration.lineThrough : null,
-                        decorationColor: p.muted,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Expanded(
-                      child: Text(
-                        entry.text,
-                        maxLines: entry.tags.isEmpty ? 3 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, height: 1.4, color: p.muted),
-                      ),
-                    ),
-                    if (entry.tags.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      SizedBox(
-                        height: 24,
-                        child: ListView(
-                          scrollDirection: Axis.horizontal,
-                          children: [
-                            for (final t in entry.tags)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 4),
-                                child: TagChip(
-                                  tag: t,
-                                  onTap: () => store.updateFilter((f) => f.tags.add(t)),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    Divider(height: 12, color: p.line),
-                    Row(
-                      children: [
-                        Tooltip(
-                          message: entry.done ? tr('Haken entfernen') : tr('Als erledigt abhaken'),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(99),
-                            onTap: () => store.setEntryDone(entry, !entry.done),
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: Icon(entry.done ? Icons.check_circle : Icons.radio_button_unchecked,
-                                  size: 18, color: entry.done ? p.kind(DayItemKind.event) : p.muted),
-                            ),
-                          ),
-                        ),
-                        Text(relativeDate(entry.createdAt), style: TextStyle(fontSize: 12, color: p.muted)),
-                        const Spacer(),
-                        if (links > 0) ...[
-                          Icon(Icons.link, size: 14, color: p.muted),
-                          Text(' $links', style: TextStyle(fontSize: 12, color: p.muted)),
-                          const SizedBox(width: 8),
-                        ],
-                        if (entry.reminderAt != null) ...[
-                          Icon(Icons.notifications_active_outlined, size: 14, color: p.reminder),
-                          const SizedBox(width: 8),
-                        ],
-                        Text(n == 0 ? tr('Nur Text') : (n == 1 ? tr('1 Datei') : tr('{n} Dateien', {'n': n})),
-                            style: TextStyle(fontSize: 12, color: p.muted)),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (!entry.done) return card;
-    // Erledigt: grau und etwas blasser.
-    return Opacity(opacity: .6, child: ColorFiltered(colorFilter: greyscale, child: card));
-  }
-
-  void _togglePin(BuildContext context) {
-    final store = AppScope.of(context);
-    store.togglePinned(entry);
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(entry.pinned ? tr('Angeheftet: steht jetzt oben.') : tr('Nicht mehr angeheftet.')),
-        duration: const Duration(seconds: 2),
-      ));
-  }
-
-  Widget _placeholder(Color color) => Container(
-        color: color.withValues(alpha: .12),
-        child: Icon(entry.files.isEmpty ? Icons.notes_outlined : Icons.attach_file, color: color, size: 32),
-      );
-}
-
-/// Farbfilter für Erledigtes: nimmt die Farben heraus.
 /// Vorschaubild, das in beiden Richtungen höchstens [max] Pixel groß geladen wird.
 /// Nur die Breite zu begrenzen reicht nicht: ein sehr langes Bild (z. B. Bildschirmfoto einer
 /// ganzen Webseite) wird sonst zehntausende Pixel hoch, was auf manchen Handys die Grafik
@@ -652,6 +596,7 @@ class EntryCard extends StatelessWidget {
 ImageProvider thumbnailImage(String path, int max) =>
     ResizeImage(FileImage(File(path)), width: max, height: max, policy: ResizeImagePolicy.fit);
 
+/// Farbfilter für Erledigtes: nimmt die Farben heraus.
 const greyscale = ColorFilter.matrix(<double>[
   0.2126, 0.7152, 0.0722, 0, 0, //
   0.2126, 0.7152, 0.0722, 0, 0, //
@@ -668,7 +613,10 @@ class CategoryChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(99)),
-        child: Text(name, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+        child: Text(name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
       );
 }
 

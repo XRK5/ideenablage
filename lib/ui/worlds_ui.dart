@@ -8,7 +8,6 @@ import '../map_assets.dart';
 import '../models.dart';
 import '../store.dart';
 import '../worldbuilding.dart';
-import 'board.dart';
 import 'entry_page.dart';
 import 'symbols_ui.dart';
 import 'theme.dart';
@@ -60,7 +59,10 @@ class TypeChip extends StatelessWidget {
         children: [
           Icon(typeIcon(type), size: 12, color: color),
           const SizedBox(width: 4),
-          Text(type.name, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+          Flexible(
+            child: Text(type.name,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color)),
+          ),
         ],
       ),
     );
@@ -396,9 +398,6 @@ class EntryRow extends StatelessWidget {
     );
   }
 }
-
-/// Öffnet eine Idee aus einer Liste heraus (ersetzt die offene, wenn schon eine offen ist).
-void openFromList(BuildContext context, Entry e, {bool replace = false}) => openEntry(context, e, replace: replace);
 
 /// Dialog: Beziehung von [from] zu einer anderen Idee anlegen oder bearbeiten.
 /// Ohne [to] wird zuerst die andere Idee gewählt (aus derselben Welt).

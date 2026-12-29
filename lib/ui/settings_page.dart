@@ -17,22 +17,34 @@ import 'data_actions.dart';
 import 'encryption_settings.dart';
 import 'ics_import.dart';
 import 'board.dart' show pickTagColor, tagColorOf, TagColorDot;
+import 'calendar.dart' show reminderOptions;
 import 'sync_widgets.dart';
 import 'theme.dart';
 import 'type_settings.dart';
 import 'worlds_ui.dart';
 import 'update_ui.dart';
+import 'view_memory.dart';
 import '../errors.dart';
 import '../i18n.dart';
 
-class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key});
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, this.onBack});
 
+  /// Handy: Pfeil zurück neben dem Titel (die Einstellungen stehen dort nicht in der Leiste unten).
+  final VoidCallback? onBack;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final memory = ViewMemory.of(store);
+    final side = narrow ? 12.0 : 32.0;
 
     Widget section(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(bottom: 16),
@@ -51,71 +63,101 @@ class SettingsPage extends StatelessWidget {
           ),
         );
 
-    return Scaffold(
-      backgroundColor: p.ground,
-      body: Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 32),
-            children: [
-              Text(tr('Einstellungen'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
-              const SizedBox(height: 20),
-              section(tr('Sprache'), [const _LanguageSettings()]),
-              section(tr('Darstellung'), [
-                SegmentedButton<ThemeModeSetting>(
-                  segments: [
-                    ButtonSegment(value: ThemeModeSetting.system, label: Text(tr('System')), icon: Icon(Icons.brightness_auto_outlined)),
-                    ButtonSegment(value: ThemeModeSetting.light, label: Text(tr('Hell')), icon: Icon(Icons.light_mode_outlined)),
-                    ButtonSegment(value: ThemeModeSetting.dark, label: Text(tr('Dunkel')), icon: Icon(Icons.dark_mode_outlined)),
-                  ],
-                  selected: {store.themeMode},
-                  onSelectionChanged: (s) => store.themeMode = s.first,
-                ),
-              ]),
-              section(tr('Tags'), [const _TagSettings()]),
-              section(tr('Ideen-Typen'), [const TypeSettings()]),
-              section(tr('Kalender'), [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(tr('Neue Ideen im Kalender zeigen')),
-                  subtitle: Text(tr('Zeigt jede Idee am Tag, an dem sie angelegt wurde.')),
-                  value: store.showIdeasInCalendar,
-                  onChanged: (v) => store.showIdeasInCalendar = v,
-                ),
-              ]),
-              section(tr('Feiertage'), [const _HolidaySettings()]),
-              section(tr('Storyboard'), [
-                Text(tr('Qualität beim Bewegen'), style: TextStyle(fontSize: 14, color: p.ink)),
-                const SizedBox(height: 4),
-                Text(tr('Beim Verschieben und Zoomen wird ein Bild des Boards bewegt. Schärfer braucht mehr Leistung.'),
-                    style: TextStyle(fontSize: 13, color: p.muted)),
-                const SizedBox(height: 8),
-                SegmentedButton<BoardQuality>(
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(value: BoardQuality.fast, label: Text(tr('Schnell'))),
-                    ButtonSegment(value: BoardQuality.normal, label: Text(tr('Normal'))),
-                    ButtonSegment(value: BoardQuality.sharp, label: Text(tr('Scharf'))),
-                  ],
-                  selected: {store.boardQuality},
-                  onSelectionChanged: (s) => store.boardQuality = s.first,
-                ),
-              ]),
-              section(tr('Abonnierte Kalender'), [
-                Text(
-                  tr('Z. B. Google Kalender (nur lesen): am PC unter Einstellungen → dein Kalender → „Geheime Adresse im iCal-Format“ kopieren.'),
-                  style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
-                ),
-                const SizedBox(height: 12),
-                for (final f in store.feeds)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(backgroundColor: p.category(f.color), radius: 8),
-                    title: Text(f.name),
-                    subtitle: Text(f.url, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    trailing: IconButton(
+    final sections = switch (memory.settings) {
+      SettingsGroup.general => [
+          section(tr('Sprache'), [const _LanguageSettings()]),
+          section(tr('Darstellung'), [
+            SegmentedButton<ThemeModeSetting>(
+              segments: [
+                ButtonSegment(value: ThemeModeSetting.system, label: Text(tr('System')), icon: Icon(Icons.brightness_auto_outlined)),
+                ButtonSegment(value: ThemeModeSetting.light, label: Text(tr('Hell')), icon: Icon(Icons.light_mode_outlined)),
+                ButtonSegment(value: ThemeModeSetting.dark, label: Text(tr('Dunkel')), icon: Icon(Icons.dark_mode_outlined)),
+              ],
+              selected: {store.themeMode},
+              onSelectionChanged: (s) => store.themeMode = s.first,
+            ),
+          ]),
+          if (Platform.isLinux) section(tr('Grafik'), [const _RendererSettings()]),
+          section(tr('Updates'), [const UpdateSettings()]),
+        ],
+      SettingsGroup.ideas => [
+          section(tr('Tags'), [const _TagSettings()]),
+          section(tr('Ideen-Typen'), [const TypeSettings()]),
+          section(tr('Storyboard'), [
+            Text(tr('Qualität beim Bewegen'), style: TextStyle(fontSize: 14, color: p.ink)),
+            const SizedBox(height: 4),
+            Text(tr('Beim Verschieben und Zoomen wird ein Bild des Boards bewegt. Schärfer braucht mehr Leistung.'),
+                style: TextStyle(fontSize: 13, color: p.muted)),
+            const SizedBox(height: 8),
+            SegmentedButton<BoardQuality>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(value: BoardQuality.fast, label: Text(tr('Schnell'))),
+                ButtonSegment(value: BoardQuality.normal, label: Text(tr('Normal'))),
+                ButtonSegment(value: BoardQuality.sharp, label: Text(tr('Scharf'))),
+              ],
+              selected: {store.boardQuality},
+              onSelectionChanged: (s) => store.boardQuality = s.first,
+            ),
+          ]),
+          if (Platform.isAndroid)
+            section(tr('Schnell-Notiz'), [
+              Text(
+                tr('Ideen aus dem Widget „Neue Idee“ und aus „Teilen mit“ landen hier. Widget hinzufügen: Startbildschirm lange drücken → „Widgets“.'),
+                style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
+              ),
+              const SizedBox(height: 8),
+              DropdownButton<String>(
+                value: store.quickNoteCategoryId,
+                isExpanded: true,
+                items: [
+                  for (final c in store.allCategories) DropdownMenuItem(value: c.id, child: Text(categoryLabel(store, c))),
+                ],
+                onChanged: (id) {
+                  if (id != null) store.quickNoteCategoryId = id;
+                },
+              ),
+            ]),
+        ],
+      SettingsGroup.calendar => [
+          section(tr('Kalender'), [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('Neue Ideen im Kalender zeigen')),
+              subtitle: Text(tr('Zeigt jede Idee am Tag, an dem sie angelegt wurde.')),
+              value: store.showIdeasInCalendar,
+              onChanged: (v) => store.showIdeasInCalendar = v,
+            ),
+          ]),
+          section(tr('Abonnierte Kalender'), [
+            Text(
+              tr('Z. B. Google Kalender (nur lesen): am PC unter Einstellungen → dein Kalender → „Geheime Adresse im iCal-Format“ kopieren.'),
+              style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            for (final f in store.feeds)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(backgroundColor: p.category(f.color), radius: 8),
+                title: Text(f.name),
+                subtitle: Text(f.reminderMinutes == null ? f.url : '${reminderOptions[f.reminderMinutes] ?? ''} · ${f.url}',
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PopupMenuButton<int>(
+                      tooltip: tr('Erinnerung für alle Termine (dieses Gerät)'),
+                      icon: Icon(f.reminderMinutes == null ? Icons.notifications_none : Icons.notifications_active_outlined,
+                          color: f.reminderMinutes == null ? null : p.reminder),
+                      initialValue: f.reminderMinutes ?? -1,
+                      onSelected: (v) => store.feeds = [
+                        for (final x in store.feeds) x.url == f.url ? (x..reminderMinutes = v < 0 ? null : v) : x,
+                      ],
+                      itemBuilder: (_) => [
+                        for (final o in reminderOptions.entries) PopupMenuItem(value: o.key ?? -1, child: Text(o.value)),
+                      ],
+                    ),
+                    IconButton(
                       tooltip: tr('Abo entfernen'),
                       icon: const Icon(Icons.delete_outline),
                       onPressed: () {
@@ -123,110 +165,152 @@ class SettingsPage extends StatelessWidget {
                         store.refreshFeeds();
                       },
                     ),
-                  ),
-                Row(
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () => _addFeed(context),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: Text(tr('Kalender abonnieren')),
-                    ),
-                    const SizedBox(width: 12),
-                    if (store.feeds.isNotEmpty)
-                      TextButton(onPressed: store.refreshing ? null : store.refreshFeeds, child: Text(tr('Jetzt aktualisieren'))),
                   ],
                 ),
-                const SizedBox(height: 16),
-                Text(
-                  tr('Nur eine .ics-Datei (z. B. Abfuhrkalender)? Importieren: Die Termine werden eigene Termine, kommen auf alle Geräte und können erinnern.'),
-                  style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
-                ),
-                const SizedBox(height: 8),
+              ),
+            Row(
+              children: [
                 OutlinedButton.icon(
-                  onPressed: () => importIcsFile(context),
-                  icon: const Icon(Icons.file_upload_outlined, size: 18),
-                  label: Text(tr('.ics-Datei importieren')),
+                  onPressed: () => _addFeed(context),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(tr('Kalender abonnieren')),
                 ),
-                for (final imp in store.icsImports.entries)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.event_note_outlined, color: p.muted),
-                    title: Text(imp.key ?? tr('Früher importiert (ohne Dateinamen)')),
-                    subtitle: Text(countLabel(imp.value, tr('1 Termin'), tr('{n} Termine'))),
-                    trailing: IconButton(
-                      tooltip: tr('Importierte Termine löschen'),
-                      icon: const Icon(Icons.close),
-                      onPressed: () => deleteIcsImportFlow(context, imp.key, imp.value),
-                    ),
-                  ),
-                if (store.feedError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(store.feedError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
-                  ),
-              ]),
-              section(tr('Benachrichtigungen'), [
-                Text(
-                  tr('Handy und Windows: auch bei geschlossener App. Linux: solange App oder Mini-Kalender läuft.'),
-                  style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+                const SizedBox(width: 12),
+                if (store.feeds.isNotEmpty)
+                  TextButton(onPressed: store.refreshing ? null : store.refreshFeeds, child: Text(tr('Jetzt aktualisieren'))),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              tr('Nur eine .ics-Datei (z. B. Abfuhrkalender)? Importieren: Die Termine werden eigene Termine, kommen auf alle Geräte und können erinnern.'),
+              style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => importIcsFile(context),
+              icon: const Icon(Icons.file_upload_outlined, size: 18),
+              label: Text(tr('.ics-Datei importieren')),
+            ),
+            for (final imp in store.icsImports.entries)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.event_note_outlined, color: p.muted),
+                title: Text(imp.key ?? tr('Früher importiert (ohne Dateinamen)')),
+                subtitle: Text(countLabel(imp.value, tr('1 Termin'), tr('{n} Termine'))),
+                trailing: IconButton(
+                  tooltip: tr('Importierte Termine löschen'),
+                  icon: const Icon(Icons.close),
+                  onPressed: () => deleteIcsImportFlow(context, imp.key, imp.value),
                 ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+              ),
+            if (store.feedError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(store.feedError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
+              ),
+          ]),
+          section(tr('Feiertage'), [const _HolidaySettings()]),
+          section(tr('Benachrichtigungen'), [
+            Text(
+              tr('Handy und Windows: auch bei geschlossener App. Linux: solange App oder Mini-Kalender läuft.'),
+              style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
+                  icon: const Icon(Icons.notifications_outlined, size: 18),
+                  label: Text(tr('Test-Benachrichtigung senden')),
+                ),
+                if (AppScope.remindersOf(context).systemPlans)
+                  OutlinedButton.icon(
+                    onPressed: () => _scheduleTest(context),
+                    icon: const Icon(Icons.schedule, size: 18),
+                    label: Text(tr('Test in 1 Minute')),
+                  ),
+              ],
+            ),
+          ]),
+          if (Desktop.hasMiniCalendar) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
+        ],
+      SettingsGroup.data => [
+          section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
+          if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
+          section(tr('Backup und Export'), [const BackupSection()]),
+          section(tr('Daten'), [
+            Text(tr('Alle Ideen und Dateien liegen in diesem Ordner:'), style: TextStyle(fontSize: 13, color: p.muted)),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(child: SelectableText(store.root.path, style: TextStyle(fontSize: 13, color: p.ink))),
+                IconButton(
+                  tooltip: tr('Pfad kopieren'),
+                  icon: const Icon(Icons.copy, size: 18),
+                  onPressed: () => Clipboard.setData(ClipboardData(text: store.root.path)),
+                ),
+              ],
+            ),
+          ]),
+        ],
+    };
+
+    return Scaffold(
+      backgroundColor: p.ground,
+      body: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(side, narrow ? 16 : 28, side, 0),
+                child: Row(
                   children: [
-                    OutlinedButton.icon(
-                      onPressed: () => AppScope.remindersOf(context).showNow(tr('Test'), tr('So sehen deine Erinnerungen aus.')),
-                      icon: const Icon(Icons.notifications_outlined, size: 18),
-                      label: Text(tr('Test-Benachrichtigung senden')),
-                    ),
-                    if (AppScope.remindersOf(context).systemPlans)
-                      OutlinedButton.icon(
-                        onPressed: () => _scheduleTest(context),
-                        icon: const Icon(Icons.schedule, size: 18),
-                        label: Text(tr('Test in 1 Minute')),
+                    if (widget.onBack != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: IconButton(tooltip: tr('Zurück'), onPressed: widget.onBack, icon: const Icon(Icons.arrow_back)),
+                      ),
+                    Text(tr('Einstellungen'), style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink)),
+                  ],
+                ),
+              ),
+              SizedBox(
+                height: 64,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: EdgeInsets.symmetric(horizontal: side, vertical: 8),
+                  children: [
+                    for (final (g, icon, label) in [
+                      (SettingsGroup.general, Icons.tune, tr('Allgemein')),
+                      (SettingsGroup.ideas, Icons.lightbulb_outline, tr('Ideen')),
+                      (SettingsGroup.calendar, Icons.calendar_month_outlined, tr('Kalender')),
+                      (SettingsGroup.data, Icons.cloud_outlined, tr('Abgleich und Backup')),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          avatar: Icon(icon, size: 16),
+                          label: Text(label),
+                          selected: memory.settings == g,
+                          showCheckmark: false,
+                          onSelected: (_) => setState(() => memory.settings = g),
+                        ),
                       ),
                   ],
                 ),
-              ]),
-              if (Platform.isAndroid)
-                section(tr('Schnell-Notiz'), [
-                  Text(
-                    tr('Ideen aus dem Widget „Neue Idee“ und aus „Teilen mit“ landen hier. Widget hinzufügen: Startbildschirm lange drücken → „Widgets“.'),
-                    style: TextStyle(fontSize: 13, color: p.muted, height: 1.4),
-                  ),
-                  const SizedBox(height: 8),
-                  DropdownButton<String>(
-                    value: store.quickNoteCategoryId,
-                    isExpanded: true,
-                    items: [
-                      for (final c in store.allCategories) DropdownMenuItem(value: c.id, child: Text(categoryLabel(store, c))),
-                    ],
-                    onChanged: (id) {
-                      if (id != null) store.quickNoteCategoryId = id;
-                    },
-                  ),
-                ]),
-              if (Desktop.hasMiniCalendar) section(tr('Mini-Kalender auf dem Desktop'), [const _MiniCalendarSettings()]),
-              if (Platform.isLinux) section(tr('Grafik'), [const _RendererSettings()]),
-              section(tr('Dropbox-Abgleich'), [const DropboxSection()]),
-              if (store.sync.connected) section(tr('Verschlüsselung'), [const EncryptionSettings()]),
-              section(tr('Backup und Export'), [const BackupSection()]),
-              section(tr('Updates'), [const UpdateSettings()]),
-              section(tr('Daten'), [
-                Text(tr('Alle Ideen und Dateien liegen in diesem Ordner:'), style: TextStyle(fontSize: 13, color: p.muted)),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(child: SelectableText(store.root.path, style: TextStyle(fontSize: 13, color: p.ink))),
-                    IconButton(
-                      tooltip: tr('Pfad kopieren'),
-                      icon: const Icon(Icons.copy, size: 18),
-                      onPressed: () => Clipboard.setData(ClipboardData(text: store.root.path)),
-                    ),
-                  ],
+              ),
+              Expanded(
+                child: ListView(
+                  key: ValueKey(memory.settings),
+                  padding: EdgeInsets.fromLTRB(side, 4, side, 32),
+                  children: sections,
                 ),
-              ]),
+              ),
             ],
           ),
         ),
