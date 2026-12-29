@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'map_doc.dart' show WorldMap;
+
 /// Führt zwei Fassungen eines Storyboards zusammen ([mine] und [theirs], z. B. dieses Gerät und
 /// Dropbox), ausgehend vom letzten gemeinsamen Stand [base].
 ///
@@ -29,12 +31,12 @@ Map<String, dynamic> mergeBoardJson(
   return out;
 }
 
-/// Dasselbe für Landkarten: Pins und Stempel werden einzeln verglichen.
+/// Dasselbe für Landkarten: Pins, Stempel, Linien, Reiche und Schrift werden einzeln verglichen.
 Map<String, dynamic> mergeMapJson(
   Map<String, dynamic>? base,
   Map<String, dynamic> mine,
   Map<String, dynamic> theirs,
-) => _mergeJson(base, mine, theirs, const {'pins', 'stamps'});
+) => _mergeJson(base, mine, theirs, WorldMap.itemLists);
 
 Map<String, dynamic> _mergeJson(
   Map<String, dynamic>? base,

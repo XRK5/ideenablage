@@ -1291,8 +1291,7 @@ class AppStore extends ChangeNotifier {
     if (await dir.exists()) await dir.delete(recursive: true);
     m
       ..deleted = true
-      ..pins = []
-      ..image = null;
+      ..clearContent();
     for (final o in allMaps) {
       if (o.pins.any((x) => x.mapId == m.id)) {
         for (final x in o.pins.where((x) => x.mapId == m.id)) {
