@@ -3,6 +3,40 @@
 Jede Version bekommt hier einen Abschnitt `## v<Version>`. Beim Release wird genau dieser
 Abschnitt als Text auf die GitHub-Release-Seite übernommen (Knopf „Neuigkeiten“ in der App).
 
+## v1.26.0
+
+**Nichts geht mehr verloren**
+- Storyboard: Das Seitenfeld überschreibt keinen Text mehr, der gerade unter „Dateien & mehr“ geändert wurde.
+- Landkarten: Änderungen bleiben erhalten, wenn die App geschlossen wird oder ein Abgleich neue Daten bringt.
+- Ideen ohne Titel und Text bleiben, wenn sie z. B. Typ, Steckbrief, Tags oder eine Erinnerung haben.
+- Abgleich: Wurde eine Idee auf zwei Geräten geändert, bleibt die ältere Fassung als Kopie erhalten.
+
+**Dateien und Bilder (Linux und Windows)**
+- Aus dem Dateimanager in eine Idee, auf eine Karte der Pinnwand oder aufs Storyboard ziehen. Auf freier Fläche entsteht eine neue Idee.
+- Mit Strg+V einfügen, auch Bilder und Bildschirmfotos.
+
+**Kalender**
+- KDE: Einstellungen → Kalender → „Eigene Termine im KDE-Kalender“ zeigt die Termine in KOrganizer und Merkuro (nur lesen, ohne Erinnerungen).
+- Größere Felder mit Uhrzeit, blättern per Wischen oder Pfeiltasten, Doppelklick auf einen Tag legt einen Termin an.
+- Abonnierte Kalender: Ort, Ende und Notiz sichtbar, Erinnerung je Kalender einstellbar.
+- Fixes: mehrtägige Google-Termine mit Uhrzeit, falscher Titel „Alarm notification“, Sommerzeit bei mehrtägigen Terminen und im .ics-Export, Reihenfolge am Tag, Serien auf einen anderen Wochentag schieben, entfernte Abos verschwinden sofort.
+- Erinnerungen sagen „heute“, „morgen“ oder das Datum.
+
+**Bewegen in der App**
+- Ein Zurück für alles: Pfeil, Esc, Alt+Links oder Maustaste. Alt+Rechts geht wieder vor, auch zwischen verknüpften Ideen.
+- Schnellsuche mit Strg+K. Strg+1 bis 5 wechselt den Bereich, Strg+N legt eine Idee an, Strg+F sucht.
+- Jede Ansicht merkt sich ihren Stand, auch die Welt-Zeitleiste. Sie lässt sich jetzt bedienen wie die anderen Flächen und zeichnet schneller.
+- Die Suche findet auch Text aus dem Steckbrief. Lexikon in der Leiste am Handy.
+
+**Pinnwand, Storyboard, Einstellungen**
+- Pinnwand: kompaktere Karten ohne Bild, Menü per Rechtsklick, mehrere Ideen auf einmal bearbeiten.
+- Storyboard: schmalere Leiste am PC, X am Seitenfeld, mehrere Ideen auf einmal aufs Board legen.
+- Einstellungen sind in Gruppen geordnet.
+
+**Außerdem**
+- PC: Beim Klick ins Fenster holt die App Neues von anderen Geräten, wenn der letzte Abgleich etwas her ist.
+- Klarere Meldungen bei Problemen mit Dropbox und Updates.
+
 ## v1.25.0
 
 **Sparsamer im Hintergrund** (gleiche Funktionen, weniger Netz, Akku und Schreibzugriffe)
