@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -162,7 +163,10 @@ class _FileTargetState extends State<FileTarget> {
 
   @override
   void dispose() {
-    if (_hovered == this) _hovered = null;
+    if (_hovered == this) {
+      _hovered = null;
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    }
     FocusManager.instance.removeLateKeyEventHandler(_onKey);
     super.dispose();
   }
@@ -175,14 +179,12 @@ class _FileTargetState extends State<FileTarget> {
         final [x as double, y as double] = call.arguments as List;
         final at = Offset(x, y);
         final to = _targetAt(at);
-        if (to != _hovered) _hovered?._show(false, null);
-        _hovered = to;
-        to?._show(true, to.widget.hint?.call(at));
+        _hover(to, to?.widget.hint?.call(at));
         return to != null;
       case 'dragLeave':
-        _hovered?._show(false, null);
-        _hovered = null;
+        _hover(null);
       case 'drop':
+        _hover(null);
         final m = call.arguments as Map;
         final at = Offset(m['x'] as double, m['y'] as double);
         final to = _targetAt(at);
@@ -197,6 +199,21 @@ class _FileTargetState extends State<FileTarget> {
     }
     return null;
   }
+
+  static void _hover(_FileTargetState? to, [String? hint]) {
+    if (to != _hovered) {
+      _hovered?._show(false, null);
+      final router = GestureBinding.instance.pointerRouter;
+      if (_hovered == null) router.addGlobalRoute(_onPointer);
+      if (to == null) router.removeGlobalRoute(_onPointer);
+      _hovered = to;
+    }
+    to?._show(true, hint);
+  }
+
+  /// Solange aus einem anderen Programm gezogen wird, bekommt die App keine Mausbewegung. Kommt eine,
+  /// ist es vorbei, auch wenn das Ende einmal nicht gemeldet wurde.
+  static void _onPointer(PointerEvent _) => _hover(null);
 
   /// Oberster Bereich an dieser Stelle. Was ein Fenster (Dialog, Menü) verdeckt, zählt nicht.
   static _FileTargetState? _targetAt(Offset at) {
