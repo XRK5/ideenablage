@@ -16,6 +16,7 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
 import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
+import 'menus.dart';
 import 'prompt_panel.dart';
 import 'shell.dart' show Section;
 import 'entry_page.dart';
@@ -1220,20 +1221,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
     }
   }
 
-  Future<String?> _menu(Offset global, List<({String key, IconData icon, String label})> items) {
-    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
-    return showMenu<String>(
-      context: context,
-      position: RelativeRect.fromRect(global & Size.zero, Offset.zero & overlay.size),
-      items: [
-        for (final i in items)
-          PopupMenuItem(
-            value: i.key,
-            child: Row(children: [Icon(i.icon, size: 18), const SizedBox(width: 12), Text(i.label)]),
-          ),
-      ],
-    );
-  }
+  Future<String?> _menu(Offset global, List<MenuEntry> items) => showIconMenu(context, global, items);
 
   // ---- Kopieren, Einfügen, Duplizieren ----
   /// Markierte Karten (ohne Einstiegskarten) samt den Linien zwischen ihnen.
@@ -2432,7 +2420,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
           if (focusTitleOf == card.id) focusTitleOf = null;
           // Frisch angelegte Idee ohne Inhalt: wieder wegräumen (wie beim Anlegen auf der Pinnwand).
           final e = card.entryId == null ? null : store.entry(card.entryId!);
-          if (fresh && e != null && !e.deleted && e.isEmpty && e.tags.isEmpty) {
+          if (fresh && e != null && store.isDisposable(e, exceptCard: card.id)) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
               setState(() {
@@ -3536,10 +3524,15 @@ class _CardPanel extends StatefulWidget {
 class _CardPanelState extends State<_CardPanel> {
   late final text = TextEditingController(text: widget.card.text);
   late AppStore store;
-  Entry? _entry;
-  late final ideaTitle = TextEditingController(text: _entryOf()?.title ?? '');
+
+  /// Immer frisch aus der Datenhaltung (nach einem Abgleich ist es ein neues Objekt).
+  Entry? get _entry => widget.card.entryId == null ? null : store.entry(widget.card.entryId!);
+
+  /// Stand der Idee, den dieses Feld zuletzt gesehen bzw. gespeichert hat.
+  String _knownTitle = '', _knownText = '';
+  final ideaTitle = TextEditingController();
   late final ideaText = NameHighlightController(
-    text: _entryOf()?.text ?? '',
+    text: '',
     color: const Color(0xFF6366F1), // wird in build() auf die Akzentfarbe gesetzt
     hits: (t) {
       final e = _entry;
@@ -3549,16 +3542,22 @@ class _CardPanelState extends State<_CardPanel> {
   );
   Timer? _debounce;
 
-  Entry? _entryOf() {
-    final id = widget.card.entryId;
-    return id == null ? null : AppScope.of(context).entry(id);
-  }
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     store = AppScope.of(context);
-    _entry ??= _entryOf();
+    _takeOver();
+  }
+
+  /// Wurde die Idee woanders geändert („Dateien & mehr“, Abgleich), den neuen Stand übernehmen,
+  /// solange hier nichts getippt wurde. Vorher überschrieb das Feld ihn mit dem alten Text.
+  void _takeOver() {
+    final e = _entry;
+    if (e == null) return;
+    if (e.title != _knownTitle && ideaTitle.text == _knownTitle) ideaTitle.text = e.title;
+    if (e.text != _knownText && ideaText.text == _knownText) ideaText.text = e.text;
+    _knownTitle = e.title;
+    _knownText = e.text;
   }
 
   Future<void> _chooseType(Entry e) async {
@@ -3581,8 +3580,8 @@ class _CardPanelState extends State<_CardPanel> {
     if (e == null || e.deleted) return;
     if (e.title == ideaTitle.text && e.text == ideaText.text) return;
     e
-      ..title = ideaTitle.text
-      ..text = ideaText.text;
+      ..title = _knownTitle = ideaTitle.text
+      ..text = _knownText = ideaText.text;
     await store.saveEntry(e);
   }
 

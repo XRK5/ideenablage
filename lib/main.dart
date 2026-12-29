@@ -69,7 +69,7 @@ Future<void> main(List<String> args) async {
     // App verschwindet (Handy: in den Hintergrund): offenes Storyboard speichern, Vorgemerktes noch abgleichen.
     onHide: () async {
       unawaited(BackgroundCheck.markActive(store.prefs));
-      await store.commitBoards();
+      await store.commitEdits();
       // Gerade geänderte Erinnerungen sofort planen (nicht erst nach 2 s, dann ist die App evtl. schon zu).
       await reminders.reschedule();
       store.sync.appPaused();
@@ -94,7 +94,7 @@ Future<void> main(List<String> args) async {
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
       await store.discardHeldBoards();
-      await store.commitBoards();
+      await store.commitEdits();
       await reminders.reschedule();
       return AppExitResponse.exit;
     },

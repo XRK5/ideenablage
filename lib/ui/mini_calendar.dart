@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../desktop.dart';
+import '../dates.dart';
 import '../main.dart';
 import '../notifications.dart';
 import '../store.dart';
@@ -207,7 +208,7 @@ class _MiniCalendarState extends State<MiniCalendar> {
     final p = Palette.of(context);
     // Alles aus Sicht des angeklickten Tages: „Demnächst“ beginnt dort, „Morgen“ ist der Tag danach.
     final isToday = selected == today;
-    final upcoming = upcomingItems(store, isToday ? today : selected.add(const Duration(days: 1)), days: 14);
+    final upcoming = upcomingItems(store, isToday ? today : addDays(selected, 1), days: 14);
     final selectedItems = store.itemsOn(selected);
 
     final header = GestureDetector(
@@ -407,14 +408,7 @@ List<UpcomingItem> upcomingItems(AppStore store, DateTime from, {int days = 14, 
   final fromToday = from.year == now.year && from.month == now.month && from.day == now.day;
   for (var i = 0; i < days && out.length < max; i++) {
     final d = DateTime(from.year, from.month, from.day + i);
-    final items = store.itemsOn(d).where((it) => it.kind != DayItemKind.idea).toList()
-      ..sort((a, b) {
-        // Ganztägiges zuerst, dann nach Uhrzeit.
-        if (a.time == null && b.time == null) return 0;
-        if (a.time == null) return -1;
-        if (b.time == null) return 1;
-        return a.time!.compareTo(b.time!);
-      });
+    final items = store.itemsOn(d).where((it) => it.kind != DayItemKind.idea);
     for (final it in items) {
       // Heute schon Vorbeigegangenes (mit Uhrzeit) weglassen.
       final past = it.time != null && it.time!.isBefore(now.subtract(const Duration(minutes: 30)));

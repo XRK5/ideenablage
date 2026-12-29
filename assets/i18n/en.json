@@ -1051,5 +1051,13 @@
   "Importierte Termine löschen": "Delete imported events",
   "Importierte Termine löschen?": "Delete imported events?",
   "Alle {n} Termine aus „{0}“ werden gelöscht, auf allen Geräten.": "All {n} events from “{0}” will be deleted on all devices.",
-  "{n} Termine gelöscht.": "{n} events deleted."
+  "{n} Termine gelöscht.": "{n} events deleted.",
+  "(ohne Titel)": "(untitled)",
+  "Bitte einen Titel eingeben.": "Please enter a title.",
+  "EE, d. MMM": "EE, MMM d",
+  "Zurück": "Back",
+  "am {0}": "on {0}",
+  "heute": "today",
+  "morgen": "tomorrow",
+  "Änderungen speichern?": "Save changes?"
 }

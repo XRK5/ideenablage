@@ -55,7 +55,7 @@ Future<void> showUpdateDialog(BuildContext context, UpdateInfo info) async {
     });
     try {
       // Erst alles sichern: die App beendet sich nach dem Update.
-      await store.commitBoards();
+      await store.commitEdits();
       await reminders.reschedule();
       await store.sync.finishPending().timeout(const Duration(seconds: 90), onTimeout: () {});
       void onProgress(double v) => setState(() => progress = v);

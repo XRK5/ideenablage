@@ -56,7 +56,7 @@ Future<void> showEventDialog(BuildContext context,
   // Ende: Standard eine Stunde nach Beginn bzw. gleicher Tag.
   final dur = existing?.duration ?? Duration.zero;
   var hasEnd = existing?.end != null;
-  var endDate = shownStart == null ? startDate : shownStart.add(dur);
+  var endDate = shownStart == null ? startDate : (existing!.allDay ? addDays(shownStart, existing.dayCount - 1) : shownStart.add(dur));
   var endTime = existing?.end != null && !existing!.allDay
       ? TimeOfDay.fromDateTime(existing.end!)
       : TimeOfDay(hour: (startTime.hour + 1) % 24, minute: startTime.minute);
@@ -70,6 +70,10 @@ Future<void> showEventDialog(BuildContext context,
   var endKind = r0?.until != null ? _EndKind.date : (r0?.count != null ? _EndKind.count : _EndKind.never);
   var until = r0?.until ?? DateTime(startDate.year, startDate.month + 3, startDate.day);
   final count = TextEditingController(text: '${r0?.count ?? 10}');
+  var titleMissing = false;
+  final titleFocus = FocusNode();
+  // Stand beim Öffnen: nur wenn sich etwas geändert hat, fragt das Schließen nach.
+  String? opened;
 
   return showDialog(
     context: context,
@@ -112,8 +116,18 @@ Future<void> showEventDialog(BuildContext context,
           if (withRepeat) ev.repeat = repeat();
         }
 
+        String state() => [
+              title.text, location.text, note.text, start(), end(), allDay, hasEnd, reminder, alarm, //
+              linked.join(','), jsonOf(repeat()),
+            ].join('|');
+        opened ??= state();
+
         Future<void> save() async {
-          if (title.text.trim().isEmpty) return;
+          if (title.text.trim().isEmpty) {
+            setState(() => titleMissing = true);
+            titleFocus.requestFocus();
+            return;
+          }
           if (existing == null) {
             final ev = CalEvent(id: store.newId(), title: '', start: start());
             apply(ev, withRepeat: true);
@@ -125,16 +139,21 @@ Future<void> showEventDialog(BuildContext context,
               await store.detachOccurrence(existing, occ!, (single) => apply(single, withRepeat: false));
             } else {
               // Ganze Serie: Verschiebt man das angeklickte Vorkommen, verschiebt sich die Serie mit.
-              final shift = _d(startDate).difference(_d(occ!)).inDays;
+              final shift = daysBetween(occ!, startDate);
               final newStart = start();
               final seriesStart = DateTime(existing.start.year, existing.start.month, existing.start.day + shift,
                   newStart.hour, newStart.minute);
               final e = end();
               final length = e?.difference(newStart);
+              final days = e == null ? 0 : daysBetween(newStart, e);
               final oldRepeat = existing.repeat;
               apply(existing, withRepeat: true);
               existing.start = seriesStart;
-              existing.end = length == null ? null : seriesStart.add(length);
+              existing.end = length == null ? null : (allDay ? addDays(seriesStart, days) : seriesStart.add(length));
+              // Ausgelassene Tage wandern mit, sonst tauchen gelöschte Termine wieder auf.
+              if (shift != 0) {
+                existing.exDates = [for (final k in existing.exDates) dayKey(addDays(parseDayKey(k) ?? existing.start, shift))];
+              }
               // Geänderte Regel: ausgelassene/abgehakte Tage passen nicht mehr sicher dazu.
               if (shift != 0 || jsonOf(oldRepeat) != jsonOf(existing.repeat)) {
                 existing.doneDates = [];
@@ -195,7 +214,30 @@ Future<void> showEventDialog(BuildContext context,
             );
 
         final r = repeat();
-        return AlertDialog(
+        return PopScope(
+          // Klick daneben, Esc oder Zurück: bei Änderungen erst fragen, statt sie still zu verwerfen.
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
+            if (state() == opened) {
+              Navigator.pop(ctx);
+              return;
+            }
+            final v = await showDialog<bool>(
+              context: ctx,
+              builder: (c) => AlertDialog(
+                title: Text(tr('Änderungen speichern?')),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Zurück'))),
+                  TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Verwerfen'))),
+                  FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Speichern'))),
+                ],
+              ),
+            );
+            if (v == null || !ctx.mounted) return;
+            v ? await save() : Navigator.pop(ctx);
+          },
+          child: AlertDialog(
           title: Text(existing == null ? tr('Neuer Termin') : tr('Termin bearbeiten')),
           content: SizedBox(
             width: 440,
@@ -214,8 +256,10 @@ Future<void> showEventDialog(BuildContext context,
                     ),
                   TextField(
                     controller: title,
+                    focusNode: titleFocus,
                     autofocus: existing == null,
-                    decoration: InputDecoration(labelText: tr('Titel')),
+                    decoration: InputDecoration(labelText: tr('Titel'), errorText: titleMissing ? tr('Bitte einen Titel eingeben.') : null),
+                    onChanged: titleMissing ? (_) => setState(() => titleMissing = false) : null,
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -235,9 +279,12 @@ Future<void> showEventDialog(BuildContext context,
                     children: [
                       dateButton(startDate, (x) {
                         // Ende wandert mit, damit die Dauer gleich bleibt.
-                        final keep = _d(endDate).difference(_d(startDate));
+                        final keep = daysBetween(startDate, endDate);
+                        // Wöchentlich: die Wochentage wandern mit (Dienstag auf Mittwoch schieben).
+                        final by = x.weekday - startDate.weekday;
+                        if (series || weekdays.length == 1) weekdays = {for (final d in weekdays) (d - 1 + by) % 7 + 1};
                         startDate = x;
-                        endDate = _d(x).add(keep.isNegative ? Duration.zero : keep);
+                        endDate = addDays(_d(x), keep < 0 ? 0 : keep);
                       }),
                       if (!allDay) timeButton(startTime, (x) => startTime = x),
                     ],
@@ -248,7 +295,7 @@ Future<void> showEventDialog(BuildContext context,
                     value: hasEnd,
                     onChanged: (v) => setState(() {
                       hasEnd = v;
-                      if (v && allDay && !_d(endDate).isAfter(_d(startDate))) endDate = _d(startDate).add(const Duration(days: 1));
+                      if (v && allDay && !_d(endDate).isAfter(_d(startDate))) endDate = addDays(_d(startDate), 1);
                       if (v && !allDay && _d(endDate).isBefore(_d(startDate))) endDate = startDate;
                     }),
                   ),
@@ -465,6 +512,7 @@ Future<void> showEventDialog(BuildContext context,
             TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Abbrechen'))),
             FilledButton(onPressed: save, child: Text(tr('Speichern'))),
           ],
+          ),
         );
       },
     ),

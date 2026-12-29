@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
@@ -11,8 +12,10 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
+import 'pan_zoom.dart';
 import 'storyboard.dart' show SaveSwitch;
 import 'theme.dart';
+import 'view_memory.dart';
 import 'worlds_ui.dart';
 
 /// Beziehungsnetz: Ideen (meist Figuren) als Kreise, Linien aus ihren Beziehungen.
@@ -29,10 +32,8 @@ class RelationsPage extends StatefulWidget {
 
 const _node = 60.0;
 
-class _RelationsPageState extends State<RelationsPage> {
+class _RelationsPageState extends State<RelationsPage> with PanZoom {
   String? _netId;
-  Offset pan = const Offset(40, 40);
-  double zoom = 1;
   final Set<String> _hiddenKinds = {};
 
   // Schalter „Speichern“ wie im Storyboard: null = schaltet sich bei der ersten Änderung ein,
@@ -69,13 +70,8 @@ class _RelationsPageState extends State<RelationsPage> {
     super.dispose();
   }
 
-  // Zeiger
-  final Map<int, Offset> _pointers = {};
   BoardCard? _drag;
-  Offset? _downAt;
-  bool _moved = false;
-  double? _pinchStart;
-  double _zoomStart = 1;
+  String? _fitted;
 
   Board? _net(AppStore store) {
     final nets = store.relationNets;
@@ -83,7 +79,20 @@ class _RelationsPageState extends State<RelationsPage> {
     return nets.where((b) => b.id == _netId).firstOrNull ?? nets.first;
   }
 
-  Offset _toWorld(Offset local) => (local - pan) / zoom;
+  /// Das ganze Netz zeigen.
+  void _fit(Board b) {
+    if (b.cards.isEmpty) {
+      pan = const Offset(40, 40);
+      zoom = 1;
+      return;
+    }
+    var r = Rect.fromCircle(center: Offset(b.cards.first.x, b.cards.first.y), radius: 1);
+    for (final c in b.cards.skip(1)) {
+      r = r.expandToInclude(Rect.fromCircle(center: Offset(c.x, c.y), radius: 1));
+    }
+    // Platz für Kreis und Namen darunter.
+    fitRect(Rect.fromLTRB(r.left - 80, r.top - 50, r.right + 80, r.bottom + 80), max: 1.2);
+  }
 
   BoardCard? _hit(Board b, Offset world) {
     for (final c in b.cards.reversed) {
@@ -191,38 +200,19 @@ class _RelationsPageState extends State<RelationsPage> {
     }
   }
 
-  void _down(PointerDownEvent ev, Board b) {
-    _pointers[ev.pointer] = ev.localPosition;
-    if (_pointers.length == 2) {
+  void _down(PointerDownEvent ev, AppStore store, Board b) {
+    if (pointerDown(ev)) {
+      // Zwei Finger: Zoomen statt Ziehen.
+      if (moved && _drag != null) _touch(store, b);
       _drag = null;
-      final pts = _pointers.values.toList();
-      _pinchStart = (pts[0] - pts[1]).distance;
-      _zoomStart = zoom;
       return;
     }
-    _downAt = ev.localPosition;
-    _moved = false;
-    _drag = ev.buttons == kSecondaryMouseButton ? null : _hit(b, _toWorld(ev.localPosition));
+    _drag = ev.buttons == kSecondaryMouseButton ? null : _hit(b, toWorld(ev.localPosition));
   }
 
   void _move(PointerMoveEvent ev) {
-    final last = _pointers[ev.pointer];
-    if (last == null) return;
-    _pointers[ev.pointer] = ev.localPosition;
-    if (_pointers.length >= 2 && _pinchStart != null) {
-      final pts = _pointers.values.toList();
-      final d = (pts[0] - pts[1]).distance;
-      final mid = (pts[0] + pts[1]) / 2;
-      final before = _toWorld(mid);
-      setState(() {
-        zoom = (_zoomStart * d / _pinchStart!).clamp(.3, 2.5);
-        pan = mid - before * zoom;
-      });
-      return;
-    }
-    if (_downAt != null && (ev.localPosition - _downAt!).distance > 6) _moved = true;
-    if (!_moved) return;
-    final delta = ev.localPosition - last;
+    final delta = pointerMove(ev);
+    if (delta == null) return;
     setState(() {
       if (_drag != null) {
         _drag!
@@ -235,26 +225,15 @@ class _RelationsPageState extends State<RelationsPage> {
   }
 
   void _up(PointerEvent ev, AppStore store, Board b) {
-    _pointers.remove(ev.pointer);
-    if (_pointers.length < 2) _pinchStart = null;
-    final drag = _drag;
+    final tap = pointerUp(ev);
+    final dragged = moved && _drag != null;
     _drag = null;
-    if (drag != null && _moved) {
+    if (dragged) {
       _touch(store, b);
-    } else if (ev is PointerUpEvent && !_moved && _downAt != null) {
-      final c = _hit(b, _toWorld(ev.localPosition));
+    } else if (tap) {
+      final c = _hit(b, toWorld(ev.localPosition));
       if (c != null) _nodeMenu(store, b, c, ev.position);
     }
-    _downAt = null;
-  }
-
-  void _wheel(PointerSignalEvent ev) {
-    if (ev is! PointerScrollEvent) return;
-    final before = _toWorld(ev.localPosition);
-    setState(() {
-      zoom = (zoom * (ev.scrollDelta.dy > 0 ? .9 : 1.1)).clamp(.3, 2.5);
-      pan = ev.localPosition - before * zoom;
-    });
   }
 
   @override
@@ -313,7 +292,7 @@ class _RelationsPageState extends State<RelationsPage> {
                 final name = await _askName(context, tr('Umbenennen'), net.name);
                 if (name != null) {
                   net.name = name;
-                  await store.saveBoard(net);
+                  await store.saveBoardProps(net, {'name'});
                 }
               } else if (v == 'delete' && net != null) {
                 await store.deleteBoard(net);
@@ -343,6 +322,7 @@ class _RelationsPageState extends State<RelationsPage> {
               icon: const Icon(Icons.add, size: 18),
               label: Text(tr('Idee hinzufügen')),
             ),
+            ZoomButtons(onZoom: zoomBy, onFit: () => setState(() => _fit(net)), label: ZoomButtons.percent(context, zoom)),
             const SizedBox(width: 6),
           ],
           for (final k in relationKinds)
@@ -373,14 +353,30 @@ class _RelationsPageState extends State<RelationsPage> {
       final ids = {for (final c in net.cards) ?c.entryId};
       final rels = store.relationsAmong(ids).where((r) => !_hiddenKinds.contains(r.relation.kind)).toList();
       final pos = {for (final c in net.cards) ?c.entryId: Offset(c.x, c.y)};
-      body = ClipRect(
+      body = LayoutBuilder(builder: (context, box) {
+        view = box.biggest;
+        final seen = ViewMemory.of(store).canvas;
+        if (_fitted != net.id) {
+          _fitted = net.id;
+          // Beim ersten Mal das ganze Netz zeigen, danach den Ausschnitt vom letzten Mal.
+          if (seen[net.id] case final v?) {
+            pan = v.pan;
+            zoom = v.zoom;
+          } else {
+            _fit(net);
+          }
+        }
+        seen[net.id] = (pan: pan, zoom: zoom);
+        return ClipRect(
         child: Listener(
           behavior: HitTestBehavior.opaque,
-          onPointerDown: (e) => _down(e, net),
+          onPointerDown: (e) => _down(e, store, net),
           onPointerMove: _move,
           onPointerUp: (e) => _up(e, store, net),
           onPointerCancel: (e) => _up(e, store, net),
-          onPointerSignal: _wheel,
+          onPointerSignal: pointerSignal,
+          onPointerPanZoomStart: padStart,
+          onPointerPanZoomUpdate: padUpdate,
           child: Stack(children: [
             Positioned.fill(
               child: CustomPaint(painter: _LinesPainter(rels, pos, pan, zoom, p, Theme.of(context).textTheme.bodySmall!)),
@@ -411,16 +407,29 @@ class _RelationsPageState extends State<RelationsPage> {
               Center(child: Text(tr('Hole Figuren oder Ideen ins Netz.'), style: TextStyle(color: p.muted))),
           ]),
         ),
-      );
+        );
+      });
     }
 
-    return Scaffold(
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (_, ev) {
+        if (net == null) return KeyEventResult.ignored;
+        if (ev is KeyDownEvent && ev.logicalKey == LogicalKeyboardKey.keyS && HardwareKeyboard.instance.isControlPressed) {
+          _setSaveMode(store, net, true);
+          unawaited(store.commitBoards());
+          return KeyEventResult.handled;
+        }
+        return panZoomKey(ev, () => _fit(net));
+      },
+      child: Scaffold(
       backgroundColor: p.ground,
       body: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         header,
         Divider(height: 1, color: p.line),
         Expanded(child: body),
       ]),
+      ),
     );
   }
 }

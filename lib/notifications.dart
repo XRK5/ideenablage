@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show MethodChannel;
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:path/path.dart' as p;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tzdata;
@@ -141,6 +142,18 @@ class Reminders {
     _debounce = Timer(const Duration(seconds: 2), reschedule);
   }
 
+  /// „Termin morgen um 10:00 Uhr · Ort“, gesehen vom Zeitpunkt der Erinnerung [at] aus.
+  static String reminderText(DateTime at, DateTime start, bool allDay, String location) {
+    final day = switch (daysBetween(at, start)) {
+      0 => tr('heute'),
+      1 => tr('morgen'),
+      _ => tr('am {0}', {'0': DateFormat(tr('EE, d. MMM')).format(start)}),
+    };
+    final when = allDay ? day : '$day ${tr('um {0}:{1} Uhr', {'0': start.hour.toString().padLeft(2, '0'), '1': start.minute.toString().padLeft(2, '0')})}';
+    final where = location.trim().isEmpty ? '' : ' · ${location.trim()}';
+    return tr('Termin {when}{where}', {'when': when, 'where': where});
+  }
+
   /// Alle anstehenden Erinnerungen (Zeitpunkt, Titel, Text, bei Weckern die Kennung des Termins).
   List<(DateTime, String, String, String?)> _upcoming() {
     final list = <(DateTime, String, String, String?)>[];
@@ -153,8 +166,6 @@ class Reminders {
     final now = DateTime.now();
     for (final ev in store.events) {
       if (ev.reminderMinutes == null) continue;
-      final when = ev.allDay ? 'heute' : tr('um {0}:{1} Uhr', {'0': ev.start.hour.toString().padLeft(2, '0'), '1': ev.start.minute.toString().padLeft(2, '0')});
-      final where = ev.location.trim().isEmpty ? '' : ' · ${ev.location.trim()}';
       // Serien: die Termine der nächsten 60 Tage (und der letzten 12 Stunden zum Nachholen).
       final starts = ev.isSeries
           ? occurrences(ev.start, ev.repeat, now.subtract(const Duration(days: 1)), now.add(const Duration(days: 60)),
@@ -163,14 +174,18 @@ class Reminders {
       for (final s in starts) {
         // Schon Erledigtes braucht keine Erinnerung mehr.
         if (ev.isDoneOn(s)) continue;
-        final base = ev.allDay ? DateTime(s.year, s.month, s.day, 9) : s;
-        list.add((
-          base.subtract(Duration(minutes: ev.reminderMinutes!)),
-          ev.title,
-          tr('Termin {when}{where}', {'when': when, 'where': where}),
-          alarms && ev.alarm ? AlarmInfo(ev.id, s, ev.title).payload : null,
-        ));
+        final at = remindAt(s, ev.allDay, ev.reminderMinutes!);
+        list.add((at, ev.title, reminderText(at, s, ev.allDay, ev.location), alarms && ev.alarm ? AlarmInfo(ev.id, s, ev.title).payload : null));
       }
+    }
+    // Abonnierte Kalender mit eingeschalteter Erinnerung.
+    for (final x in store.externalEvents) {
+      final minutes = x.feed.reminderMinutes;
+      if (minutes == null) continue;
+      final at = remindAt(x.start, x.allDay, minutes);
+      if (at.isBefore(now.subtract(const Duration(days: 1))) || at.isAfter(now.add(const Duration(days: 60)))) continue;
+      if (store.isExternalDone(x.key)) continue;
+      list.add((at, x.title, reminderText(at, x.start, x.allDay, x.location), null));
     }
     // Geschlummerte Wecker.
     if (alarms) {

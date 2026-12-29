@@ -16,6 +16,32 @@ Map<String, dynamic> mergeBoardJson(
   Map<String, dynamic> mine,
   Map<String, dynamic> theirs,
 ) {
+  final out = _mergeJson(base, mine, theirs, _lists);
+  // Pfeile, deren Anfang oder Ende es nicht mehr gibt, fallen weg.
+  final ids = <String>{
+    for (final c in _items(out['cards'])) c['id'] as String,
+    for (final g in _items(out['groups'])) g['id'] as String,
+  };
+  out['lines'] = [
+    for (final l in _items(out['lines']))
+      if (ids.contains(l['from']) && ids.contains(l['to'])) l,
+  ];
+  return out;
+}
+
+/// Dasselbe für Landkarten: Pins und Stempel werden einzeln verglichen.
+Map<String, dynamic> mergeMapJson(
+  Map<String, dynamic>? base,
+  Map<String, dynamic> mine,
+  Map<String, dynamic> theirs,
+) => _mergeJson(base, mine, theirs, const {'pins', 'stamps'});
+
+Map<String, dynamic> _mergeJson(
+  Map<String, dynamic>? base,
+  Map<String, dynamic> mine,
+  Map<String, dynamic> theirs,
+  Set<String> lists,
+) {
   final mu = DateTime.tryParse(mine['updatedAt'] as String? ?? '');
   final tu = DateTime.tryParse(theirs['updatedAt'] as String? ?? '');
   final mineNewer = mu == null || tu == null || !mu.isBefore(tu);
@@ -24,7 +50,7 @@ Map<String, dynamic> mergeBoardJson(
   final out = <String, dynamic>{};
   final keys = <String>{...mine.keys, ...theirs.keys, ...b.keys}..remove('updatedAt');
   for (final k in keys) {
-    if (_lists.contains(k)) {
+    if (lists.contains(k)) {
       out[k] = _mergeList(base == null ? null : _items(b[k]), _items(mine[k]), _items(theirs[k]), mineNewer);
       continue;
     }
@@ -40,15 +66,6 @@ Map<String, dynamic> mergeBoardJson(
     );
     if (v != _absent) out[k] = v;
   }
-  // Pfeile, deren Anfang oder Ende es nicht mehr gibt, fallen weg.
-  final ids = <String>{
-    for (final c in _items(out['cards'])) c['id'] as String,
-    for (final g in _items(out['groups'])) g['id'] as String,
-  };
-  out['lines'] = [
-    for (final l in _items(out['lines']))
-      if (ids.contains(l['from']) && ids.contains(l['to'])) l,
-  ];
   final newest = [mu, tu].whereType<DateTime>().fold<DateTime?>(null, (a, d) => a == null || d.isAfter(a) ? d : a);
   out['updatedAt'] = (newest ?? DateTime.now()).toUtc().toIso8601String();
   return out;

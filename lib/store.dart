@@ -184,6 +184,13 @@ class AppStore extends ChangeNotifier {
 
   set feeds(List<IcsFeed> f) {
     prefs.setString('feeds', jsonEncode(f.map((e) => e.toJson()).toList()));
+    // Termine entfernter Abos verschwinden sofort; Name, Farbe und Erinnerung gelten gleich mit.
+    final byUrl = {for (final x in f) x.url: x};
+    externalEvents = [
+      for (final e in externalEvents)
+        if (byUrl[e.feed.url] case final feed?) e..feed = feed,
+    ];
+    if (f.isEmpty) feedError = null;
     notifyListeners();
   }
 
@@ -559,9 +566,10 @@ class AppStore extends ChangeNotifier {
     _worlds
       ..clear()
       ..addAll(worlds);
+    final mergedMaps = _mergeLoadedMaps(maps);
     _maps
       ..clear()
-      ..addAll(maps);
+      ..addAll(mergedMaps);
     _typeFiles
       ..clear()
       ..addAll(types);
@@ -664,6 +672,7 @@ class AppStore extends ChangeNotifier {
         // und der folgende Abgleich den zurückgespielten Stand übernimmt.
         await _writeFolderId();
         _dirtyBoards.clear();
+        _dirtyMaps.clear();
         await _dropAllRecovery();
         await reload();
         await _writeFormatFile();
@@ -681,7 +690,7 @@ class AppStore extends ChangeNotifier {
   /// Erstes Verbinden mit Dropbox, „nur Dropbox übernehmen“: Die Daten dieses Geräts kommen in ein
   /// automatisches Backup und werden dann entfernt; der folgende Abgleich lädt alles aus Dropbox.
   Future<void> replaceWithDropbox() async {
-    await commitBoards();
+    await commitEdits();
     while (sync.syncing) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
@@ -696,6 +705,7 @@ class AppStore extends ChangeNotifier {
         await Directory(p.join(root.path, d)).create(recursive: true);
       }
       _dirtyBoards.clear();
+      _dirtyMaps.clear();
       await _dropAllRecovery();
       await reload();
     } finally {
@@ -1115,9 +1125,108 @@ class AppStore extends ChangeNotifier {
   Future<void> saveMap(WorldMap m) async {
     m.updatedAt = DateTime.now();
     _maps[m.id] = m;
-    await _writeJson(p.join(root.path, 'maps', '${m.id}.json'), m.toJson());
+    _dirtyMaps.remove(m.id);
+    final json = m.toJson();
+    _mapBase[m.id] = json;
+    await _writeJson(p.join(root.path, 'maps', '${m.id}.json'), json);
     _changed();
     notifyListeners();
+  }
+
+  /// Karten mit ungespeicherten Änderungen (Pins, Stempel), wie bei den Storyboards: gespeichert wird
+  /// beim Verlassen der Karte, beim Schließen der App oder mit Strg+S.
+  final Set<String> _dirtyMaps = {};
+
+  /// Karten mit ausgeschaltetem Schalter „Speichern“: Änderungen werden beim Verlassen verworfen.
+  final Set<String> _heldMaps = {};
+
+  /// Stand jeder Karte, wie er zuletzt gelesen oder gespeichert wurde.
+  final Map<String, Map<String, dynamic>> _mapBase = {};
+  bool isMapDirty(String id) => _dirtyMaps.contains(id);
+
+  /// Merkt eine Änderung an der Karte vor (gespeichert wird später).
+  void touchMap(WorldMap m) {
+    _maps[m.id] = m;
+    _dirtyMaps.add(m.id);
+  }
+
+  void holdMap(String id, bool hold) => hold ? _heldMaps.add(id) : _heldMaps.remove(id);
+
+  /// Karte verlassen: vorgemerkte Änderungen speichern oder (Schalter aus) verwerfen.
+  Future<void> leaveMap(String id) async {
+    final held = _heldMaps.remove(id);
+    if (!_dirtyMaps.contains(id)) return;
+    final m = _maps[id];
+    if (m == null || m.deleted) {
+      _dirtyMaps.remove(id);
+    } else if (held) {
+      _dirtyMaps.remove(id);
+      final base = _mapBase[id];
+      final old = base == null ? null : WorldMap.fromJson(deepCopyJson(base));
+      if (old != null) m.assignFrom(old);
+      // Nicht mitten im Aufbau der Oberfläche melden (die Seite wird gerade geschlossen).
+      await Future<void>.value();
+      notifyListeners();
+    } else {
+      await saveMap(m);
+    }
+  }
+
+  Future<void> commitMaps() async {
+    for (final id in _dirtyMaps.toList()) {
+      final m = _maps[id];
+      if (_heldMaps.contains(id)) continue;
+      if (m == null || m.deleted) {
+        _dirtyMaps.remove(id);
+      } else {
+        await saveMap(m);
+      }
+    }
+  }
+
+  /// Name, Kachelzahl … sofort speichern, ohne ungespeicherte Pins und Stempel mitzunehmen.
+  Future<void> saveMapProps(WorldMap m, Set<String> keys) async {
+    final base = _mapBase[m.id];
+    if (!_dirtyMaps.contains(m.id) || base == null) return saveMap(m);
+    m.updatedAt = DateTime.now();
+    final json = _withProps(base, m.toJson(), keys);
+    _mapBase[m.id] = json;
+    await _writeJson(p.join(root.path, 'maps', '${m.id}.json'), json);
+    _changed();
+    notifyListeners();
+  }
+
+  static Map<String, dynamic> _withProps(Map<String, dynamic> base, Map<String, dynamic> now, Set<String> keys) {
+    final json = {...base};
+    for (final k in {...keys, 'updatedAt'}) {
+      now.containsKey(k) ? json[k] = now[k] : json.remove(k);
+    }
+    return json;
+  }
+
+  /// Frisch gelesene Karten übernehmen. Ungespeicherte Pins und Stempel bleiben dabei erhalten und
+  /// werden mit einem neuen Stand vom Abgleich zusammengeführt.
+  Map<String, WorldMap> _mergeLoadedMaps(Map<String, WorldMap> loaded) {
+    final out = <String, WorldMap>{};
+    for (final e in loaded.entries) {
+      final diskJson = e.value.toJson();
+      final cur = _maps[e.key];
+      final base = _mapBase[e.key];
+      _mapBase[e.key] = diskJson;
+      if (cur == null || !_dirtyMaps.contains(e.key)) {
+        out[e.key] = e.value;
+        continue;
+      }
+      out[e.key] = cur;
+      if (base != null && _sameJson(base, diskJson)) continue;
+      final merged = WorldMap.fromJson(mergeMapJson(base, {...cur.toJson(), 'updatedAt': DateTime.now().toUtc().toIso8601String()}, diskJson));
+      if (merged != null) cur.assignFrom(merged);
+    }
+    for (final id in _dirtyMaps) {
+      final m = _maps[id];
+      if (m != null && !out.containsKey(id)) out[id] = m;
+    }
+    return out;
   }
 
   /// Neue Karte in der gewählten Welt; das Bild wird in den Datenordner kopiert.
@@ -1158,6 +1267,7 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> deleteMap(WorldMap m) async {
+    _heldMaps.remove(m.id);
     final dir = Directory(p.join(root.path, 'maps', m.id));
     if (await dir.exists()) await dir.delete(recursive: true);
     m
@@ -1215,6 +1325,22 @@ class AppStore extends ChangeNotifier {
     await saveEntry(e);
     await _forgetUnusedTags(oldTags);
   }
+
+  /// Leere Idee, die beim Schließen wieder verschwinden darf: nichts eingetragen, und auch sonst
+  /// zeigt nichts auf sie (Verknüpfung, Beziehung, Termin, Board, Landkarte).
+  bool isDisposable(Entry e, {String? exceptCard}) =>
+      !e.deleted &&
+      e.isBlank &&
+      !_entries.values.any((x) =>
+          !x.deleted &&
+          x.id != e.id &&
+          (x.links.contains(e.id) || x.parentId == e.id || x.relations.any((r) => r.to == e.id) || _refersTo(x, e.id))) &&
+      eventsOfEntry(e).isEmpty &&
+      !allBoards.any((b) => b.cards.any((c) => c.entryId == e.id && c.id != exceptCard)) &&
+      mapsOfEntry(e).isEmpty;
+
+  static bool _refersTo(Entry x, String id) =>
+      x.extra['fields'] is Map && (x.extra['fields'] as Map).values.any((v) => v is List && v.contains(id));
 
   Future<void> togglePinned(Entry e) async {
     e.pinned = !e.pinned;
@@ -1563,8 +1689,8 @@ class AppStore extends ChangeNotifier {
       // Ganztägig: In iCal ist das Ende der Tag danach, hier der letzte Tag selbst.
       DateTime? end = x.end;
       if (x.allDay && end != null) {
-        final last = DateTime(end.year, end.month, end.day).subtract(const Duration(days: 1));
-        end = last.isAfter(DateTime(x.start.year, x.start.month, x.start.day)) ? last : null;
+        final last = addDays(dayOf(end), -1);
+        end = last.isAfter(dayOf(x.start)) ? last : null;
       } else if (end != null && !end.isAfter(x.start)) {
         end = null;
       }
@@ -1652,7 +1778,11 @@ class AppStore extends ChangeNotifier {
       reminderMinutes: series.reminderMinutes,
       entryIds: [...series.entryIds],
       location: series.location,
-      end: series.end == null ? null : DateTime(day.year, day.month, day.day, series.start.hour, series.start.minute).add(series.duration),
+      end: series.end == null
+          ? null
+          : series.allDay
+          ? addDays(dayOf(day), series.dayCount - 1)
+          : DateTime(day.year, day.month, day.day, series.start.hour, series.start.minute).add(series.duration),
       doneAt: series.doneDates.contains(key) ? DateTime.now() : null,
       seriesId: series.id,
       seriesDate: key,
@@ -1942,6 +2072,25 @@ class AppStore extends ChangeNotifier {
       }
       await saveBoard(b);
     }
+  }
+
+  /// Alles Vorgemerkte speichern (Storyboards und Landkarten): App schließt, Backup, Update.
+  Future<void> commitEdits() async {
+    await commitBoards();
+    await commitMaps();
+  }
+
+  /// Name oder Welt eines Boards sofort speichern. Sollen die übrigen Änderungen verworfen werden
+  /// (Schalter „Speichern“ aus), bleiben sie dabei ungespeichert.
+  Future<void> saveBoardProps(Board b, Set<String> keys) async {
+    final base = _boardBase[b.id];
+    if (!_dirtyBoards.contains(b.id) || !_heldBoards.contains(b.id) || base == null) return saveBoard(b);
+    b.updatedAt = DateTime.now();
+    final json = _withProps(base, b.toJson(), keys);
+    _boardBase[b.id] = json;
+    await _writeJson(p.join(root.path, 'boards', '${b.id}.json'), json);
+    _changed();
+    notifyListeners();
   }
 
   /// Ein Board als Datei (mit seinen Ideen und deren Dateien). Gibt die Zahl der Ideen zurück.
@@ -2243,11 +2392,20 @@ class AppStore extends ChangeNotifier {
   List<ExternalEvent> _parseFeed(IcsFeed f, String raw) {
     final now = DateTime.now();
     return parseIcs(raw, from: DateTime(now.year - 1), to: DateTime(now.year + 2))
-        .map((e) => ExternalEvent(title: e.title, start: e.start, end: e.end, allDay: e.allDay, feed: f, key: e.key))
+        .map((e) => ExternalEvent(
+            title: e.title,
+            start: e.start,
+            end: e.end,
+            allDay: e.allDay,
+            feed: f,
+            key: e.key,
+            location: e.location,
+            description: plainNotes(e.description)))
         .toList();
   }
 
   bool refreshing = false;
+  bool _refreshAgain = false;
 
   /// So alt dürfen abonnierte Kalender werden, bevor sie automatisch neu geladen werden.
   static const feedMaxAge = Duration(minutes: 30);
@@ -2267,7 +2425,13 @@ class AppStore extends ChangeNotifier {
   /// Lädt alle abonnierten Kalender neu. Fehler werden gemerkt, alte Daten bleiben.
   /// Mit [ifOlderThan] nur, wenn der letzte Stand älter ist (spart Internet).
   Future<void> refreshFeeds({Duration? ifOlderThan}) async {
-    if (refreshing || feeds.isEmpty) return;
+    if (refreshing) {
+      // Gerade dazugekommenes oder entferntes Abo: danach noch einmal laden.
+      if (ifOlderThan == null) _refreshAgain = true;
+      return;
+    }
+    final feeds = this.feeds;
+    if (feeds.isEmpty) return _cleanFeedCache();
     if (ifOlderThan != null) {
       final at = await _feedsLoadedAt();
       if (at != null && DateTime.now().difference(at) < ifOlderThan) {
@@ -2331,7 +2495,18 @@ class AppStore extends ChangeNotifier {
     }
     externalEvents = list;
     lastFeedRefresh = DateTime.now();
-    // Zwischenspeicher abbestellter Kalender (und alte Dateinamen) aufräumen.
+    await _cleanFeedCache();
+    refreshing = false;
+    if (_refreshAgain) {
+      _refreshAgain = false;
+      await refreshFeeds();
+      return;
+    }
+    notifyListeners();
+  }
+
+  /// Zwischenspeicher abbestellter Kalender (und alte Dateinamen) aufräumen.
+  Future<void> _cleanFeedCache() async {
     try {
       final keep = {for (final f in feeds) p.basename(_cacheFile(f))};
       await for (final f in cacheDir.list()) {
@@ -2341,8 +2516,6 @@ class AppStore extends ChangeNotifier {
         if (base.endsWith('.ics') && !keep.contains(base)) await f.delete();
       }
     } catch (_) {}
-    refreshing = false;
-    notifyListeners();
   }
 
   // ---- Kalender-Abfrage ----
@@ -2359,14 +2532,14 @@ class AppStore extends ChangeNotifier {
       _addEventDays(ev, ev.start, add);
     }
     for (final ex in externalEvents) {
-      final endDay = ex.allDay && ex.end != null ? ex.end!.subtract(const Duration(days: 1)) : ex.start;
-      final item = DayItem(DayItemKind.external, ex.title,
-          external: ex, time: ex.allDay ? null : ex.start, done: isExternalDone(ex.key));
-      var d = DateTime(ex.start.year, ex.start.month, ex.start.day);
-      final last = DateTime(endDay.year, endDay.month, endDay.day);
-      for (var i = 0; i < 366 && !d.isAfter(last); i++) {
-        add(d, item);
-        d = DateTime(d.year, d.month, d.day + 1);
+      final n = ex.dayCount, done = isExternalDone(ex.key);
+      for (var i = 0; i < n && i < 366; i++) {
+        add(addDays(ex.start, i), DayItem(DayItemKind.external, ex.title,
+            external: ex,
+            time: ex.allDay || i > 0 ? null : ex.start,
+            done: done,
+            dayNo: n > 1 ? i + 1 : 0,
+            dayCount: n));
       }
     }
     final list = entries;
@@ -2432,16 +2605,17 @@ class AppStore extends ChangeNotifier {
     final plain = idx[_dayKey(day)];
     final rest = [...?plain, ...?series];
     if (rest.isEmpty) return items;
+    // Erst Ganztägiges, dann alles mit Uhrzeit der Reihe nach (eigene, abonnierte, Erinnerungen
+    // gemischt), zuletzt angelegte Ideen. Gleichstand: Reihenfolge der Arten, dann wie eingelesen.
+    int group(DayItem it) => it.kind == DayItemKind.idea ? 2 : (it.time == null ? 0 : 1);
+    final order = {for (final (i, it) in rest.indexed) it: i};
     rest.sort((a, b) {
-      if (a.kind != DayItemKind.event || b.kind != DayItemKind.event) return 0;
-      if (a.time == null || b.time == null) return a.time == null ? (b.time == null ? 0 : -1) : 1;
-      return a.time!.compareTo(b.time!);
+      var c = group(a).compareTo(group(b));
+      if (c == 0 && a.time != null && b.time != null) c = a.time!.compareTo(b.time!);
+      if (c == 0) c = a.kind.index.compareTo(b.kind.index);
+      return c != 0 ? c : order[a]!.compareTo(order[b]!);
     });
-    // Reihenfolge wie bisher: Termine, Abo-Termine, Erinnerungen, Ideen.
-    for (final kind in const [DayItemKind.event, DayItemKind.external, DayItemKind.reminder, DayItemKind.idea]) {
-      items.addAll(rest.where((it) => it.kind == kind));
-    }
-    return items;
+    return items..addAll(rest);
   }
 }
 
@@ -2475,6 +2649,16 @@ class DayItem {
     return DateTime(o.year, o.month, o.day + (dayNo > 0 ? dayNo - 1 : 0));
   }
   final int dayCount;
+
+  /// Ende bei Terminen mit Uhrzeit, die am selben Tag enden.
+  DateTime? get endTime {
+    if (time == null || dayCount != 1) return null;
+    if (event?.end != null) return time!.add(event!.duration);
+    final e = external?.end;
+    return e != null && e.isAfter(time!) ? e : null;
+  }
+
+  String get location => (event?.location ?? external?.location ?? '').trim();
   final String label;
   final Entry? entry;
   final CalEvent? event;

@@ -372,14 +372,12 @@ Future<void> openEntry(BuildContext context, Entry e, {bool isNew = false, bool 
   await Navigator.of(context).push(route);
   // Leere neue Einträge nicht aufheben
   final cur = store.entry(e.id);
-  if (cur != null && !cur.deleted && cur.isEmpty) await store.deleteEntry(cur);
+  if (cur != null && store.isDisposable(cur)) await store.deleteEntry(cur);
 }
 
 String relativeDate(DateTime d) {
   final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(d.year, d.month, d.day);
-  final diff = today.difference(day).inDays;
+  final diff = daysBetween(d, now);
   if (diff == 0) return tr('Heute');
   if (diff == 1) return tr('Gestern');
   if (d.year == now.year) return DateFormat(tr('d. MMM')).format(d);

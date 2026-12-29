@@ -45,13 +45,7 @@ Map<String, dynamic> todayWidgetData(AppStore store, DateTime now, {int days = 1
   String two(int n) => n.toString().padLeft(2, '0');
   for (var i = 0; i < days; i++) {
     final d = DateTime(now.year, now.month, now.day + i);
-    final items = store.itemsOn(d).where((it) => it.kind != DayItemKind.idea).toList()
-      ..sort((a, b) {
-        if (a.time == null && b.time == null) return 0;
-        if (a.time == null) return -1;
-        if (b.time == null) return 1;
-        return a.time!.compareTo(b.time!);
-      });
+    final items = store.itemsOn(d).where((it) => it.kind != DayItemKind.idea).toList();
     if (items.isEmpty) continue;
     out.add({
       'day': dayKey(d),
@@ -61,11 +55,9 @@ Map<String, dynamic> todayWidgetData(AppStore store, DateTime now, {int days = 1
             'title': it.label.isEmpty ? tr('Ohne Titel') : it.label,
             'time': it.time == null
                 ? ''
-                : (it.event?.end != null && it.dayCount == 1
-                    ? '${two(it.time!.hour)}:${two(it.time!.minute)} – '
-                        '${two(it.time!.add(it.event!.duration).hour)}:${two(it.time!.add(it.event!.duration).minute)}'
-                    : '${two(it.time!.hour)}:${two(it.time!.minute)}'),
-            'where': it.event?.location.trim() ?? '',
+                : '${two(it.time!.hour)}:${two(it.time!.minute)}'
+                    '${it.endTime == null ? '' : ' – ${two(it.endTime!.hour)}:${two(it.endTime!.minute)}'}',
+            'where': it.location,
             'kind': switch (it.kind) {
               DayItemKind.holiday => tr('Feiertag'),
               DayItemKind.external => it.external!.feed.name,

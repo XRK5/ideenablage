@@ -288,7 +288,7 @@ Future<void> exportBoardFlow(BuildContext context, Board b) async {
   final store = AppScope.of(context);
   final safe = b.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
   final name = '${safe.isEmpty ? 'Storyboard' : safe}.$boardFileExtension';
-  await store.commitBoards();
+  await store.commitEdits();
   final tmp = await _tempFile(name);
   if (!context.mounted) return;
   final n = await _withProgress(context, tr('Storyboard wird exportiert …'), () => store.exportBoardTo(b, tmp.path));

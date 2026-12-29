@@ -1,5 +1,9 @@
-import 'recurrence.dart';
+import 'dart:math' show max;
+
+import 'dates.dart';
 import 'i18n.dart';
+import 'recurrence.dart';
+export 'dates.dart';
 export 'recurrence.dart';
 
 // Datenmodelle der App. Jedes Objekt wird als eigene JSON-Datei gespeichert,
@@ -130,6 +134,17 @@ class Entry {
 
   bool get isEmpty => title.trim().isEmpty && text.trim().isEmpty && files.isEmpty;
 
+  /// Wirklich nichts drin, auch kein Typ, Steckbrief, Tag, keine Erinnerung oder Verknüpfung.
+  bool get isBlank =>
+      isEmpty &&
+      tags.isEmpty &&
+      links.isEmpty &&
+      calendarLinks.isEmpty &&
+      reminderAt == null &&
+      !pinned &&
+      !done &&
+      extra.values.every((v) => v == null || v == false || (v is String && v.isEmpty) || (v is Iterable && v.isEmpty) || (v is Map && v.isEmpty));
+
   Map<String, dynamic> toJson() => {
         ...extra,
         'id': id,
@@ -166,6 +181,13 @@ class Entry {
         ],
         extra: _unknown(j, _known),
       );
+}
+
+/// Zeitpunkt der Erinnerung. Ganztägige Termine gelten ab 9 Uhr; volle Tage vorher heißt: gleiche
+/// Uhrzeit, auch über die Zeitumstellung.
+DateTime remindAt(DateTime start, bool allDay, int minutes) {
+  final base = allDay ? DateTime(start.year, start.month, start.day, 9) : start;
+  return minutes % 1440 == 0 ? addDays(base, -(minutes ~/ 1440)) : base.subtract(Duration(minutes: minutes));
 }
 
 /// Eigener Termin im App-Kalender.
@@ -250,8 +272,7 @@ class CalEvent {
   Duration get duration {
     if (end == null) return Duration.zero;
     if (allDay) {
-      final a = DateTime(start.year, start.month, start.day), b = DateTime(end!.year, end!.month, end!.day);
-      return b.isAfter(a) ? Duration(days: b.difference(a).inDays) : Duration.zero;
+      return Duration(days: max(0, daysBetween(start, end!)));
     }
     return end!.isAfter(start) ? end!.difference(start) : Duration.zero;
   }
@@ -259,9 +280,8 @@ class CalEvent {
   /// Anzahl der Kalendertage, die ein Termin belegt (mindestens 1).
   int get dayCount {
     if (end == null) return 1;
-    final a = DateTime(start.year, start.month, start.day), b = DateTime(end!.year, end!.month, end!.day);
-    if (!b.isAfter(a)) return 1;
-    var days = b.difference(a).inHours ~/ 24 + 1;
+    var days = daysBetween(start, end!) + 1;
+    if (days <= 1) return 1;
     // Endet um Mitternacht: zählt nicht als eigener Tag.
     if (!allDay && end!.hour == 0 && end!.minute == 0) days--;
     return days < 1 ? 1 : days;
@@ -290,8 +310,7 @@ class CalEvent {
 
   DateTime? get reminderAt {
     if (reminderMinutes == null) return null;
-    final base = allDay ? DateTime(start.year, start.month, start.day, 9) : start;
-    return base.subtract(Duration(minutes: reminderMinutes!));
+    return remindAt(start, allDay, reminderMinutes!);
   }
 
   Map<String, dynamic> toJson() => {
@@ -341,28 +360,53 @@ class CalEvent {
 
 /// Ein abonnierter Kalender (iCal-Link), z. B. Google Kalender.
 class IcsFeed {
-  IcsFeed({required this.name, required this.url, required this.color});
+  IcsFeed({required this.name, required this.url, required this.color, this.reminderMinutes});
   String name;
   String url;
   int color;
 
-  Map<String, dynamic> toJson() => {'name': name, 'url': url, 'color': color};
+  /// Erinnerung an Termine dieses Kalenders: Minuten vorher, null = keine.
+  int? reminderMinutes;
+
+  Map<String, dynamic> toJson() => {'name': name, 'url': url, 'color': color, 'reminderMinutes': ?reminderMinutes};
   factory IcsFeed.fromJson(Map<String, dynamic> j) => IcsFeed(
         name: j['name'] as String? ?? tr('Kalender'),
         url: j['url'] as String? ?? '',
         color: j['color'] as int? ?? 0xFF0E7490,
+        reminderMinutes: j['reminderMinutes'] as int?,
       );
 }
 
 /// Termin aus einem abonnierten Kalender (nur lesend).
 class ExternalEvent {
-  ExternalEvent({required this.title, required this.start, this.end, required this.allDay, required this.feed, this.key = ''});
+  ExternalEvent({
+    required this.title,
+    required this.start,
+    this.end,
+    required this.allDay,
+    required this.feed,
+    this.key = '',
+    this.location = '',
+    this.description = '',
+  });
   final String title;
   final String key;
   final DateTime start;
+
+  /// Bei ganztägigen Terminen der Tag danach (wie in iCal).
   final DateTime? end;
   final bool allDay;
-  final IcsFeed feed;
+  final String location, description;
+  IcsFeed feed;
+
+  /// Anzahl der Kalendertage, die der Termin belegt (mindestens 1).
+  int get dayCount {
+    final e = end;
+    if (e == null || !e.isAfter(start)) return 1;
+    final n = daysBetween(start, e);
+    // Ganztägig oder Ende um Mitternacht: der letzte Tag zählt nicht mit.
+    return max(1, allDay || (e.hour == 0 && e.minute == 0) ? n : n + 1);
+  }
 }
 
 /// Verknüpfung einer Idee mit einem Termin aus einem Kalender-Abo (z. B. Google).

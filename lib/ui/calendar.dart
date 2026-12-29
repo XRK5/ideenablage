@@ -1,3 +1,7 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,7 +11,9 @@ import '../store.dart';
 import 'board.dart';
 import 'entry_page.dart';
 import 'event_dialog.dart';
+import 'pan_zoom.dart' show typingInField;
 import 'theme.dart';
+import 'view_memory.dart';
 import '../i18n.dart';
 
 /// Wunsch, den Kalender an einem Tag zu öffnen (z. B. vom Widget „Heute“). Die Shell hört darauf.
@@ -22,30 +28,78 @@ class CalendarPage extends StatefulWidget {
 }
 
 class _CalendarPageState extends State<CalendarPage> {
-  late DateTime month;
-  late DateTime selected;
+  DateTime month = DateTime.now();
+  DateTime selected = DateTime.now();
+  ViewMemory? _memory;
+
+  /// Zeitpunkt und Tag des letzten Klicks (für den Doppelklick).
+  DateTime _lastPick = DateTime(2000);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_memory != null) return;
+    final memory = _memory = ViewMemory.of(AppScope.of(context));
+    // Gewünschter Tag, sonst wo man zuletzt war, sonst heute.
+    final wish = calendarRequest.value;
+    calendarRequest.value = null;
+    _go(wish ?? memory.day ?? DateTime.now(), wish == null ? memory.month : null);
+  }
+
+  /// Zeigt [day] (und seinen Monat, außer [shown] sagt etwas anderes).
+  void _go(DateTime day, [DateTime? shown]) {
+    selected = dayOf(day);
+    month = shown ?? DateTime(day.year, day.month);
+    _memory
+      ?..day = selected
+      ..month = month;
+  }
 
   @override
   void initState() {
     super.initState();
-    final now = calendarRequest.value ?? DateTime.now();
-    calendarRequest.value = null;
-    month = DateTime(now.year, now.month);
-    selected = DateTime(now.year, now.month, now.day);
     // Kalender geöffnet: abonnierte Kalender auffrischen, falls sie älter als 30 Minuten sind.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) AppScope.of(context).refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
     });
   }
 
-  void _shift(int delta) => setState(() => month = DateTime(month.year, month.month + delta));
+  /// Blättert um [delta] Monate. Das Tagesfeld geht mit: im aktuellen Monat auf heute, sonst auf
+  /// denselben Tag des neuen Monats.
+  void _shift(int delta) {
+    final m = DateTime(month.year, month.month + delta), now = DateTime.now();
+    final last = DateTime(m.year, m.month + 1, 0).day;
+    setState(() => _go(
+        m.year == now.year && m.month == now.month ? now : DateTime(m.year, m.month, math.min(selected.day, last)), m));
+  }
 
-  void _today() {
+  void _today() => setState(() => _go(DateTime.now()));
+
+  /// Klick wählt den Tag, Doppelklick legt dort einen Termin an.
+  void _pick(DateTime d) {
     final now = DateTime.now();
-    setState(() {
-      month = DateTime(now.year, now.month);
-      selected = DateTime(now.year, now.month, now.day);
-    });
+    final again = sameDay(d, selected) && now.difference(_lastPick) < const Duration(milliseconds: 400);
+    _lastPick = again ? DateTime(2000) : now;
+    setState(() => _go(d, month));
+    if (again) showEventDialog(context, day: d);
+  }
+
+  /// Pfeile links/rechts (und Bild auf/ab) blättern, Pos1 springt auf heute.
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is KeyUpEvent || typingInField()) return KeyEventResult.ignored;
+    final k = HardwareKeyboard.instance;
+    if (k.isAltPressed || k.isControlPressed || k.isMetaPressed || k.isShiftPressed) return KeyEventResult.ignored;
+    switch (e.logicalKey) {
+      case LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.pageUp:
+        _shift(-1);
+      case LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.pageDown:
+        _shift(1);
+      case LogicalKeyboardKey.home:
+        _today();
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
   }
 
   @override
@@ -107,15 +161,24 @@ class _CalendarPageState extends State<CalendarPage> {
       ],
     );
 
-    final grid = _MonthGrid(
-      month: month,
-      selected: selected,
-      compact: narrow,
-      onPick: (d) => setState(() => selected = d),
-    );
+    // [height]: Platz für alle Wochen zusammen; ohne Angabe feste Höhe.
+    Widget grid([double? height]) => _MonthGrid(month: month, selected: selected, compact: narrow, height: height, onPick: _pick);
     final panel = _DayPanel(day: selected);
+    final top = [
+      header,
+      const SizedBox(height: 12),
+      legend,
+      if (store.feedError != null) ...[
+        const SizedBox(height: 8),
+        Text(store.feedError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
+      ],
+      const SizedBox(height: 16),
+    ];
 
-    return Scaffold(
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _key,
+      child: Scaffold(
       backgroundColor: p.ground,
       floatingActionButton: narrow
           ? FloatingActionButton(
@@ -124,32 +187,41 @@ class _CalendarPageState extends State<CalendarPage> {
               child: const Icon(Icons.add),
             )
           : null,
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 96),
-        children: [
-          header,
-          const SizedBox(height: 12),
-          legend,
-          if (store.feedError != null) ...[
-            const SizedBox(height: 8),
-            Text(store.feedError!, style: TextStyle(color: Theme.of(context).colorScheme.error, fontSize: 13)),
-          ],
-          const SizedBox(height: 16),
-          if (sideBySide)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: grid),
-                const SizedBox(width: 24),
-                SizedBox(width: 300, child: panel),
-              ],
-            )
-          else ...[
-            grid,
-            const SizedBox(height: 16),
-            panel,
-          ],
-        ],
+      body: GestureDetector(
+        // Handy und Touchscreen: nach links/rechts wischen blättert.
+        supportedDevices: const {PointerDeviceKind.touch, PointerDeviceKind.stylus},
+        onHorizontalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v.abs() > 250) _shift(v < 0 ? 1 : -1);
+        },
+        child: sideBySide
+            // Breites Fenster: Die Wochen teilen sich die ganze Höhe, das Tagesfeld scrollt für sich.
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(32, 28, 32, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ...top,
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: LayoutBuilder(builder: (_, box) => SingleChildScrollView(child: grid(box.maxHeight))),
+                          ),
+                          const SizedBox(width: 24),
+                          SizedBox(width: 300, child: SingleChildScrollView(child: panel)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : ListView(
+                padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 96),
+                children: [...top, grid(), const SizedBox(height: 16), panel],
+              ),
+      ),
       ),
     );
   }
@@ -169,11 +241,14 @@ class _CalendarPageState extends State<CalendarPage> {
 }
 
 class _MonthGrid extends StatelessWidget {
-  const _MonthGrid({required this.month, required this.selected, required this.onPick, required this.compact});
+  const _MonthGrid({required this.month, required this.selected, required this.onPick, required this.compact, this.height});
   final DateTime month;
   final DateTime selected;
   final ValueChanged<DateTime> onPick;
   final bool compact;
+
+  /// Verfügbare Höhe für den ganzen Monat, null = feste Höhe je Tag.
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
@@ -184,6 +259,8 @@ class _MonthGrid extends StatelessWidget {
     final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
     final weeks = ((first.weekday - 1 + daysInMonth) / 7).ceil();
     final now = DateTime.now();
+    // Kopfzeile mit den Wochentagen: etwa 24 Pixel, zwischen den Wochen je 4.
+    final cell = compact ? 58.0 : math.max(92.0, height == null ? 112.0 : ((height! - 24) / weeks - 4).floorToDouble());
     final wd = [tr('Mo'), tr('Di'), tr('Mi'), tr('Do'), tr('Fr'), tr('Sa'), tr('So')];
 
     return Column(
@@ -196,7 +273,8 @@ class _MonthGrid extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(6, 0, 6, 6),
                   child: Text(
                     w,
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted),
+                    maxLines: 1,
+                    style: TextStyle(fontSize: 12, height: 1.3, fontWeight: FontWeight.w600, color: p.muted),
                   ),
                 ),
               ),
@@ -228,6 +306,7 @@ class _MonthGrid extends StatelessWidget {
                             isSelected: isSel,
                             isHoliday: isHoliday,
                             compact: compact,
+                            height: cell,
                             onTap: () => onPick(d),
                           );
                         },
@@ -251,8 +330,10 @@ class _DayCell extends StatelessWidget {
     required this.isSelected,
     required this.isHoliday,
     required this.compact,
+    required this.height,
     required this.onTap,
   });
+  final double height;
   final DateTime date;
   final List<DayItem> items;
   final bool inMonth, isToday, isSelected, isHoliday, compact;
@@ -261,6 +342,10 @@ class _DayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    // So viele Einträge passen in das Feld (eine Zeile bleibt für „+3 weitere“).
+    final line = MediaQuery.textScalerOf(context).scale(11) * 1.3 + 4;
+    final fit = math.max(1, (height - 12 - 27) ~/ line);
+    final shown = items.length <= fit ? items.length : fit - 1;
     final bg = !inMonth ? p.out : (isHoliday ? p.holidayBg : p.card);
     return Semantics(
       button: true,
@@ -275,7 +360,7 @@ class _DayCell extends StatelessWidget {
           borderRadius: BorderRadius.circular(10),
           onTap: onTap,
           child: SizedBox(
-            height: compact ? 58 : 104,
+            height: height,
             child: Padding(
               padding: const EdgeInsets.all(5),
               child: Column(
@@ -313,11 +398,12 @@ class _DayCell extends StatelessWidget {
                       ],
                     )
                   else ...[
-                    for (final it in items.take(3)) _chip(p, it),
-                    if (items.length > 3)
+                    for (final it in items.take(shown)) _chip(p, it),
+                    if (items.length > shown)
                       Padding(
                         padding: const EdgeInsets.only(left: 4),
-                        child: Text(tr('+{0} weitere', {'0': items.length - 3}), style: TextStyle(fontSize: 11, color: p.muted)),
+                        child: Text(tr('+{0} weitere', {'0': items.length - shown}),
+                            maxLines: 1, style: TextStyle(fontSize: 11, height: 1.3, color: p.muted)),
                       ),
                   ],
                 ],
@@ -337,7 +423,7 @@ class _DayCell extends StatelessWidget {
       width: double.infinity,
       decoration: BoxDecoration(color: c.withValues(alpha: .13), borderRadius: BorderRadius.circular(5)),
       child: Text(
-        it.label,
+        it.time == null ? it.label : '${DateFormat('HH:mm').format(it.time!)} ${it.label}',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         softWrap: false,
@@ -480,12 +566,12 @@ class _DayPanel extends StatelessWidget {
                             Text(
                               [
                                 if (it.time != null)
-                                  it.event?.end != null && it.dayCount == 1
-                                      ? tr('{0} – {1} Uhr', {'0': DateFormat('HH:mm').format(it.time!), '1': DateFormat('HH:mm').format(it.time!.add(it.event!.duration))})
+                                  it.endTime != null
+                                      ? tr('{0} – {1} Uhr', {'0': DateFormat('HH:mm').format(it.time!), '1': DateFormat('HH:mm').format(it.endTime!)})
                                       : tr('{0} Uhr', {'0': DateFormat('HH:mm').format(it.time!)}),
                                 if (it.dayNo > 0) tr('Tag {0} von {1}', {'0': it.dayNo, '1': it.dayCount}),
                                 if (it.event?.repeat != null) tr('Serie'),
-                                if (it.event != null && it.event!.location.trim().isNotEmpty) it.event!.location.trim(),
+                                if (it.location.isNotEmpty) it.location,
                                 it.kind == DayItemKind.external
                                     ? it.external!.feed.name
                                     : (it.kind == DayItemKind.holiday && !it.official
@@ -529,27 +615,22 @@ final reminderOptions = <int?, String>{
 };
 
 /// Datum eines Termins als Text, z. B. „Fr., 12. Dez. 2026, 10:00 – 11:30 Uhr“ (mit Ende und Serie).
-String eventDateLabel(CalEvent ev) {
-  final buf = StringBuffer(dateLabel(ev.start, ev.allDay));
-  if (ev.end != null) {
-    final sameDay = ev.dayCount == 1;
-    if (ev.allDay) {
-      if (!sameDay) buf.write(tr(' bis {0}', {'0': DateFormat(tr('EE, d. MMM yyyy')).format(ev.end!)}));
-    } else if (sameDay) {
-      final s = buf.toString();
-      buf
-        ..clear()
-        ..write(tr('{0} – {1} Uhr', {'0': s.substring(0, s.length - 4), '1': DateFormat('HH:mm').format(ev.end!)}));
-    } else {
-      buf.write(tr(' bis {0} Uhr', {'0': DateFormat(tr('EE, d. MMM, HH:mm')).format(ev.end!)}));
-    }
-  }
-  if (ev.repeat != null) buf.write(' · ${describeRepeat(ev.repeat!, ev.start)}');
-  return buf.toString();
+String eventDateLabel(CalEvent ev) =>
+    rangeLabel(ev.start, ev.end, ev.allDay, ev.dayCount) +
+    (ev.repeat == null ? '' : ' · ${describeRepeat(ev.repeat!, ev.start)}');
+
+/// Beginn und Ende als Text. [end] ist bei ganztägigen Terminen der letzte Tag (einschließlich).
+String rangeLabel(DateTime start, DateTime? end, bool allDay, int dayCount) {
+  final from = dateLabel(start, allDay);
+  if (end == null || (allDay && dayCount == 1)) return from;
+  if (allDay) return from + tr(' bis {0}', {'0': DateFormat(tr('EE, d. MMM yyyy')).format(end)});
+  if (dayCount > 1) return from + tr(' bis {0} Uhr', {'0': DateFormat(tr('EE, d. MMM, HH:mm')).format(end)});
+  return tr('{0} – {1} Uhr', {'0': DateFormat(tr('EE, d. MMM yyyy, HH:mm')).format(start), '1': DateFormat('HH:mm').format(end)});
 }
 
-String dateLabel(DateTime start, bool allDay) =>
-    allDay ? DateFormat(tr('EE, d. MMM yyyy')).format(start) : '${DateFormat(tr('EE, d. MMM yyyy, HH:mm')).format(start)} Uhr';
+String dateLabel(DateTime start, bool allDay) => allDay
+    ? DateFormat(tr('EE, d. MMM yyyy')).format(start)
+    : tr('{0} Uhr', {'0': DateFormat(tr('EE, d. MMM yyyy, HH:mm')).format(start)});
 
 /// Ein Termin aus einem Abo (z. B. Google): nur ansehen und mit Ideen verknüpfen.
 /// Die Verknüpfung wird in der Idee gespeichert.
@@ -570,9 +651,31 @@ Future<void> showExternalEventDialog(BuildContext context, ExternalEvent x) {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  '${dateLabel(x.start, x.allDay)} · ${x.feed.name}',
+                  '${rangeLabel(x.start, x.end == null || !x.end!.isAfter(x.start) ? null : (x.allDay ? addDays(x.end!, -1) : x.end), x.allDay, x.dayCount)} · ${x.feed.name}',
                   style: TextStyle(fontSize: 14, color: p.muted),
                 ),
+                if (x.location.trim().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.place_outlined, size: 18, color: p.muted),
+                      const SizedBox(width: 8),
+                      Expanded(child: SelectableText(x.location.trim(), style: TextStyle(fontSize: 14, color: p.ink))),
+                    ],
+                  ),
+                ],
+                if (x.description.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.notes, size: 18, color: p.muted),
+                      const SizedBox(width: 8),
+                      Expanded(child: SelectableText(x.description, style: TextStyle(fontSize: 14, height: 1.4, color: p.ink))),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Text(
                   tr('Verknüpfte Ideen'),

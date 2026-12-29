@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey, rootBundle;
+import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent, LogicalKeyboardKey, rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
@@ -15,9 +15,11 @@ import '../store.dart';
 import '../worldbuilding.dart';
 import 'board.dart';
 import 'lexicon.dart';
+import 'pan_zoom.dart';
 import 'storyboard.dart' show SaveSwitch;
 import 'symbols_ui.dart';
 import 'theme.dart';
+import 'view_memory.dart';
 import 'worlds_ui.dart';
 
 /// Landkarten einer Welt (ab 1.21.0): ein Bild, darauf Pins zu Ideen (meist Orte) oder zu
@@ -38,13 +40,14 @@ class WorldMapsPage extends StatefulWidget {
   State<WorldMapsPage> createState() => _WorldMapsPageState();
 }
 
-class _WorldMapsPageState extends State<WorldMapsPage> {
+class _WorldMapsPageState extends State<WorldMapsPage> with PanZoom {
   late String? _mapId = widget.mapId;
 
   @override
   void didUpdateWidget(WorldMapsPage old) {
     super.didUpdateWidget(old);
     if (widget.mapId != old.mapId && widget.mapId != null) {
+      unawaited(_finish());
       _trail.clear();
       _mapId = widget.mapId;
       _fitted = null;
@@ -53,8 +56,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
 
   /// Karten, von denen aus über Pins hierher gesprungen wurde („Zurück“).
   final List<String> _trail = [];
-  Offset pan = Offset.zero;
-  double zoom = 1;
+  @override
+  double get minZoom => .05;
+  @override
+  double get maxZoom => 8;
   bool _placing = false;
 
   // Stempel-Modus (ab 1.23.0): Stempel wählen, auf die Karte tippen, ziehen, Größe ändern.
@@ -66,14 +71,14 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   String _stampQuery = '';
 
   // Speichern-Schalter und Rückgängig (ab 1.24.0), wie im Storyboard: Änderungen an Pins und
-  // Stempeln bleiben im Speicher und werden beim Verlassen der Karte gespeichert oder verworfen.
+  // Stempeln merkt sich die Datenhaltung vor; beim Verlassen der Karte werden sie gespeichert oder verworfen.
   bool? _saveMode;
   String? _editId;
-  Map<String, dynamic>? _original;
+  int _editRev = 0;
   final List<Map<String, dynamic>> _undo = [];
   AppStore? _store;
 
-  bool _dirtyFor(WorldMap m) => _editId == m.id;
+  bool _dirtyFor(WorldMap m) => _store?.isMapDirty(m.id) ?? false;
 
   static Map<String, dynamic> _content(WorldMap m) => {
     'pins': [for (final x in m.pins) x.toJson()],
@@ -88,13 +93,15 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   /// Vor jeder Änderung an Pins/Stempeln: Stand für „Rückgängig“ merken.
   void _before(WorldMap m) {
     if (_editId != m.id) {
-      unawaited(_finish());
+      if (_editId != null) unawaited(_finish());
       _editId = m.id;
-      _original = _content(m);
-      _undo.clear();
     }
+    // Vom Abgleich ersetzt: der alte Verlauf passt nicht mehr.
+    if (_editRev != m.revision) _undo.clear();
+    _editRev = m.revision;
     _undo.add(_content(m));
     if (_undo.length > 100) _undo.removeAt(0);
+    _store?.touchMap(m);
   }
 
   /// Nach einer Änderung: Schalter geht beim ersten Mal an.
@@ -103,43 +110,51 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     if (mounted) setState(() {});
   }
 
+  void _setSaveMode(WorldMap m, bool on) {
+    _store?.holdMap(m.id, !on);
+    setState(() => _saveMode = on);
+  }
+
   void _undoLast(WorldMap m) {
-    if (_editId != m.id || _undo.isEmpty) return;
+    if (_editId != m.id || _undo.isEmpty || _editRev != m.revision) return;
     setState(() {
       _restore(m, _undo.removeLast());
       _stampSel = null;
     });
+    _store?.touchMap(m);
   }
 
   /// Sofort speichern (Strg+S), die Karte bleibt in Bearbeitung.
   Future<void> _saveNow(WorldMap m) async {
-    if (_editId != m.id) return;
+    if (!_dirtyFor(m)) return;
+    _setSaveMode(m, true);
     await _store?.saveMap(m);
-    _original = _content(m);
-    setState(() => _saveMode = true);
+    _store?.sync.flush();
   }
 
-  /// Karte verlassen: speichern oder (Schalter aus) auf den Stand beim Öffnen zurücksetzen.
+  /// Karte verlassen: speichern oder (Schalter aus) auf den gespeicherten Stand zurücksetzen.
   Future<void> _finish() async {
-    final store = _store, id = _editId, orig = _original;
-    final save = _saveMode != false;
+    final id = _editId ?? _mapId;
     _editId = null;
-    _original = null;
     _undo.clear();
     _saveMode = null;
-    if (store == null || id == null) return;
-    final m = store.map(id);
-    if (m == null) return;
-    if (save) {
-      await store.saveMap(m);
-    } else if (orig != null) {
-      _restore(m, orig);
-    }
+    if (id != null) await _store?.leaveMap(id);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_store != null) return;
+    _store = AppScope.of(context);
+    // Wie im Storyboard: neuesten Stand holen, dann erst nach dem Schließen wieder automatisch abgleichen.
+    _store!.sync.pullIfStale(minGap: const Duration(seconds: 30));
+    _store!.sync.editorOpened();
   }
 
   @override
   void dispose() {
-    unawaited(_finish());
+    final sync = _store?.sync;
+    _finish().whenComplete(() => sync?.editorClosed());
     super.dispose();
   }
 
@@ -162,15 +177,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   // Bildgröße je Bildpfad (Pins sind relativ zum Bild gespeichert).
   final Map<String, Size> _sizes = {};
   String? _fitted;
-  Size _view = Size.zero;
-
-  // Zeiger
-  final Map<int, Offset> _pointers = {};
   MapPin? _drag;
-  Offset? _downAt;
-  bool _moved = false;
-  double? _pinchStart;
-  double _zoomStart = 1;
 
   static const _pin = 34.0;
 
@@ -216,13 +223,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   /// Karte so einpassen, dass sie ganz zu sehen ist.
-  void _fit(Size img) {
-    if (_view.isEmpty || img.isEmpty) return;
-    zoom = ((_view.width - 32) / img.width).clamp(.05, 8).toDouble();
-    final zh = ((_view.height - 32) / img.height).clamp(.05, 8).toDouble();
-    if (zh < zoom) zoom = zh;
-    pan = Offset((_view.width - img.width * zoom) / 2, (_view.height - img.height * zoom) / 2);
-  }
+  void _fit(Size img) => fitRect((Offset.zero & img).inflate(img.longestSide * .02));
 
   Offset _toImage(Offset local, Size img) => Offset((local.dx - pan.dx) / zoom / img.width, (local.dy - pan.dy) / zoom / img.height);
   Offset _toLocal(MapPin m, Size img) => pan + Offset(m.x * img.width, m.y * img.height) * zoom;
@@ -245,7 +246,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   void _show(String id, {bool remember = true}) {
-    if (_editId != null && _editId != id) unawaited(_finish());
+    if (_mapId != id) unawaited(_finish());
     setState(() {
       if (remember && _mapId != null && _mapId != id) _trail.add(_mapId!);
       _mapId = id;
@@ -503,16 +504,13 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   void _down(PointerDownEvent ev, WorldMap m, Size img) {
-    _pointers[ev.pointer] = ev.localPosition;
-    if (_pointers.length == 2) {
+    if (pointerDown(ev)) {
+      // Zwei Finger: Zoomen statt Ziehen.
+      if (moved && (_drag != null || _stampDrag != null)) _changed();
       _drag = null;
-      final pts = _pointers.values.toList();
-      _pinchStart = (pts[0] - pts[1]).distance;
-      _zoomStart = zoom;
+      _stampDrag = null;
       return;
     }
-    _downAt = ev.localPosition;
-    _moved = false;
     if (_stamping) {
       _drag = null;
       _stampDrag = ev.buttons == kSecondaryMouseButton ? null : _hitStamp(m, img, ev.localPosition);
@@ -523,26 +521,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   void _move(PointerMoveEvent ev, WorldMap m, Size img) {
-    final last = _pointers[ev.pointer];
-    if (last == null) return;
-    _pointers[ev.pointer] = ev.localPosition;
-    if (_pointers.length >= 2 && _pinchStart != null) {
-      final pts = _pointers.values.toList();
-      final d = (pts[0] - pts[1]).distance;
-      final mid = (pts[0] + pts[1]) / 2;
-      final before = (mid - pan) / zoom;
-      setState(() {
-        zoom = (_zoomStart * d / _pinchStart!).clamp(.05, 8).toDouble();
-        pan = mid - before * zoom;
-      });
-      return;
-    }
-    if (_downAt != null && !_moved && (ev.localPosition - _downAt!).distance > 6) {
-      _moved = true;
+    final delta = pointerMove(ev, onStart: () {
       if (_stampDrag != null || _drag != null) _before(m);
-    }
-    if (!_moved) return;
-    final delta = ev.localPosition - last;
+    });
+    if (delta == null) return;
     setState(() {
       if (_stampDrag != null) {
         final st = _stampDrag!;
@@ -566,15 +548,13 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
   }
 
   void _up(PointerEvent ev, AppStore store, WorldMap m, Size img) {
-    _pointers.remove(ev.pointer);
-    if (_pointers.length < 2) _pinchStart = null;
-    final drag = _drag;
+    final tap = pointerUp(ev);
+    final dragged = moved && (_drag != null || _stampDrag != null);
     _drag = null;
-    final stampDrag = _stampDrag;
     _stampDrag = null;
-    if ((drag != null || stampDrag != null) && _moved) {
+    if (dragged) {
       _changed();
-    } else if (_stamping && ev is PointerUpEvent && !_moved && _downAt != null) {
+    } else if (tap && _stamping) {
       final hit = _hitStamp(m, img, ev.localPosition);
       final raw = _toImage(ev.localPosition, img);
       if (hit != null && _secondary) {
@@ -596,7 +576,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       } else {
         setState(() => _stampSel = null);
       }
-    } else if (ev is PointerUpEvent && !_moved && _downAt != null) {
+    } else if (tap) {
       final pin = _placing ? null : _hit(m, img, ev.localPosition);
       if (pin != null) {
         if (_secondary) {
@@ -610,26 +590,15 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
       }
     }
     _secondary = false;
-    _downAt = null;
   }
 
   bool _secondary = false;
 
   double get _lastStampSize => _stampSel?.size ?? .08;
 
-  void _wheel(PointerSignalEvent ev) {
-    if (ev is! PointerScrollEvent) return;
-    final before = (ev.localPosition - pan) / zoom;
-    setState(() {
-      zoom = (zoom * (ev.scrollDelta.dy > 0 ? .9 : 1.1)).clamp(.05, 8).toDouble();
-      pan = ev.localPosition - before * zoom;
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
-    _store = store;
     final p = Palette.of(context);
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final map = _map(store);
@@ -675,10 +644,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
               if (map != null) ...[
                 IconButton(
                   tooltip: tr('Rückgängig (Strg+Z)'),
-                  onPressed: _dirtyFor(map) && _undo.isNotEmpty ? () => _undoLast(map) : null,
+                  onPressed: _editId == map.id && _undo.isNotEmpty ? () => _undoLast(map) : null,
                   icon: const Icon(Icons.undo),
                 ),
-                SaveSwitch(on: _saveMode ?? false, dirty: _dirtyFor(map), compact: narrow, onChanged: (v) => setState(() => _saveMode = v)),
+                SaveSwitch(on: _saveMode ?? false, dirty: _dirtyFor(map), compact: narrow, onChanged: (v) => _setSaveMode(map, v)),
               ],
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert),
@@ -690,12 +659,10 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                   } else if (v == 'image' && map != null) {
                     await _replaceImage(store, map);
                   } else if (v == 'rename' && map != null) {
-                    await _finish();
-                    if (!context.mounted) return;
                     final name = await _askName(context, tr('Umbenennen'), map.name);
                     if (name != null && name.isNotEmpty) {
                       map.name = name;
-                      await store.saveMap(map);
+                      await store.saveMapProps(map, {'name'});
                     }
                   } else if (v == 'delete' && map != null) {
                     await _finish();
@@ -805,7 +772,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                       onChanged: (v) {
                         if (v == null) return;
                         map.gridCols = v;
-                        unawaited(store.saveMap(map));
+                        unawaited(store.saveMapProps(map, {'gridCols'}));
                         setState(() {});
                       },
                     ),
@@ -829,11 +796,7 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                   ),
                 ],
                 if (map.image != null)
-                  IconButton(
-                    tooltip: tr('Alles zeigen'),
-                    onPressed: () => setState(() => _fit(img)),
-                    icon: const Icon(Icons.fit_screen_outlined),
-                  ),
+                  ZoomButtons(onZoom: zoomBy, onFit: () => setState(() => _fit(img)), label: ZoomButtons.percent(context, zoom)),
               ],
             ),
           ],
@@ -873,12 +836,20 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
     } else {
       body = LayoutBuilder(
         builder: (context, c) {
-          _view = c.biggest;
+          view = c.biggest;
           final key = '${map.id}|$path';
+          final seen = ViewMemory.of(store).canvas;
           if (_fitted != key) {
             _fitted = key;
-            _fit(img);
+            // Beim ersten Mal alles zeigen, danach den Ausschnitt vom letzten Mal.
+            if (seen[key] case final v?) {
+              pan = v.pan;
+              zoom = v.zoom;
+            } else {
+              _fit(img);
+            }
           }
+          seen[key] = (pan: pan, zoom: zoom);
           return ClipRect(
             child: MouseRegion(
               cursor: _placing ? SystemMouseCursors.precise : MouseCursor.defer,
@@ -891,7 +862,9 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
                 onPointerMove: (e) => _move(e, map, img),
                 onPointerUp: (e) => _up(e, store, map, img),
                 onPointerCancel: (e) => _up(e, store, map, img),
-                onPointerSignal: _wheel,
+                onPointerSignal: pointerSignal,
+                onPointerPanZoomStart: padStart,
+                onPointerPanZoomUpdate: padUpdate,
                 child: Stack(
                   children: [
                     Positioned(
@@ -952,19 +925,26 @@ class _WorldMapsPageState extends State<WorldMapsPage> {
 
     return CallbackShortcuts(
       bindings: {
-        if (map != null) ...{
-          const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () => _undoLast(map),
-          const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => _saveNow(map),
-          const SingleActivator(LogicalKeyboardKey.delete): () {
-            if (_stamping && _stampSel != null && path != null) _changeStamp(map, img, remove: true);
-          },
-          const SingleActivator(LogicalKeyboardKey.keyR): () {
-            if (_stamping && _stampSel != null && path != null) _changeStamp(map, img, rotate: true);
-          },
-        },
+        if (map != null) const SingleActivator(LogicalKeyboardKey.keyS, control: true): () => _saveNow(map),
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent: (_, ev) {
+          if (map == null || path == null || typingInField() || ev is! KeyDownEvent) {
+            return map == null || path == null ? KeyEventResult.ignored : panZoomKey(ev, () => _fit(img));
+          }
+          final key = ev.logicalKey;
+          if (key == LogicalKeyboardKey.keyZ && HardwareKeyboard.instance.isControlPressed) {
+            _undoLast(map);
+          } else if (key == LogicalKeyboardKey.delete && _stamping && _stampSel != null) {
+            _changeStamp(map, img, remove: true);
+          } else if (key == LogicalKeyboardKey.keyR && _stamping && _stampSel != null) {
+            _changeStamp(map, img, rotate: true);
+          } else {
+            return panZoomKey(ev, () => _fit(img));
+          }
+          return KeyEventResult.handled;
+        },
         child: Scaffold(
           backgroundColor: p.ground,
           body: Column(
@@ -1343,11 +1323,14 @@ class _StampPanel extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(14, 10, 10, 6),
             child: Row(
               children: [
-                Text(
-                  tr('Stempel'),
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink),
+                Expanded(
+                  child: Text(
+                    tr('Stempel'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: p.ink),
+                  ),
                 ),
-                const Spacer(),
                 SizedBox(
                   width: 140,
                   height: 36,

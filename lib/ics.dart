@@ -3,6 +3,9 @@
 import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'dates.dart';
+import 'i18n.dart';
+
 class IcsEvent {
   IcsEvent(this.title, this.start, this.end, this.allDay, {this.key = '', this.location = '', this.description = ''});
   final String title;
@@ -26,9 +29,11 @@ String _day(DateTime d) =>
 List<IcsEvent> parseIcs(String raw, {required DateTime from, required DateTime to}) {
   final events = <_Vevent>[];
   _Vevent? cur;
+  var nested = 0; // z. B. VALARM im Termin: hat eigene Felder (SUMMARY, DESCRIPTION, DURATION)
   for (final line in _unfold(raw)) {
     if (line == 'BEGIN:VEVENT') {
       cur = _Vevent();
+      nested = 0;
       continue;
     }
     if (line == 'END:VEVENT') {
@@ -37,6 +42,15 @@ List<IcsEvent> parseIcs(String raw, {required DateTime from, required DateTime t
       continue;
     }
     if (cur == null) continue;
+    if (line.startsWith('BEGIN:')) {
+      nested++;
+      continue;
+    }
+    if (line.startsWith('END:')) {
+      if (nested > 0) nested--;
+      continue;
+    }
+    if (nested > 0) continue;
     final p = _Prop.parse(line);
     if (p == null) continue;
     if (p.name == 'EXDATE') {
@@ -260,7 +274,12 @@ List<IcsEvent> _expand(_Vevent ev, Set<String> skipDays, DateTime from, DateTime
   final e = props['DTEND'];
   final endParsed = e == null ? null : _parseDate(e.value, e.params)?.$1;
   final duration = endParsed?.difference(start) ?? _parseDuration(props['DURATION']?.value);
-  final title = _unescape(props['SUMMARY']?.value ?? '(ohne Titel)');
+  // Ganztägig: in Tagen rechnen, sonst fehlt bei der Zeitumstellung ein Tag.
+  final days = startW.allDay && duration != null
+      ? (endParsed != null ? daysBetween(start, endParsed) : (duration.inHours / 24).round())
+      : null;
+  DateTime? endAt(DateTime d) => duration == null ? null : (days != null ? addDays(d, days) : d.add(duration));
+  final title = _unescape(props['SUMMARY']?.value ?? tr('(ohne Titel)'));
   final rrule = props['RRULE']?.value;
   final uid = ev.uid;
   final recId = props['RECURRENCE-ID'];
@@ -275,11 +294,11 @@ List<IcsEvent> _expand(_Vevent ev, Set<String> skipDays, DateTime from, DateTime
 
   final location = _unescape(props['LOCATION']?.value ?? '').trim();
   final description = _unescape(props['DESCRIPTION']?.value ?? '').trim();
-  IcsEvent make(DateTime d) => IcsEvent(title, d, duration == null ? null : d.add(duration), startW.allDay,
+  IcsEvent make(DateTime d) => IcsEvent(title, d, endAt(d), startW.allDay,
       key: keyFor(d), location: location, description: description);
 
   if (rrule == null) {
-    final endOf = duration == null ? start : start.add(duration);
+    final endOf = endAt(start) ?? start;
     if (start.isAfter(to) || endOf.isBefore(from)) return const [];
     return [make(start)];
   }
@@ -291,7 +310,7 @@ List<IcsEvent> _expand(_Vevent ev, Set<String> skipDays, DateTime from, DateTime
   }
   final freq = rule['FREQ']?.toUpperCase();
   if (!_freqs.contains(freq)) {
-    final endOf = duration == null ? start : start.add(duration);
+    final endOf = endAt(start) ?? start;
     return start.isAfter(to) || endOf.isBefore(from) ? const [] : [make(start)];
   }
   final interval = (int.tryParse(rule['INTERVAL'] ?? '') ?? 1).clamp(1, 1000);
@@ -379,10 +398,27 @@ List<IcsEvent> _expand(_Vevent ev, Set<String> skipDays, DateTime from, DateTime
       n++;
       final day = _day(d);
       if (exdays.contains(day) || skipDays.contains(day)) continue;
-      final endOf = duration == null ? d : d.add(duration);
+      final endOf = endAt(d) ?? d;
       if (!endOf.isBefore(from.subtract(const Duration(days: 1)))) result.add(make(d));
     }
     if (done) break;
   }
   return result;
+}
+
+/// Google schreibt Notizen oft als HTML: Zeilenumbrüche behalten, Formatierung weglassen.
+String plainNotes(String s) {
+  if (!s.contains('<') && !s.contains('&')) return s.trim();
+  return s
+      .replaceAll(RegExp(r'<br\s*/?>|</p>|</div>|</li>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '• ')
+      .replaceAll(RegExp(r'</?[a-zA-Z][^>]*>'), '')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&amp;', '&')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
 }

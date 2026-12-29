@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../dates.dart';
 import '../main.dart';
 import '../store.dart';
 import 'board.dart';
@@ -42,7 +43,7 @@ class _DonePageState extends State<DonePage> {
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final weekStart = today.subtract(Duration(days: today.weekday - 1));
+    final weekStart = addDays(today, 1 - today.weekday);
     final thisWeek = all.where((d) => !d.doneAt.isBefore(weekStart)).length;
 
     // Nach Tag gruppieren (Liste ist schon nach Zeit sortiert, Neuestes zuerst).
@@ -129,7 +130,7 @@ class _DonePageState extends State<DonePage> {
   }
 
   String _dayLabel(DateTime day, DateTime today) {
-    final diff = today.difference(day).inDays;
+    final diff = daysBetween(day, today);
     if (diff == 0) return tr('Heute');
     if (diff == 1) return tr('Gestern');
     if (day.year == today.year) return DateFormat(tr('EEEE, d. MMMM')).format(day);

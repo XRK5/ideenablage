@@ -684,6 +684,25 @@ class WorldMap {
   List<MapPin> pins;
   List<MapStamp> stamps;
 
+  /// Zählt hoch, wenn der Inhalt von außen ersetzt wurde (Abgleich, Verwerfen): „Rückgängig“ beginnt dann neu.
+  int revision = 0;
+
+  /// Inhalt von [o] übernehmen, das Objekt bleibt dasselbe (offene Ansichten zeigen weiter darauf).
+  void assignFrom(WorldMap o) {
+    revision++;
+    name = o.name;
+    worldId = o.worldId;
+    image = o.image;
+    order = o.order;
+    updatedAt = o.updatedAt;
+    deleted = o.deleted;
+    pins = o.pins;
+    stamps = o.stamps;
+    extra
+      ..clear()
+      ..addAll(o.extra);
+  }
+
   /// Kacheln pro Bildbreite für das Ausrichten der Stempel (ab 1.24.0, in `extra`).
   int get gridCols {
     final v = extra['gridCols'];
