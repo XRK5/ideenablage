@@ -373,4 +373,85 @@ void main() {
       }
     });
   });
+
+  group('Storyboard', () {
+    late Board board;
+    setUp(() async {
+      board = await store.createBoard('Akt 1', BoardTemplate.empty);
+      board.cards.add(BoardCard(id: 'k', kind: CardKind.idea, entryId: mira.id, x: 0, y: 0));
+      store.touchBoard(board);
+      await store.commitBoards();
+    });
+
+    testWidgets('Leiste passt am PC in eine Zeile, Seltenes steht unter „Mehr“', (t) async {
+      for (final size in [pc, const Size(1920, 1080)]) {
+        await app(t, size);
+        await tapText(t, 'Storyboard');
+        expect(t.getCenter(find.byTooltip('Mehr')).dy, closeTo(t.getCenter(find.text('Notiz')).dy, 4), reason: '$size');
+        await t.tap(find.byTooltip('Mehr'));
+        await t.pumpAndSettle();
+        for (final s in ['Abschnitt', 'Umranden', 'Angleichen', 'Abzweig', 'Rückkehr-Punkt']) {
+          expect(find.text(s), findsOneWidget, reason: s);
+        }
+        await tapText(t, 'Abschnitt');
+        expect(board.groups, isNotEmpty);
+        await t.pumpWidget(const SizedBox());
+        await t.pump(const Duration(seconds: 4)); // Sicherheitskopie
+      }
+    });
+
+    testWidgets('Mehrere Ideen auf einmal aufs Board, auch eine ganze Kategorie', (t) async {
+      await app(t);
+      await tapText(t, 'Storyboard');
+      await t.tap(find.text('Idee'));
+      await t.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      Finder row(String s) => find.descendant(of: dialog, matching: find.widgetWithText(ListTile, s));
+      expect(row('Mira'), findsNothing, reason: 'liegt schon auf dem Board');
+      await t.tap(find.descendant(of: row('Orte'), matching: find.byType(Checkbox)));
+      await t.pumpAndSettle();
+      expect(find.text('1 Idee aufs Board'), findsOneWidget);
+      await t.tap(row('Drache')); // solange etwas angehakt ist, hakt ein Tipp an
+      await t.pumpAndSettle();
+      await tapText(t, '2 Ideen aufs Board');
+      expect(board.cards.map((c) => c.entryId).toSet(), {mira.id, turm.id, drache.id});
+      final rects = [for (final c in board.cards) c.rect];
+      for (final (i, a) in rects.indexed) {
+        expect(rects.skip(i + 1).any(a.overlaps), isFalse);
+      }
+      // Die neuen sind markiert, das Seitenfeld lässt sich mit X schließen.
+      expect(find.text('2 Karten markiert'), findsOneWidget);
+      await t.tap(find.byTooltip('Schließen'));
+      await t.pumpAndSettle();
+      expect(find.text('2 Karten markiert'), findsNothing);
+      await t.pump(const Duration(seconds: 4)); // Sicherheitskopie
+    });
+
+    testWidgets('Eine einzelne Idee geht mit einem Tipp; Suche findet auch Tags', (t) async {
+      turm.tags = ['ruine'];
+      await app(t);
+      await tapText(t, 'Storyboard');
+      await t.sendKeyEvent(LogicalKeyboardKey.keyI);
+      await t.pumpAndSettle();
+      await t.enterText(find.descendant(of: find.byType(AlertDialog), matching: find.byType(TextField)), 'ruine');
+      await t.pumpAndSettle();
+      expect(find.widgetWithText(ListTile, 'Drache'), findsNothing);
+      await t.tap(find.widgetWithText(ListTile, 'Alter Turm'));
+      await t.pumpAndSettle();
+      expect(board.cards.last.entryId, turm.id);
+      await t.pump(const Duration(seconds: 4)); // Sicherheitskopie
+    });
+
+    testWidgets('Seitenfeld hat am PC ein X', (t) async {
+      await app(t);
+      await tapText(t, 'Storyboard');
+      await t.tapAt(t.getCenter(find.text('Mira').last), buttons: kSecondaryMouseButton);
+      await t.pumpAndSettle();
+      await tapText(t, 'Bearbeiten');
+      expect(find.text('Idee bearbeiten'), findsOneWidget);
+      await t.tap(find.byTooltip('Schließen'));
+      await t.pumpAndSettle();
+      expect(find.text('Idee bearbeiten'), findsNothing);
+    });
+  });
 }

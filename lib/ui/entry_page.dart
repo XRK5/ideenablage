@@ -8,6 +8,7 @@ import 'package:open_filex/open_filex.dart';
 
 import '../main.dart';
 import '../models.dart';
+import '../search.dart';
 import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
@@ -763,10 +764,9 @@ class _EntryPickerState extends State<EntryPicker> {
     final store = AppScope.of(context);
     final p = Palette.of(context);
     final taken = widget.exclude;
-    final q = query.trim().toLowerCase();
     final options = (widget.only ?? store.entries)
         .where((e) => !taken.contains(e.id) && !e.isEmpty)
-        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q))
+        .where((e) => matchesQuery(store.searchText(e), query))
         .toList();
     return AlertDialog(
       title: Text(widget.title ?? tr('Idee verknüpfen')),
