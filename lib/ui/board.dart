@@ -13,6 +13,7 @@ import '../store.dart';
 import 'entry_actions.dart';
 import 'entry_card.dart';
 import 'entry_page.dart';
+import 'file_drop.dart';
 import 'nav.dart';
 import 'shell.dart';
 import 'sync_widgets.dart';
@@ -129,7 +130,8 @@ class _BoardPageState extends State<BoardPage> {
     });
   }
 
-  Future<void> _newEntry() async {
+  /// Neue Idee, gleich mit [files], wenn etwas auf die Pinnwand gezogen oder eingefügt wurde.
+  Future<void> _newEntry([Incoming? files]) async {
     final store = AppScope.of(context);
     if (store.categories.isEmpty) {
       final c = await showCategoryDialog(context);
@@ -138,6 +140,7 @@ class _BoardPageState extends State<BoardPage> {
     if (!mounted) return;
     final cat = widget.categoryId ?? store.categories.first.id;
     final e = await store.createEntry(cat);
+    if (files != null && mounted) await addIncoming(context, e, files);
     if (!mounted) return;
     await openEntry(context, e, isNew: true);
   }
@@ -274,12 +277,12 @@ class _BoardPageState extends State<BoardPage> {
         child: const Icon(Icons.tune),
       ),
     );
-    final newButton = FilledButton.icon(onPressed: _newEntry, icon: const Icon(Icons.add, size: 18), label: Text(tr('Neue Idee')));
+    final newButton = FilledButton.icon(onPressed: () => _newEntry(), icon: const Icon(Icons.add, size: 18), label: Text(tr('Neue Idee')));
 
-    return Scaffold(
+    final page = Scaffold(
       backgroundColor: p.ground,
       floatingActionButton: narrow && _picked.isEmpty
-          ? FloatingActionButton(onPressed: _newEntry, tooltip: tr('Neue Idee'), child: const Icon(Icons.add))
+          ? FloatingActionButton(onPressed: () => _newEntry(), tooltip: tr('Neue Idee'), child: const Icon(Icons.add))
           : null,
       body: Stack(
         children: [
@@ -452,14 +455,18 @@ class _BoardPageState extends State<BoardPage> {
                       sliver: EntryRows(
                         entries: g.entries,
                         maxWidth: narrow ? 220 : 280,
-                        cardOf: (e) => WallCard(
+                        cardOf: (e) => FileTarget(
                           key: ValueKey(e.id),
-                          entry: e,
-                          draggable: filter.sort.draggable,
-                          selecting: _picked.isNotEmpty,
-                          picked: _picked.contains(e.id),
-                          onTap: () => _tap(e),
-                          onMenu: (at) => _menu(e, at),
+                          onFiles: (x, _) => addIncoming(context, e, x),
+                          radius: 16,
+                          child: WallCard(
+                            entry: e,
+                            draggable: filter.sort.draggable,
+                            selecting: _picked.isNotEmpty,
+                            picked: _picked.contains(e.id),
+                            onTap: () => _tap(e),
+                            onMenu: (at) => _menu(e, at),
+                          ),
                         ),
                       ),
                     ),
@@ -470,6 +477,12 @@ class _BoardPageState extends State<BoardPage> {
           if (_picked.isNotEmpty) Positioned(left: 8, right: 8, bottom: 16, child: Center(child: _pickBar(p, narrow))),
         ],
       ),
+    );
+    return FileTarget(
+      onFiles: (x, _) => _newEntry(x),
+      hint: (_) => tr('Neue Idee anlegen'),
+      paste: true,
+      child: page,
     );
   }
 

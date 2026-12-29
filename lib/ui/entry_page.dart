@@ -15,6 +15,7 @@ import 'board.dart';
 import 'calendar.dart';
 import 'event_dialog.dart';
 import 'entry_actions.dart' show confirmDeleteEntries;
+import 'file_drop.dart';
 import 'nav.dart';
 import 'steckbrief.dart';
 import 'storyboard.dart';
@@ -145,7 +146,15 @@ class _EntryPageState extends State<EntryPage> {
   Future<void> _addFiles() async {
     final picked = await FilePicker.pickFiles(dialogTitle: tr('Dateien hinzufügen'));
     if (picked.isEmpty || entry == null) return;
-    await store.addFiles(entry!, picked);
+    final failed = await store.addFiles(entry!, picked);
+    if (failed.isEmpty || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(tr('Nicht lesbar: {0}', {'0': failed.join(', ')}))));
+  }
+
+  /// Aufs Fenster gezogen oder mit Strg+V eingefügt.
+  Future<void> _takeFiles(Incoming x, Offset? _) async {
+    final e = entry;
+    if (e != null && !e.deleted) await addIncoming(context, e, x);
   }
 
   Future<void> _pickReminder() async {
@@ -401,7 +410,13 @@ class _EntryPageState extends State<EntryPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) unawaited(_save());
       },
-      child: page,
+      child: FileTarget(
+        onFiles: _takeFiles,
+        hint: (_) => tr('Zu dieser Idee hinzufügen'),
+        paste: true,
+        pasteInFields: true,
+        child: page,
+      ),
     );
   }
 

@@ -1107,5 +1107,13 @@
   "Ideen aufs Board legen": "Add ideas to the board",
   "Oder bestehende antippen, mehrere anhaken:": "Or tap an existing one, tick several:",
   "Umschalt": "Shift",
-  "{n} Ideen aufs Board": "Add {n} ideas"
+  "{n} Ideen aufs Board": "Add {n} ideas",
+  "1 Datei hinzugefügt.": "1 file added.",
+  "{n} Dateien hinzugefügt.": "{n} files added.",
+  "Hier lassen sich nur Dateien und Bilder ablegen.": "Only files and pictures can be dropped here.",
+  "Neue Idee anlegen": "Create a new idea",
+  "Nicht lesbar: {0}": "Could not be read: {0}",
+  "Ordner werden nicht übernommen.": "Folders are not added.",
+  "Zu dieser Idee hinzufügen": "Add to this idea",
+  "Zu „{0}“ hinzufügen": "Add to “{0}”"
 }

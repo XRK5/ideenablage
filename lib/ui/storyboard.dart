@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../desktop.dart';
 import '../linux_desktop.dart';
 import '../main.dart';
 import '../models.dart';
@@ -17,6 +18,7 @@ import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
 import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
+import 'file_drop.dart';
 import 'menus.dart';
 import 'nav.dart';
 import 'pan_zoom.dart';
@@ -1065,11 +1067,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   /// Legt eine neue Idee direkt auf dem Board an (Mitte der Karte bei [at]) und öffnet das Bearbeiten.
-  Future<void> _createIdeaAt(Board b, Offset at) async {
+  Future<Entry> _createIdeaAt(Board b, Offset at) async {
     final store = AppScope.of(context);
     final e = await store.createEntry(await _newIdeaCategory(b, store));
     store.bornOnBoard(b, e);
-    if (!mounted) return;
+    if (!mounted) return e;
     final card = BoardCard(
       id: store.newId(),
       kind: CardKind.idea,
@@ -1085,7 +1087,34 @@ class _StoryboardPageState extends State<StoryboardPage> {
       focusTitleOf = card.id;
     });
     _touch(b);
+    return e;
   }
+
+  // ---- Dateien aus anderen Programmen ----
+
+  /// Idee der Karte, auf die [at] zeigt; ohne [at] die der einzigen markierten Karte.
+  Entry? _ideaFor(Board b, Offset? at) {
+    final c = at == null
+        ? (sel.length == 1 ? b.card(sel.first) : null)
+        : b.cards.reversed.where((c) => !b.isHidden(c) && c.rect.contains(at)).firstOrNull;
+    final e = c?.entryId == null ? null : AppScope.of(context).entry(c!.entryId!);
+    return e == null || e.deleted ? null : e;
+  }
+
+  /// Stelle auf dem Board unter einer Stelle im Fenster.
+  Offset _boardAt(Offset global) => _toCanvas((focus.context!.findRenderObject()! as RenderBox).globalToLocal(global));
+
+  /// Auf eine Idee gezogen kommen die Dateien zu ihr, sonst entsteht an der Stelle eine neue.
+  Future<void> _takeFiles(Board b, Incoming x, Offset? at) async {
+    final e =
+        _ideaFor(b, at) ?? await _createIdeaAt(b, at ?? (_freeSpot(b, BoardCard.ideaSize) & BoardCard.ideaSize).center);
+    if (mounted) await addIncoming(context, e, x);
+  }
+
+  String _filesHint(Board b, Offset at) => switch (_ideaFor(b, at)) {
+    final e? => tr('Zu „{0}“ hinzufügen', {'0': e.title.isEmpty ? tr('Ohne Titel') : e.title}),
+    _ => tr('Neue Idee anlegen'),
+  };
 
   Future<void> _addNote(Board b) async {
     final store = AppScope.of(context);
@@ -1322,6 +1351,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final clip = _clipOf(b);
     if (clip == null) return;
     _clipboard = clip;
+    // Die Titel verdrängen, was dort lag. So erkennt Einfügen, was zuletzt kopiert wurde.
+    if (Desktop.takesFiles) {
+      final store = AppScope.of(context);
+      final titles = [for (final c in b.cards) if (sel.contains(c.id)) cardLabel(store, b, c)];
+      unawaited(Clipboard.setData(ClipboardData(text: titles.join('\n'))));
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(countLabel(clip.cards.length, tr('1 Karte kopiert.'), tr('{n} Karten kopiert.'))),
       duration: const Duration(seconds: 2),
@@ -1329,8 +1364,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   Future<void> _paste(Board b, {Offset? near}) async {
-    final clip = _clipboard;
-    if (clip != null) await _insertClip(b, clip, near: near);
+    final files = await Incoming.clipboard();
+    if (!mounted) return;
+    if (files != null) {
+      if (files.usable(context)) await _takeFiles(b, files, near);
+    } else if (_clipboard case final clip?) {
+      await _insertClip(b, clip, near: near);
+    }
   }
 
   /// Duplizieren: Kopie neben den markierten Karten (Zwischenablage bleibt, wie sie ist).
@@ -1599,7 +1639,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (sheetOpen && !_sheetWasOpen) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _revealAboveSheet(b) : null);
     _sheetWasOpen = sheetOpen;
     final content = view == _View.board
-        ? _canvas(b, store, p, wide)
+        ? FileTarget(
+            onFiles: (x, at) => _takeFiles(b, x, at == null ? null : _boardAt(at)),
+            hint: (at) => _filesHint(b, _boardAt(at)),
+            child: _canvas(b, store, p, wide),
+          )
         : _TimelineView(
             board: b,
             selected: sel,
@@ -3837,7 +3881,7 @@ class _CardPanelState extends State<_CardPanel> {
     final type = store.typeOf(e);
     ideaText.color = p.accentText;
     Widget section(String s) => Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted));
-    return _PanelFrame(
+    final panel = _PanelFrame(
       children: [
         Row(
           children: [
@@ -3944,6 +3988,13 @@ class _CardPanelState extends State<_CardPanel> {
           ],
         ),
       ],
+    );
+    return FileTarget(
+      onFiles: (x, _) => addIncoming(context, e, x),
+      hint: (_) => tr('Zu dieser Idee hinzufügen'),
+      paste: true,
+      pasteInFields: true,
+      child: panel,
     );
   }
 }

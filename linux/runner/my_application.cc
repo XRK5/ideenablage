@@ -4,6 +4,7 @@
 
 #include <flutter_linux/flutter_linux.h>
 
+#include "file_drop.h"
 #include "flutter/generated_plugin_registrant.h"
 
 // Die AppImage wird auf Ubuntu 22.04 (GLib 2.72) gebaut, damit sie auch auf älteren Systemen läuft.
@@ -116,6 +117,8 @@ static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
                              gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   const gchar* name = fl_method_call_get_name(call);
+  // Files and pictures from the clipboard.
+  if (file_drop_method_call(call)) return;
   if (strcmp(name, "startMove") == 0 && self->window != nullptr) {
     // Lets the user move the frameless mini calendar by dragging its header.
     gint x = 0, y = 0;
@@ -236,6 +239,7 @@ static void my_application_activate(GApplication* application) {
       "ideenablage/window", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->window_channel,
                                             window_method_cb, self, nullptr);
+  if (!self->widget) file_drop_connect(GTK_WIDGET(view), self->window_channel);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
