@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'background_check.dart';
+import 'calendar_file.dart';
 import 'desktop.dart';
 import 'intake.dart';
 import 'linux_desktop.dart';
@@ -45,6 +46,7 @@ Future<void> main(List<String> args) async {
     // Linux: Erinnerungen zeigt der Mini-Kalender, solange die große App zu ist (Windows plant sie im System).
     final reminders = Reminders(store);
     if (Platform.isLinux) await reminders.init();
+    CalendarFile(store).start();
     runApp(MiniCalendarApp(store: store, reminders: reminders));
     return;
   }
@@ -64,6 +66,7 @@ Future<void> main(List<String> args) async {
       if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) BackgroundCheck.markActive(store.prefs);
     });
   }
+  final calendarFile = CalendarFile(store)..start();
   runApp(App(store: store, reminders: reminders));
   _lifecycle = AppLifecycleListener(
     // App verschwindet (Handy: in den Hintergrund): offenes Storyboard speichern, Vorgemerktes noch abgleichen.
@@ -91,11 +94,19 @@ Future<void> main(List<String> args) async {
       // Wecker klingelt gerade? Dann das Weckerfenster zeigen.
       reminders.checkRingingAlarm();
     },
+    // PC: Klick ins Fenster, das die ganze Zeit offen war. Dann kurz nach Neuem fragen (kein Timer; war
+    // der letzte Abgleich gerade erst, passiert nichts).
+    onResume: () {
+      if (!Desktop.isLinux && !Desktop.isWindows) return;
+      store.refreshFeeds(ifOlderThan: AppStore.feedMaxAge);
+      store.sync.pullIfStale();
+    },
     // Fenster wird geschlossen: ungespeichertes Storyboard nicht verlieren.
     onExitRequested: () async {
       await store.discardHeldBoards();
       await store.commitEdits();
       await reminders.reschedule();
+      await calendarFile.write();
       return AppExitResponse.exit;
     },
   );

@@ -8,6 +8,7 @@ import 'board.dart';
 import 'calendar.dart';
 import 'done_stats_view.dart';
 import 'event_dialog.dart';
+import 'shell.dart' show SettingsGear;
 import 'theme.dart';
 import '../i18n.dart';
 
@@ -57,9 +58,16 @@ class _DonePageState extends State<DonePage> {
       body: ListView(
         padding: EdgeInsets.fromLTRB(narrow ? 12 : 32, narrow ? 16 : 28, narrow ? 12 : 32, 48),
         children: [
-          Text(
-            tr('Erledigt'),
-            style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  tr('Erledigt'),
+                  style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+                ),
+              ),
+              const SettingsGear(),
+            ],
           ),
           const SizedBox(height: 4),
           Text(

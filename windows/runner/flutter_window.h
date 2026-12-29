@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "file_drop.h"
 #include "win32_window.h"
 
 // A window that hosts a Flutter view: the main app or the mini calendar.
@@ -50,6 +51,10 @@ class FlutterWindow : public Win32Window {
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_channel_;
+
+  // Main window only: files and pictures dragged onto it.
+  void ConnectFileDrop();
+  Microsoft::WRL::ComPtr<FileDrop> file_drop_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -1,11 +1,32 @@
 #include "flutter_window.h"
 
+#include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
+#include <utility>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "mini_settings.h"
+
+namespace {
+
+using flutter::EncodableList;
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+
+EncodableValue Encode(const std::vector<std::string>& files) {
+  EncodableList list;
+  for (const std::string& file : files) list.push_back(EncodableValue(file));
+  return EncodableValue(list);
+}
+
+void Add(EncodableMap* map, Picture picture) {
+  (*map)[EncodableValue("name")] = EncodableValue(std::move(picture.name));
+  (*map)[EncodableValue("data")] = EncodableValue(std::move(picture.data));
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool widget,
                              bool pinned)
@@ -53,6 +74,8 @@ bool FlutterWindow::OnCreate() {
         HandleWindowCall(call, std::move(result));
       });
 
+  if (!widget_) ConnectFileDrop();
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
     if (pinned_) {
@@ -71,7 +94,47 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::ConnectFileDrop() {
+  if (FAILED(::OleInitialize(nullptr))) return;
+  FileDrop::Events events;
+  events.over = [this](double x, double y) {
+    const Microsoft::WRL::ComPtr<FileDrop> target = file_drop_;
+    if (!target) return;
+    window_channel_->InvokeMethod(
+        "dragOver",
+        std::make_unique<EncodableValue>(
+            EncodableList{EncodableValue(x), EncodableValue(y)}),
+        std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
+            [target](const EncodableValue* answer) {
+              const bool* yes =
+                  answer == nullptr ? nullptr : std::get_if<bool>(answer);
+              target->SetWelcome(yes != nullptr && *yes);
+            },
+            nullptr, nullptr));
+  };
+  events.leave = [this]() {
+    window_channel_->InvokeMethod("dragLeave", nullptr);
+  };
+  events.drop = [this](double x, double y, std::vector<std::string> files,
+                       Picture picture) {
+    EncodableMap map;
+    map[EncodableValue("x")] = EncodableValue(x);
+    map[EncodableValue("y")] = EncodableValue(y);
+    map[EncodableValue("files")] = Encode(files);
+    if (!picture.data.empty()) Add(&map, std::move(picture));
+    window_channel_->InvokeMethod("drop",
+                                  std::make_unique<EncodableValue>(map));
+  };
+  file_drop_.Attach(new FileDrop(
+      flutter_controller_->view()->GetNativeWindow(), std::move(events)));
+}
+
 void FlutterWindow::OnDestroy() {
+  if (file_drop_) {
+    file_drop_->Stop();
+    file_drop_ = nullptr;
+    ::OleUninitialize();
+  }
   window_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
@@ -111,6 +174,22 @@ void FlutterWindow::HandleWindowCall(
     // The app we start next (main app or mini calendar) may come to the front.
     AllowSetForegroundWindow(ASFW_ANY);
     result->Success();
+  } else if (name == "clipboardFiles" || name == "clipboardImage") {
+    Microsoft::WRL::ComPtr<IDataObject> source;
+    if (!file_drop_ || FAILED(::OleGetClipboard(source.GetAddressOf()))) {
+      result->Success();
+    } else if (name == "clipboardFiles") {
+      result->Success(Encode(ReadFiles(source.Get())));
+    } else {
+      Picture picture = ReadPicture(source.Get());
+      if (picture.data.empty()) {
+        result->Success();
+      } else {
+        EncodableMap map;
+        Add(&map, std::move(picture));
+        result->Success(EncodableValue(map));
+      }
+    }
   } else {
     result->NotImplemented();
   }

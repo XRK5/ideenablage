@@ -157,6 +157,13 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Linux: eigene Termine in eine Datei schreiben, die der KDE-Kalender liest (siehe calendar_file.dart).
+  bool get calendarFile => prefs.getBool('calendarFile') ?? false;
+  set calendarFile(bool v) {
+    prefs.setBool('calendarFile', v);
+    notifyListeners();
+  }
+
   /// Woher die Feiertage kommen (siehe [HolidayRegion]). Ältere Versionen speicherten nur das Bundesland.
   HolidayRegion get holidayRegion {
     final s = prefs.getString('holidayRegion');
@@ -1591,7 +1598,8 @@ class AppStore extends ChangeNotifier {
 
   String filePath(Entry e, String name) => p.join(root.path, 'entries', e.id, 'files', name);
 
-  Future<void> addFiles(Entry e, List<PlatformFile> picked) => _addFiles(e, [
+  /// Gibt die Namen zurück, die sich nicht übernehmen ließen.
+  Future<List<String>> addFiles(Entry e, List<PlatformFile> picked) => _addFiles(e, [
         for (final f in picked)
           (
             f.name,
@@ -1607,13 +1615,28 @@ class AppStore extends ChangeNotifier {
       ]);
 
   /// Übernimmt Dateien von der Platte (z. B. aus „Teilen mit“) in die Dateiablage.
-  Future<void> addFilePaths(Entry e, List<String> paths) => _addFiles(e, [
+  Future<List<String>> addFilePaths(Entry e, List<String> paths) => _addFiles(e, [
         for (final path in paths) (p.basename(path), (File target) => File(path).copy(target.path)),
       ]);
 
-  Future<void> _addFiles(Entry e, List<(String, Future<void> Function(File target))> items) async {
+  /// Ein Bild ohne Datei (z. B. ein Bildschirmfoto aus der Zwischenablage).
+  Future<List<String>> addFileData(Entry e, String name, List<int> data) =>
+      _addFiles(e, [(name, (File target) => target.writeAsBytes(data, flush: true))]);
+
+  /// Läuft gerade noch eine Übernahme? Die nächste wartet, damit gleiche Namen sich nicht in die Quere kommen.
+  Future<void> _adding = Future.value();
+
+  /// Gibt die Namen zurück, die sich nicht übernehmen ließen (z. B. gelöscht oder nicht lesbar).
+  Future<List<String>> _addFiles(Entry e, List<(String, Future<void> Function(File target))> items) {
+    final run = _adding.then((_) => _addFilesNow(e, items));
+    _adding = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<List<String>> _addFilesNow(Entry e, List<(String, Future<void> Function(File target))> items) async {
     final dir = Directory(p.join(root.path, 'entries', e.id, 'files'));
     await dir.create(recursive: true);
+    final failed = <String>[];
     for (final (rawName, write) in items) {
       var name = safeAttachmentName(rawName);
       final base = p.basenameWithoutExtension(name);
@@ -1625,10 +1648,20 @@ class AppStore extends ChangeNotifier {
         name = '$base ($i)$ext';
         i++;
       }
-      await write(File(p.join(dir.path, name)));
-      e.files = [...e.files, name]..sort();
+      final target = File(p.join(dir.path, name));
+      try {
+        await write(target);
+        e.files = [...e.files, name]..sort();
+      } catch (err) {
+        debugPrint('Datei nicht übernommen: $err');
+        failed.add(rawName);
+        try {
+          if (await target.exists()) await target.delete();
+        } catch (_) {}
+      }
     }
-    await saveEntry(e);
+    if (failed.length < items.length) await saveEntry(e);
+    return failed;
   }
 
   Future<void> removeFile(Entry e, String name) async {

@@ -12,6 +12,7 @@ import 'board.dart';
 import 'entry_page.dart';
 import 'event_dialog.dart';
 import 'pan_zoom.dart' show typingInField;
+import 'shell.dart' show SettingsGear;
 import 'theme.dart';
 import 'view_memory.dart';
 import '../i18n.dart';
@@ -116,9 +117,16 @@ class _CalendarPageState extends State<CalendarPage> {
       alignment: WrapAlignment.spaceBetween,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        Text(
-          DateFormat(tr('MMMM yyyy')).format(month),
-          style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+        Row(
+          mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              DateFormat(tr('MMMM yyyy')).format(month),
+              style: TextStyle(fontSize: narrow ? 24 : 30, fontWeight: FontWeight.w700, color: p.ink),
+            ),
+            if (narrow) const SettingsGear(),
+          ],
         ),
         Row(
           mainAxisSize: MainAxisSize.min,
@@ -144,6 +152,7 @@ class _CalendarPageState extends State<CalendarPage> {
               onPressed: () => _shift(1),
               icon: const Icon(Icons.chevron_right),
             ),
+            if (!narrow) const SettingsGear(),
           ],
         ),
       ],

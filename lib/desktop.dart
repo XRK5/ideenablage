@@ -12,10 +12,14 @@ import 'linux_desktop.dart';
 class Desktop {
   Desktop._();
 
-  static const _channel = MethodChannel('ideenablage/window');
+  /// Darüber meldet die Fensterhülle auch Dateien, die aufs Fenster gezogen werden (siehe ui/file_drop.dart).
+  static const channel = MethodChannel('ideenablage/window');
 
   static bool get isLinux => !kIsWeb && Platform.isLinux;
   static bool get isWindows => !kIsWeb && Platform.isWindows;
+
+  /// Nimmt das Fenster Dateien aus anderen Programmen an (Ziehen, Strg+V)?
+  static bool get takesFiles => isLinux || isWindows;
 
   /// Gibt es hier den Mini-Kalender?
   static bool get hasMiniCalendar => isLinux || isWindows;
@@ -76,9 +80,19 @@ class Desktop {
     }
   }
 
+  /// Im Dateimanager kopierte Dateien und Ordner.
+  static Future<List<String>> clipboardFiles() async => [...?(await _call<List>('clipboardFiles'))?.whereType<String>()];
+
+  /// Bild aus der Zwischenablage: Endung (oder Name) und Inhalt.
+  static Future<({String name, Uint8List data})?> clipboardImage() async =>
+      switch (await _call<Map>('clipboardImage')) {
+        {'name': final String name, 'data': final Uint8List data} => (name: name, data: data),
+        _ => null,
+      };
+
   static Future<T?> _call<T>(String method, [Object? args]) async {
     try {
-      return await _channel.invokeMethod<T>(method, args);
+      return await channel.invokeMethod<T>(method, args);
     } catch (e) {
       debugPrint('Fenster: $method nicht möglich: $e');
       return null;

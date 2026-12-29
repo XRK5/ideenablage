@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n.dart';
 import '../main.dart';
 import '../models.dart';
+import '../search.dart';
 import '../store.dart';
 import '../storyboard_model.dart';
 import '../worldbuilding.dart';
@@ -567,7 +568,7 @@ class _NetPickerState extends State<_NetPicker> {
     final p = Palette.of(context);
     final list = store.worldEntries()
         .where((e) => !widget.exclude.contains(e.id) && !e.isEmpty)
-        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
+        .where((e) => matchesQuery(store.searchText(e), q))
         .toList()
       // Figuren zuerst.
       ..sort((a, b) => (a.typeId == 'figur' ? 0 : 1).compareTo(b.typeId == 'figur' ? 0 : 1));

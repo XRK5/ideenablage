@@ -127,9 +127,14 @@ Future<void> writeMarkdownZip(String zipPath, List<ExportItem> items) => Isolate
     });
 
 /// Eigene Termine als iCalendar-Datei (.ics), lesbar von Google, Thunderbird, Handy-Kalendern usw.
-String eventsToIcs(List<CalEvent> events, {DateTime? now}) {
+///
+/// Uhrzeiten stehen ohne Zeitzone darin, so wie die App sie führt („18:00, wo man gerade ist“): Mit UTC
+/// würde eine Serie bei der Zeitumstellung um eine Stunde wandern. Gleiche Termine ergeben immer den
+/// gleichen Text. [reminders]: Erinnerungen mitgeben.
+String eventsToIcs(List<CalEvent> events, {bool reminders = true}) {
   String two(int n) => n.toString().padLeft(2, '0');
   String date(DateTime d) => '${d.year.toString().padLeft(4, '0')}${two(d.month)}${two(d.day)}';
+  String time(DateTime d) => '${date(d)}T${two(d.hour)}${two(d.minute)}00';
   String utc(DateTime d) {
     final u = d.toUtc();
     return '${date(u)}T${two(u.hour)}${two(u.minute)}${two(u.second)}Z';
@@ -144,60 +149,47 @@ String eventsToIcs(List<CalEvent> events, {DateTime? now}) {
     'PRODID:-//Ideenablage//DE',
     'CALSCALE:GREGORIAN',
   ];
-  final stamp = utc(now ?? DateTime.now());
+  final series = {for (final ev in events) if (!ev.deleted && ev.repeat != null) ev.id: ev};
   for (final ev in events) {
     if (ev.deleted) continue;
+    final r = ev.repeat;
+    var start = ev.start;
+    if (r != null) {
+      // Gehört der Starttag nicht zur Serie (Start am Montag, „jeden Dienstag“), zählten ihn andere Programme mit.
+      final first = occurrences(start, r, start, DateTime(start.year, start.month, start.day + 7 * (r.interval + 1))).firstOrNull;
+      if (first == null) continue;
+      start = first;
+    }
+    // Einzeln geänderter Termin einer Serie: gleicher Kalender-Schlüssel wie die Serie.
+    final parent = series[ev.seriesId];
+    final day = parent == null ? null : parseDayKey(ev.seriesDate);
     lines
       ..add('BEGIN:VEVENT')
-      ..add('UID:${ev.id}@ideenablage')
-      ..add('DTSTAMP:$stamp');
+      ..add('UID:${day == null ? ev.id : parent!.id}@ideenablage')
+      ..add('DTSTAMP:${utc(ev.updatedAt)}');
     if (ev.allDay) {
-      final s = DateTime(ev.start.year, ev.start.month, ev.start.day);
       lines
-        ..add('DTSTART;VALUE=DATE:${date(s)}')
-        ..add('DTEND;VALUE=DATE:${date(DateTime(s.year, s.month, s.day + ev.dayCount))}');
+        ..add('DTSTART;VALUE=DATE:${date(start)}')
+        ..add('DTEND;VALUE=DATE:${date(DateTime(start.year, start.month, start.day + ev.dayCount))}');
     } else {
-      final d = ev.duration == Duration.zero ? const Duration(hours: 1) : ev.duration;
       lines
-        ..add('DTSTART:${utc(ev.start)}')
-        ..add('DTEND:${utc(ev.start.add(d))}');
+        ..add('DTSTART:${time(start)}')
+        ..add('DTEND:${time(start.add(ev.duration == Duration.zero ? const Duration(hours: 1) : ev.duration))}');
     }
-    if (ev.repeat case final r?) {
-      final parts = [
-        'FREQ=${r.freq.name.toUpperCase()}',
-        if (r.interval > 1) 'INTERVAL=${r.interval}',
-        if (r.freq == RepeatFreq.weekly)
-          'BYDAY=${(r.weekdays.isEmpty ? [ev.start.weekday] : r.weekdays).map((d) => const ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][d - 1]).join(',')}',
-        if (r.freq == RepeatFreq.monthly && r.monthMode == MonthMode.weekdayOfMonth)
-          'BYDAY=${ev.start.day + 7 > DateTime(ev.start.year, ev.start.month + 1, 0).day ? -1 : (ev.start.day - 1) ~/ 7 + 1}'
-              '${const ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'][ev.start.weekday - 1]}',
-        if (r.until != null) 'UNTIL=${date(r.until!)}${ev.allDay ? '' : 'T235959Z'}',
-        if (r.count != null) 'COUNT=${r.count}',
-      ];
-      lines.add('RRULE:${parts.join(';')}');
+    // Der Termin am Tag [d] der Serie [s].
+    String on(CalEvent s, DateTime d) =>
+        s.allDay ? ';VALUE=DATE:${date(d)}' : ':${time(DateTime(d.year, d.month, d.day, s.start.hour, s.start.minute))}';
+    if (r != null) {
+      lines.add('RRULE:${_rule(ev, r, date)}');
       for (final k in ev.exDates) {
-        final x = parseDayKey(k);
-        if (x == null) continue;
-        lines.add(ev.allDay
-            ? 'EXDATE;VALUE=DATE:${date(x)}'
-            : 'EXDATE:${utc(DateTime(x.year, x.month, x.day, ev.start.hour, ev.start.minute))}');
+        if (parseDayKey(k) case final x?) lines.add('EXDATE${on(ev, x)}');
       }
     }
-    if (ev.seriesId != null && ev.seriesDate != null) {
-      // Einzeln geänderter Termin einer Serie: gleicher Kalender-Schlüssel wie die Serie.
-      final x = parseDayKey(ev.seriesDate!);
-      final series = events.where((s) => s.id == ev.seriesId).firstOrNull;
-      if (x != null && series != null && !series.deleted) {
-        lines[lines.indexWhere((l) => l == 'UID:${ev.id}@ideenablage')] = 'UID:${ev.seriesId}@ideenablage';
-        lines.add(series.allDay
-            ? 'RECURRENCE-ID;VALUE=DATE:${date(x)}'
-            : 'RECURRENCE-ID:${utc(DateTime(x.year, x.month, x.day, series.start.hour, series.start.minute))}');
-      }
-    }
+    if (day != null) lines.add('RECURRENCE-ID${on(parent!, day)}');
     if (ev.location.trim().isNotEmpty) lines.add('LOCATION:${esc(ev.location.trim())}');
     lines.add('SUMMARY:${esc(ev.title)}');
     if (ev.note.trim().isNotEmpty) lines.add('DESCRIPTION:${esc(ev.note.trim())}');
-    if (ev.reminderMinutes != null) {
+    if (reminders && ev.reminderMinutes != null) {
       lines
         ..add('BEGIN:VALARM')
         ..add('ACTION:DISPLAY')
@@ -209,6 +201,27 @@ String eventsToIcs(List<CalEvent> events, {DateTime? now}) {
   }
   lines.add('END:VCALENDAR');
   return '${lines.map(_fold).join('\r\n')}\r\n';
+}
+
+/// Wiederholung [r] des Termins [ev] als RRULE.
+String _rule(CalEvent ev, Repeat r, String Function(DateTime) date) {
+  const days = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+  final s = ev.start;
+  // Den 31. (30., 29.) gibt es nicht in jedem Monat. Die App nimmt dann den letzten Tag, iCal ließe den Termin
+  // ausfallen. Deshalb: der letzte vorhandene Tag ab dem 28.
+  final lastOf = 'BYMONTHDAY=${[for (var d = 28; d <= s.day; d++) d].join(',')};BYSETPOS=-1';
+  return [
+    'FREQ=${r.freq.name.toUpperCase()}',
+    if (r.interval > 1) 'INTERVAL=${r.interval}',
+    if (r.freq == RepeatFreq.weekly) 'BYDAY=${(r.weekdays.isEmpty ? [s.weekday] : r.weekdays).map((d) => days[d - 1]).join(',')}',
+    if (r.freq == RepeatFreq.monthly && r.monthMode == MonthMode.weekdayOfMonth)
+      'BYDAY=${s.day + 7 > DateTime(s.year, s.month + 1, 0).day ? -1 : (s.day - 1) ~/ 7 + 1}${days[s.weekday - 1]}'
+    else if (r.freq == RepeatFreq.monthly && s.day > 28)
+      lastOf,
+    if (r.freq == RepeatFreq.yearly && s.month == 2 && s.day == 29) 'BYMONTH=2;$lastOf',
+    if (r.until != null) 'UNTIL=${date(r.until!)}${ev.allDay ? '' : 'T235959'}',
+    if (r.count != null) 'COUNT=${r.count}',
+  ].join(';');
 }
 
 /// Erinnerung relativ zum Beginn in Minuten (ganztägig erinnert die App um 9 Uhr, minus die eingestellte Zeit).

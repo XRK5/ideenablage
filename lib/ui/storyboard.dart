@@ -9,15 +9,19 @@ import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../desktop.dart';
 import '../linux_desktop.dart';
 import '../main.dart';
 import '../models.dart';
+import '../search.dart';
 import '../store.dart';
 import '../storyboard_model.dart';
 import 'board.dart';
 import 'data_actions.dart' show exportBoardFlow, importBoardFlow;
+import 'file_drop.dart';
 import 'menus.dart';
 import 'nav.dart';
+import 'pan_zoom.dart';
 import 'prompt_panel.dart';
 import 'shell.dart' show Section;
 import 'entry_page.dart';
@@ -1010,24 +1014,45 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Future<void> _addIdeas(Board b) async {
     final store = AppScope.of(context);
     final onBoard = b.cards.map((c) => c.entryId).whereType<String>().toSet();
-    final choice = await showDialog<Object>(
+    final picked = await showDialog<List<Entry>>(
       context: context,
       builder: (_) => _IdeaPicker(exclude: onBoard),
     );
-    if (choice == newIdeaChoice) {
+    if (picked == null || !mounted) return;
+    if (picked.isEmpty) {
       await _createIdeaAt(b, (_freeSpot(b, BoardCard.ideaSize) & BoardCard.ideaSize).center);
       return;
     }
-    if (choice is! Entry) return;
-    final picked = choice;
-    final at = _freeSpot(b, BoardCard.ideaSize);
-    final card = BoardCard(id: store.newId(), kind: CardKind.idea, entryId: picked.id, x: at.dx, y: at.dy);
+    // Mehrere liegen als Block nebeneinander auf einer freien Stelle, in der Reihenfolge der Liste.
+    const size = BoardCard.ideaSize, gap = boardGrid * 2;
+    final cols = math.min(picked.length, math.max(3, math.sqrt(picked.length * 1.4).ceil()));
+    final rows = (picked.length / cols).ceil();
+    final block = Size(cols * (size.width + gap) - gap, rows * (size.height + gap) - gap);
+    final at = _freeSpot(b, block);
     setState(() {
-      b.cards.add(card);
       _clearSelection();
-      sel.add(card.id);
+      for (final (i, e) in picked.indexed) {
+        final card = BoardCard(
+          id: store.newId(),
+          kind: CardKind.idea,
+          entryId: e.id,
+          x: at.dx + i % cols * (size.width + gap),
+          y: at.dy + i ~/ cols * (size.height + gap),
+        );
+        b.cards.add(card);
+        sel.add(card.id);
+      }
+      _reveal(at & block);
     });
     _touch(b);
+  }
+
+  /// Schiebt [r] ins Bild, falls es hinausragt, und zoomt dafür notfalls heraus.
+  void _reveal(Rect r) {
+    final seen = _toCanvas(Offset.zero) & (canvasSize / zoom);
+    if (seen.contains(r.topLeft) && seen.contains(r.bottomRight)) return;
+    zoom = math.min(zoom, math.min(canvasSize.width / (r.width + 80), canvasSize.height / (r.height + 80))).clamp(.25, 2.5).toDouble();
+    pan = canvasSize.center(Offset.zero) - r.center * zoom;
   }
 
   /// Kategorie für neue Ideen im Storyboard: die der zuletzt aufs Board gelegten Idee.
@@ -1042,11 +1067,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   /// Legt eine neue Idee direkt auf dem Board an (Mitte der Karte bei [at]) und öffnet das Bearbeiten.
-  Future<void> _createIdeaAt(Board b, Offset at) async {
+  Future<Entry> _createIdeaAt(Board b, Offset at) async {
     final store = AppScope.of(context);
     final e = await store.createEntry(await _newIdeaCategory(b, store));
     store.bornOnBoard(b, e);
-    if (!mounted) return;
+    if (!mounted) return e;
     final card = BoardCard(
       id: store.newId(),
       kind: CardKind.idea,
@@ -1062,7 +1087,34 @@ class _StoryboardPageState extends State<StoryboardPage> {
       focusTitleOf = card.id;
     });
     _touch(b);
+    return e;
   }
+
+  // ---- Dateien aus anderen Programmen ----
+
+  /// Idee der Karte, auf die [at] zeigt; ohne [at] die der einzigen markierten Karte.
+  Entry? _ideaFor(Board b, Offset? at) {
+    final c = at == null
+        ? (sel.length == 1 ? b.card(sel.first) : null)
+        : b.cards.reversed.where((c) => !b.isHidden(c) && c.rect.contains(at)).firstOrNull;
+    final e = c?.entryId == null ? null : AppScope.of(context).entry(c!.entryId!);
+    return e == null || e.deleted ? null : e;
+  }
+
+  /// Stelle auf dem Board unter einer Stelle im Fenster.
+  Offset _boardAt(Offset global) => _toCanvas((focus.context!.findRenderObject()! as RenderBox).globalToLocal(global));
+
+  /// Auf eine Idee gezogen kommen die Dateien zu ihr, sonst entsteht an der Stelle eine neue.
+  Future<void> _takeFiles(Board b, Incoming x, Offset? at) async {
+    final e =
+        _ideaFor(b, at) ?? await _createIdeaAt(b, at ?? (_freeSpot(b, BoardCard.ideaSize) & BoardCard.ideaSize).center);
+    if (mounted) await addIncoming(context, e, x);
+  }
+
+  String _filesHint(Board b, Offset at) => switch (_ideaFor(b, at)) {
+    final e? => tr('Zu „{0}“ hinzufügen', {'0': e.title.isEmpty ? tr('Ohne Titel') : e.title}),
+    _ => tr('Neue Idee anlegen'),
+  };
 
   Future<void> _addNote(Board b) async {
     final store = AppScope.of(context);
@@ -1299,6 +1351,12 @@ class _StoryboardPageState extends State<StoryboardPage> {
     final clip = _clipOf(b);
     if (clip == null) return;
     _clipboard = clip;
+    // Die Titel verdrängen, was dort lag. So erkennt Einfügen, was zuletzt kopiert wurde.
+    if (Desktop.takesFiles) {
+      final store = AppScope.of(context);
+      final titles = [for (final c in b.cards) if (sel.contains(c.id)) cardLabel(store, b, c)];
+      unawaited(Clipboard.setData(ClipboardData(text: titles.join('\n'))));
+    }
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(countLabel(clip.cards.length, tr('1 Karte kopiert.'), tr('{n} Karten kopiert.'))),
       duration: const Duration(seconds: 2),
@@ -1306,8 +1364,13 @@ class _StoryboardPageState extends State<StoryboardPage> {
   }
 
   Future<void> _paste(Board b, {Offset? near}) async {
-    final clip = _clipboard;
-    if (clip != null) await _insertClip(b, clip, near: near);
+    final files = await Incoming.clipboard();
+    if (!mounted) return;
+    if (files != null) {
+      if (files.usable(context)) await _takeFiles(b, files, near);
+    } else if (_clipboard case final clip?) {
+      await _insertClip(b, clip, near: near);
+    }
   }
 
   /// Duplizieren: Kopie neben den markierten Karten (Zwischenablage bleibt, wie sie ist).
@@ -1576,7 +1639,11 @@ class _StoryboardPageState extends State<StoryboardPage> {
     if (sheetOpen && !_sheetWasOpen) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _revealAboveSheet(b) : null);
     _sheetWasOpen = sheetOpen;
     final content = view == _View.board
-        ? _canvas(b, store, p, wide)
+        ? FileTarget(
+            onFiles: (x, at) => _takeFiles(b, x, at == null ? null : _boardAt(at)),
+            hint: (at) => _filesHint(b, _boardAt(at)),
+            child: _canvas(b, store, p, wide),
+          )
         : _TimelineView(
             board: b,
             selected: sel,
@@ -1613,7 +1680,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
                             color: p.card,
                             border: Border(left: BorderSide(color: p.line)),
                           ),
-                          child: panel,
+                          child: _PanelClose(onClose: _closePanel, child: panel),
                         ),
                     ],
                   )
@@ -1646,141 +1713,116 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Widget _toolbar(Board b, AppStore store, Palette p, bool wide) {
     if (!wide) return _phoneBar(b, store, p);
     final isBoard = view == _View.board;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 24 : 12, 14, wide ? 24 : 12, 12),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          _BoardMenu(
-            board: b,
-            onBoard: _switchBoard,
-            onPrompt: () => setState(() {
-              promptOpen = true;
-              _clearSelection();
-            }),
-          ),
-          SaveSwitch(
-            on: _saveMode ?? false,
-            dirty: store.isBoardDirty(b.id),
-            compact: !wide,
-            onChanged: (v) => _setSaveMode(b, v),
-          ),
-          _viewSwitch(wide),
-          if (isBoard) ...[
-            IconButton(
-              tooltip: tr('Rückgängig (Strg+Z)'),
-              onPressed: _undo.isEmpty ? null : () => _undoStep(b),
-              icon: const Icon(Icons.undo),
-            ),
-            IconButton(
-              tooltip: tr('Wiederholen (Strg+Y)'),
-              onPressed: _redo.isEmpty ? null : () => _redoStep(b),
-              icon: const Icon(Icons.redo),
-            ),
-          ],
-          if (isBoard && wide) ...[
-            Tooltip(
-              message: tr('Idee hinzufügen (I)'),
-              child: OutlinedButton.icon(onPressed: () => _addIdeas(b), icon: const Icon(Icons.add, size: 18), label: Text(tr('Idee'))),
-            ),
-            Tooltip(
-              message: tr('Notiz hinzufügen (N)'),
-              child: OutlinedButton.icon(
-                onPressed: () => _addNote(b),
-                icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
-                label: Text(tr('Notiz')),
-              ),
-            ),
-            Tooltip(
-              message: tr('Karten oder Abschnitte verbinden (V)'),
-              child: connect
-                ? FilledButton.icon(
-                    onPressed: () => setState(() {
-                      connect = false;
-                      from = null;
-                    }),
-                    icon: const Icon(Icons.check, size: 18),
-                    label: Text(tr('Verbinden beenden')),
-                  )
-                : OutlinedButton.icon(
-                    onPressed: () => setState(() {
-                      connect = true;
+    Widget tool(String tip, IconData icon, String label, VoidCallback onTap) => Tooltip(
+      message: tip,
+      child: OutlinedButton.icon(onPressed: onTap, icon: Icon(icon, size: 18), label: Text(label)),
+    );
+    void toggle() => setState(() {
+      connect = !connect;
+      from = null;
+      if (connect) _clearSelection();
+    });
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Schmales Fenster: kurze Fassung, damit eine Zeile reicht und das Board den Platz bekommt.
+        final roomy = box.maxWidth >= 1640;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 12),
+          child: IconButtonTheme(
+            data: const IconButtonThemeData(style: ButtonStyle(visualDensity: VisualDensity.compact)),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: roomy ? 300 : 240),
+                  child: _BoardMenu(
+                    board: b,
+                    onBoard: _switchBoard,
+                    onPrompt: () => setState(() {
+                      promptOpen = true;
                       _clearSelection();
                     }),
-                    icon: const Icon(Icons.timeline, size: 18),
-                    label: Text(tr('Verbinden')),
-                  ),
-            ),
-            Tooltip(
-              message: tr('Markierte Karten umranden (U)'),
-              child: OutlinedButton.icon(
-                onPressed: sel.length >= 2 ? () => _makeGroup(b) : null,
-                icon: const Icon(Icons.crop_free, size: 18),
-                label: Text(tr('Umranden')),
-              ),
-            ),
-            Tooltip(
-              message: tr('Leeren Abschnitt anlegen (A)'),
-              child: OutlinedButton.icon(
-                onPressed: () => _addGroup(b),
-                icon: const Icon(Icons.add_box_outlined, size: 18),
-                label: Text(tr('Abschnitt')),
-              ),
-            ),
-            Tooltip(
-              message: tr('Markierte Karten oder Abschnitt angleichen (R)'),
-              child: OutlinedButton.icon(
-                onPressed: sel.length >= 2 || selGroup != null ? () => _arrange(b) : null,
-                icon: const Icon(Icons.grid_view, size: 18),
-                label: Text(tr('Angleichen')),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _addBranch(b),
-              icon: const Icon(Icons.call_split, size: 18),
-              label: Text(tr('Abzweig')),
-            ),
-            OutlinedButton.icon(
-              onPressed: store.boards.length > 1 ? () => _addReturn(b) : null,
-              icon: const Icon(Icons.u_turn_left, size: 18),
-              label: Text(tr('Rückkehr')),
-            ),
-            IconButton(
-              tooltip: multi ? tr('Mehrfachauswahl aus') : tr('Mehrere Karten auswählen (am PC auch mit Umschalt)'),
-              isSelected: multi,
-              onPressed: () => setState(() => multi = !multi),
-              icon: const Icon(Icons.library_add_check_outlined),
-              selectedIcon: Icon(Icons.library_add_check, color: p.accent),
-            ),
-            _Swatches(selected: color, onPick: (c) => setState(() => color = c), size: 24),
-            const SizedBox(width: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(tooltip: tr('Verkleinern (−)'), onPressed: () => _zoomBy(1 / 1.2), icon: const Icon(Icons.remove)),
-                SizedBox(
-                  width: 48,
-                  child: ValueListenableBuilder(
-                    valueListenable: _tick,
-                    builder: (_, _, _) => Text(
-                      '${(zoom * 100).round()} %',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: p.muted),
-                    ),
                   ),
                 ),
-                IconButton(tooltip: tr('Vergrößern (+)'), onPressed: () => _zoomBy(1.2), icon: const Icon(Icons.add)),
-                IconButton(tooltip: tr('Alles zeigen (F)'), onPressed: () => _fit(b), icon: const Icon(Icons.fit_screen_outlined)),
+                SaveSwitch(
+                  on: _saveMode ?? false,
+                  dirty: store.isBoardDirty(b.id),
+                  compact: !roomy,
+                  onChanged: (v) => _setSaveMode(b, v),
+                ),
+                _viewSwitch(roomy),
+                if (isBoard) ...[
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(
+                      tooltip: tr('Rückgängig (Strg+Z)'),
+                      onPressed: _undo.isEmpty ? null : () => _undoStep(b),
+                      icon: const Icon(Icons.undo),
+                    ),
+                    IconButton(
+                      tooltip: tr('Wiederholen (Strg+Y)'),
+                      onPressed: _redo.isEmpty ? null : () => _redoStep(b),
+                      icon: const Icon(Icons.redo),
+                    ),
+                  ]),
+                  tool(tr('Idee hinzufügen (I)'), Icons.add, tr('Idee'), () => _addIdeas(b)),
+                  tool(tr('Notiz hinzufügen (N)'), Icons.sticky_note_2_outlined, tr('Notiz'), () => _addNote(b)),
+                  Tooltip(
+                    message: connect ? tr('Verbinden beenden') : tr('Karten oder Abschnitte verbinden (V)'),
+                    child: connect
+                        ? (roomy
+                            ? FilledButton.icon(onPressed: toggle, icon: const Icon(Icons.check, size: 18), label: Text(tr('Fertig')))
+                            : FilledButton(onPressed: toggle, child: const Icon(Icons.check, size: 18)))
+                        : (roomy
+                            ? OutlinedButton.icon(onPressed: toggle, icon: const Icon(Icons.timeline, size: 18), label: Text(tr('Verbinden')))
+                            : OutlinedButton(onPressed: toggle, child: const Icon(Icons.timeline, size: 18))),
+                  ),
+                  _colorMenu(p),
+                  ZoomButtons(
+                    onZoom: _zoomBy,
+                    onFit: () => _fit(b),
+                    label: roomy ? ValueListenableBuilder(valueListenable: _tick, builder: (context, _, _) => ZoomButtons.percent(context, zoom)) : null,
+                  ),
+                ],
+                if (roomy && widget.onSection != null) WorldViewButtons(onSection: widget.onSection!),
+                _moreMenu(b, store, wide: true, views: !roomy),
               ],
             ),
-          ],
-          if (widget.onSection != null) WorldViewButtons(onSection: widget.onSection!),
-        ],
-      ),
+          ),
+        );
+      },
     );
   }
+
+  /// Farbe für neue Linien und Abschnitte: ein Punkt, der die Palette aufklappt.
+  Widget _colorMenu(Palette p) => PopupMenuButton<void>(
+    tooltip: tr('Farbe für neue Linien und Abschnitte'),
+    icon: _colorDot(p),
+    itemBuilder: (menu) => [
+      PopupMenuItem(
+        enabled: false,
+        child: _Swatches(
+          selected: color,
+          onPick: (c) {
+            setState(() => color = c);
+            Navigator.pop(menu);
+          },
+          size: 28,
+        ),
+      ),
+    ],
+  );
+
+  Widget _colorDot(Palette p) => Container(
+    width: 22,
+    height: 22,
+    decoration: BoxDecoration(
+      color: p.category(color),
+      shape: BoxShape.circle,
+      border: Border.all(color: p.line, width: 2),
+    ),
+  );
 
   Widget _viewSwitch(bool wide) => SegmentedButton<_View>(
     showSelectedIcon: false,
@@ -1846,49 +1888,76 @@ class _StoryboardPageState extends State<StoryboardPage> {
         SaveSwitch(on: _saveMode ?? false, dirty: store.isBoardDirty(b.id), compact: true, onChanged: (v) => _setSaveMode(b, v)),
         const SizedBox(width: 4),
         _viewSwitch(false),
-        _phoneMenu(b, store),
+        _moreMenu(b, store, wide: false),
       ],
     ),
   );
 
-  Widget _phoneMenu(Board b, AppStore store) {
+  /// „Mehr“: was man seltener braucht. [views]: auch Beziehungsnetz, Welt-Zeitleiste und Landkarten.
+  Widget _moreMenu(Board b, AppStore store, {required bool wide, bool views = true}) {
     final isBoard = view == _View.board;
-    PopupMenuItem<String> item(String v, IconData i, String t, {bool enabled = true}) => PopupMenuItem(
+    PopupMenuItem<String> item(String v, IconData i, String t, {bool enabled = true, String? key}) => PopupMenuItem(
       value: v,
       enabled: enabled,
-      child: ListTile(leading: Icon(i), title: Text(t), contentPadding: EdgeInsets.zero, dense: true),
+      child: ListTile(
+        enabled: enabled,
+        leading: Icon(i),
+        title: Text(t),
+        trailing: wide && key != null ? Text(key) : null,
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+      ),
     );
+    final groups = [
+      [
+        if (isBoard) ...[
+          item('section', Icons.add_box_outlined, tr('Abschnitt'), key: 'A'),
+          if (wide) ...[
+            item('frame', Icons.crop_free, tr('Umranden'), enabled: sel.length >= 2, key: 'U'),
+            item('arrange', Icons.grid_view, tr('Angleichen'), enabled: sel.length >= 2 || selGroup != null, key: 'R'),
+          ],
+          item('branch', Icons.call_split, tr('Abzweig')),
+          item('back', Icons.u_turn_left, tr('Rückkehr-Punkt'), enabled: store.boards.length > 1),
+          if (wide)
+            item('multi', multi ? Icons.check_box_outlined : Icons.check_box_outline_blank, tr('Mehrere Karten auswählen'), key: tr('Umschalt'))
+          else
+            item('fit', Icons.fit_screen_outlined, tr('Alles zeigen')),
+        ],
+      ],
+      [
+        if (views && widget.onSection != null) ...[
+          item('relations', Icons.hub_outlined, tr('Beziehungsnetz')),
+          item('timeline', Icons.timeline_outlined, tr('Welt-Zeitleiste')),
+          item('maps', Icons.map_outlined, tr('Landkarten')),
+        ],
+      ],
+      [
+        if (widget.onFullscreen != null)
+          item('full', _fullscreen ? Icons.close_fullscreen : Icons.open_in_full, _fullscreen ? tr('Vollbild beenden') : tr('Vollbild')),
+        if (!wide && widget.onSection != null) item('settings', Icons.settings_outlined, tr('Einstellungen')),
+      ],
+    ].where((g) => g.isNotEmpty).toList();
+    if (groups.isEmpty) return const SizedBox.shrink();
     return PopupMenuButton<String>(
       tooltip: tr('Mehr'),
       icon: const Icon(Icons.more_vert),
       onSelected: (v) => switch (v) {
         'section' => _addGroup(b),
+        'frame' => _makeGroup(b),
+        'arrange' => _arrange(b),
         'branch' => _addBranch(b),
         'back' => _addReturn(b),
+        'multi' => setState(() => multi = !multi),
         'fit' => _fit(b),
         'relations' => widget.onSection?.call(Section.relations),
         'timeline' => widget.onSection?.call(Section.timeline),
         'maps' => widget.onSection?.call(Section.maps),
         'full' => _setFullscreen(!_fullscreen),
+        'settings' => widget.onSection?.call(Section.settings),
         _ => null,
       },
       itemBuilder: (_) => [
-        if (isBoard) ...[
-          item('section', Icons.add_box_outlined, tr('Abschnitt')),
-          item('branch', Icons.call_split, tr('Abzweig')),
-          item('back', Icons.u_turn_left, tr('Rückkehr-Punkt'), enabled: store.boards.length > 1),
-          item('fit', Icons.fit_screen_outlined, tr('Alles zeigen')),
-        ],
-        if (widget.onSection != null) ...[
-          if (isBoard) const PopupMenuDivider(),
-          item('relations', Icons.hub_outlined, tr('Beziehungsnetz')),
-          item('timeline', Icons.timeline_outlined, tr('Welt-Zeitleiste')),
-          item('maps', Icons.map_outlined, tr('Landkarten')),
-        ],
-        if (widget.onFullscreen != null) ...[
-          const PopupMenuDivider(),
-          item('full', _fullscreen ? Icons.close_fullscreen : Icons.open_in_full, _fullscreen ? tr('Vollbild beenden') : tr('Vollbild')),
-        ],
+        for (final (i, g) in groups.indexed) ...[if (i > 0) const PopupMenuDivider(), ...g],
       ],
     );
   }
@@ -1966,15 +2035,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
             onPressed: _pickColor,
             constraints: const BoxConstraints(minWidth: 38, minHeight: 40),
             padding: EdgeInsets.zero,
-            icon: Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: p.category(color),
-                shape: BoxShape.circle,
-                border: Border.all(color: p.line, width: 2),
-              ),
-            ),
+            icon: _colorDot(p),
           ),
           _floatSep(p),
           _floatBtn(p, Icons.undo, tr('Rückgängig'), _undo.isEmpty ? null : () => _undoStep(b)),
@@ -2014,6 +2075,16 @@ class _StoryboardPageState extends State<StoryboardPage> {
     );
   }
 
+  void _closePanel() {
+    setState(() {
+      panelOpen = false;
+      promptOpen = false;
+      // Für mehrere markierte Karten geht das Feld von selbst auf.
+      if (sel.length > 1) _clearSelection();
+    });
+    focus.requestFocus();
+  }
+
   /// Bearbeiten-Blatt am Handy: von unten, am Griff hoch- und runterziehbar.
   Widget _phoneSheet(Palette p, Widget panel, double height) => Material(
     color: p.card,
@@ -2046,10 +2117,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
                     child: IconButton(
                       visualDensity: VisualDensity.compact,
                       tooltip: tr('Schließen'),
-                      onPressed: () => setState(() {
-                        panelOpen = false;
-                        promptOpen = false;
-                      }),
+                      onPressed: _closePanel,
                       icon: const Icon(Icons.close, size: 20),
                     ),
                   ),
@@ -2119,6 +2187,7 @@ class _StoryboardPageState extends State<StoryboardPage> {
   Widget _canvas(Board b, AppStore store, Palette p, bool wide) {
     return Focus(
       focusNode: focus,
+      autofocus: true,
       onKeyEvent: (n, e) => _key(n, e, b),
       child: LayoutBuilder(
         builder: (context, box) {
@@ -2133,6 +2202,8 @@ class _StoryboardPageState extends State<StoryboardPage> {
             } else if (v != null) {
               pan = v.pan;
               zoom = v.zoom;
+              // Die Zoomstufe in der Leiste ist da schon aufgebaut.
+              WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _redraw() : null);
             } else {
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (mounted) _fit(b);
@@ -3502,20 +3573,53 @@ class _CardPreview extends StatelessWidget {
   }
 }
 
+/// X oben rechts im Seitenfeld am PC (am Handy hat das Blatt sein eigenes).
+class _PanelClose extends InheritedWidget {
+  const _PanelClose({required this.onClose, required super.child});
+  final VoidCallback onClose;
+
+  @override
+  bool updateShouldNotify(_PanelClose old) => false;
+}
+
+/// Seitenfeld: das erste Kind ist die Überschrift.
 class _PanelFrame extends StatelessWidget {
   const _PanelFrame({required this.children});
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: const EdgeInsets.all(20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, w) in children.indexed) ...[if (i > 0) const SizedBox(height: 12), w],
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final close = context.dependOnInheritedWidgetOfExactType<_PanelClose>()?.onClose;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, close == null ? 20 : 12, 20, 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, w) in children.indexed)
+            if (i > 0) ...[
+              const SizedBox(height: 12),
+              w,
+            ] else if (close == null)
+              w
+            else
+              Row(children: [
+                Expanded(child: w),
+                const SizedBox(width: 4),
+                // Bündig mit den Feldern darunter.
+                Transform.translate(
+                  offset: const Offset(10, 0),
+                  child: IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: tr('Schließen'),
+                    onPressed: close,
+                    icon: const Icon(Icons.close, size: 20),
+                  ),
+                ),
+              ]),
+        ],
+      ),
+    );
+  }
 }
 
 /// Schalter „Speichern“: schaltet sich bei der ersten Änderung ein. Ausgeschaltet werden die
@@ -3777,7 +3881,7 @@ class _CardPanelState extends State<_CardPanel> {
     final type = store.typeOf(e);
     ideaText.color = p.accentText;
     Widget section(String s) => Text(s, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted));
-    return _PanelFrame(
+    final panel = _PanelFrame(
       children: [
         Row(
           children: [
@@ -3884,6 +3988,13 @@ class _CardPanelState extends State<_CardPanel> {
           ],
         ),
       ],
+    );
+    return FileTarget(
+      onFiles: (x, _) => addIncoming(context, e, x),
+      hint: (_) => tr('Zu dieser Idee hinzufügen'),
+      paste: true,
+      pasteInFields: true,
+      child: panel,
     );
   }
 }
@@ -4103,10 +4214,8 @@ class _Swatches extends StatelessWidget {
   }
 }
 
-// ---- Idee aufs Board legen ----
-/// Rückgabe des Idee-Dialogs: „Neue Idee erstellen“ statt einer bestehenden.
-const newIdeaChoice = 'neu';
-
+// ---- Ideen aufs Board legen ----
+/// Gibt die gewählten Ideen zurück; leere Liste = „Neue Idee erstellen“, null = abgebrochen.
 class _IdeaPicker extends StatefulWidget {
   const _IdeaPicker({required this.exclude});
   final Set<String> exclude;
@@ -4117,60 +4226,110 @@ class _IdeaPicker extends StatefulWidget {
 
 class _IdeaPickerState extends State<_IdeaPicker> {
   String q = '';
+  final picked = <String>{};
 
   @override
   Widget build(BuildContext context) {
     final store = AppScope.of(context);
     final p = Palette.of(context);
-    final list = store.worldEntries()
-        .where((e) => !widget.exclude.contains(e.id))
-        .where((e) => q.isEmpty || '${e.title} ${e.text} ${e.tags.join(' ')}'.toLowerCase().contains(q.toLowerCase()))
-        .toList();
+    final free = store.worldEntries().where((e) => !widget.exclude.contains(e.id)).toList();
+    // Nach Kategorien, damit sich auch eine ganze auf einmal nehmen lässt.
+    final byCategory = <String, List<Entry>>{for (final c in store.categories) c.id: []};
+    for (final e in free) {
+      (byCategory[e.categoryId] ??= []).add(e);
+    }
+    final groups = {
+      for (final MapEntry(:key, :value) in byCategory.entries) key: value.where((e) => matchesQuery(store.searchText(e), q)).toList(),
+    }..removeWhere((_, list) => list.isEmpty);
+    final rows = <(String, Entry?)>[
+      for (final MapEntry(:key, :value) in groups.entries) ...[(key, null), for (final e in value) (key, e)],
+    ];
+    void toggle(Iterable<Entry> list, bool on) =>
+        setState(() => on ? picked.addAll(list.map((e) => e.id)) : picked.removeAll(list.map((e) => e.id).toList()));
+
+    Widget row(BuildContext context, int i) {
+      final (id, e) = rows[i];
+      if (e == null) {
+        final c = store.category(id);
+        final list = groups[id]!;
+        final n = list.where((e) => picked.contains(e.id)).length;
+        return ListTile(
+          key: ValueKey(id),
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          contentPadding: const EdgeInsets.only(left: 12, right: 8),
+          minLeadingWidth: 12,
+          leading: Icon(Icons.circle, size: 12, color: c == null ? p.muted : p.category(c.color)),
+          title: Text(c?.name ?? tr('Ohne Kategorie'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
+          trailing: Checkbox(
+            tristate: true,
+            value: n == 0 ? false : (n == list.length ? true : null),
+            onChanged: (_) => toggle(list, n < list.length),
+          ),
+          onTap: () => toggle(list, n < list.length),
+        );
+      }
+      final on = picked.contains(e.id);
+      return ListTile(
+        key: ValueKey(e.id),
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        contentPadding: const EdgeInsets.only(left: 40, right: 8),
+        title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title, style: const TextStyle(fontSize: 15)),
+        subtitle: e.tags.isEmpty ? null : Text(e.tags.map((t) => '#$t').join(' ')),
+        trailing: Checkbox(value: on, onChanged: (v) => toggle([e], v ?? false)),
+        // Eine einzelne geht mit einem Tipp; sobald etwas angehakt ist, hakt auch ein Tipp auf die Zeile an.
+        onTap: () => picked.isEmpty ? Navigator.pop(context, [e]) : toggle([e], !on),
+      );
+    }
+
     return AlertDialog(
-      title: Text(tr('Idee aufs Board legen')),
+      title: Text(tr('Ideen aufs Board legen')),
       content: SizedBox(
         width: 440,
-        height: 460,
+        height: 520,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             FilledButton.tonalIcon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48), alignment: Alignment.centerLeft),
-              onPressed: () => Navigator.pop(context, newIdeaChoice),
+              onPressed: () => Navigator.pop(context, const <Entry>[]),
               icon: const Icon(Icons.add),
               label: Text(tr('Neue Idee erstellen')),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 14, 4, 6),
-              child: Text(tr('Oder eine bestehende Idee auf das Board legen:'),
+              child: Text(tr('Oder bestehende antippen, mehrere anhaken:'),
                   style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: p.muted)),
             ),
             TextField(
               decoration: InputDecoration(prefixIcon: Icon(Icons.search), hintText: tr('Ideen durchsuchen …')),
-              onChanged: (v) => setState(() => q = v.trim()),
+              onChanged: (v) => setState(() => q = v),
             ),
             const SizedBox(height: 8),
             Expanded(
-              child: list.isEmpty
+              child: rows.isEmpty
                   ? Center(
                       child: Text(tr('Keine passende Idee, die noch nicht auf dem Board liegt.'), style: TextStyle(color: p.muted)),
                     )
-                  : ListView(
-                      children: [
-                        for (final e in list)
-                          ListTile(
-                            leading: Icon(Icons.circle, size: 12, color: p.category(store.category(e.categoryId)?.color ?? 0xFF4F46E5)),
-                            title: Text(e.title.isEmpty ? tr('Ohne Titel') : e.title),
-                            subtitle: e.tags.isEmpty ? null : Text(e.tags.map((t) => '#$t').join(' ')),
-                            onTap: () => Navigator.pop(context, e),
-                          ),
-                      ],
-                    ),
+                  : ListView.builder(itemCount: rows.length, itemBuilder: row),
             ),
           ],
         ),
       ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen')))],
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: Text(tr('Abbrechen'))),
+        if (picked.isNotEmpty)
+          FilledButton(
+            // In der Reihenfolge der Liste, auch was die Suche gerade ausblendet.
+            onPressed: () => Navigator.pop(context, [
+              for (final list in byCategory.values)
+                for (final e in list)
+                  if (picked.contains(e.id)) e,
+            ]),
+            child: Text(countLabel(picked.length, tr('1 Idee aufs Board'), tr('{n} Ideen aufs Board'))),
+          ),
+      ],
     );
   }
 }
