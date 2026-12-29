@@ -60,7 +60,7 @@ void main() {
   test('Prüfung ohne Verbindung bleibt still', () async {
     final client = MockClient((_) async => http.Response('nope', 500));
     expect(await Updater.check(client: client), isNull);
-    expect(() => Updater.check(client: client, quiet: false), throwsA(isA<HttpException>()));
+    expect(() => Updater.check(client: client, quiet: false), throwsA(isA<UpdateException>()));
   });
 
   group('Download', () {
