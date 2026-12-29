@@ -138,6 +138,9 @@ class MapStageState extends State<MapStage> with PanZoom {
 
   // ---- Ausschnitt ----
 
+  /// Angefangene Linie oder angefangenes Reich fertigstellen.
+  void finish() => tool.enter();
+
   void fit() => setState(() => fitRect((Offset.zero & ed.size).inflate(ed.size.longestSide * .012)));
 
   /// [r] (Karten-Einheiten) in den oberen, freien Teil holen (Handy, Blatt ist offen).
@@ -333,6 +336,7 @@ class MapStageState extends State<MapStage> with PanZoom {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    PinInfo.font = Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
     if (ed.size.isEmpty) return const Center(child: CircularProgressIndicator());
     return LayoutBuilder(
       builder: (context, box) {

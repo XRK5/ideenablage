@@ -7,6 +7,7 @@ import '../i18n.dart';
 import '../map_geometry.dart';
 import '../worldbuilding.dart';
 import 'map_editor.dart';
+import 'map_pins.dart';
 import 'map_scene.dart';
 import 'map_text.dart';
 
@@ -113,6 +114,15 @@ abstract class ToolHandler {
 
   // ---- Zeichenhilfen ----
 
+  /// Größe der Griffe: kleiner, wenn die Punkte auf dem Bildschirm eng beieinander liegen.
+  static double fit(List<Offset> ps, MapView v, double r) {
+    var near = double.infinity;
+    for (var i = 1; i < ps.length; i++) {
+      near = math.min(near, (ps[i] - ps[i - 1]).distance);
+    }
+    return (near * v.zoom * .3).clamp(3.5, r);
+  }
+
   static void handle(Canvas c, Offset at, Color accent, {double r = 5, bool full = false}) {
     c.drawCircle(at, r + 1.2, Paint()..color = accent);
     c.drawCircle(at, r - 1.2, Paint()..color = full ? accent : Colors.white);
@@ -136,7 +146,7 @@ abstract class ToolHandler {
   static void chip(Canvas c, Offset at, String label) {
     if (label.isEmpty) return;
     final t = TextPainter(
-      text: TextSpan(text: label, style: const TextStyle(fontSize: 12, height: 1.33, color: Colors.white)),
+      text: TextSpan(text: label, style: TextStyle(fontFamily: PinInfo.font.fontFamily, fontFamilyFallback: PinInfo.font.fontFamilyFallback, fontSize: 12, height: 1.33, color: Colors.white)),
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout(maxWidth: 220);
@@ -513,11 +523,11 @@ class SelectTool extends ToolHandler {
       final path = Path()..addPolygon([for (final p in curve) v.toScreen(p)], x is MapRealm);
       c.drawPath(path, ToolHandler.line(accent, 2));
       for (final m in _between(x!, v)) {
-        if (m.isFinite) ToolHandler.handle(c, v.toScreen(m), accent.withValues(alpha: .55), r: r * .6);
+        if (m.isFinite) ToolHandler.handle(c, v.toScreen(m), accent.withValues(alpha: .55), r: ToolHandler.fit(_pointsOf(x), v, r) * .6);
       }
-      final ps = _pointsOf(x);
+      final ps = _pointsOf(x), near = ToolHandler.fit(ps, v, r);
       for (var i = 0; i < ps.length; i++) {
-        ToolHandler.handle(c, v.toScreen(ps[i]), accent, r: r, full: i == point);
+        ToolHandler.handle(c, v.toScreen(ps[i]), accent, r: near, full: i == point);
       }
     } else if (x is MapText) {
       final a = ed.scene.textArt(x);

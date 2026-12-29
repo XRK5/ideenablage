@@ -1248,13 +1248,23 @@ class AppStore extends ChangeNotifier {
     return out;
   }
 
-  /// Neue Karte in der gewählten Welt; das Bild wird in den Datenordner kopiert.
-  Future<WorldMap> createMap(String name, PlatformFile? image) async {
+  /// Neue Karte in der gewählten Welt; das Bild wird in den Datenordner kopiert. [setup] richtet sie vor
+  /// dem ersten Speichern ein (Kartenart, Stil).
+  Future<WorldMap> createMap(String name, PlatformFile? image, {void Function(WorldMap m)? setup}) async {
     final order = allMaps.isEmpty ? 0 : allMaps.map((m) => m.order).reduce(max) + 1;
     final m = WorldMap(id: _uuid.v4(), name: name.trim().isEmpty ? tr('Neue Karte') : name.trim(), worldId: currentWorldId, order: order);
+    setup?.call(m);
     if (image != null) await setMapImage(m, image);
     await saveMap(m);
     return m;
+  }
+
+  /// Bild unter der Karte wegnehmen: danach ist sie nur noch gezeichnet.
+  Future<void> clearMapImage(WorldMap m) async {
+    final old = mapImagePath(m);
+    m.image = null;
+    await saveMap(m);
+    if (old != null && await File(old).exists()) await File(old).delete();
   }
 
   Future<void> setMapImage(WorldMap m, PlatformFile image) async {
@@ -1303,8 +1313,9 @@ class AppStore extends ChangeNotifier {
     await saveMap(m);
   }
 
-  /// Karten, auf denen ein Pin zu [e] liegt (Rückverweis „liegt auf Karte …“).
-  List<WorldMap> mapsOfEntry(Entry e) => allMaps.where((m) => m.pins.any((x) => x.entryId == e.id)).toList();
+  /// Karten mit einem Pin oder Reich zu [e] (Rückverweis „liegt auf Karte …“).
+  List<WorldMap> mapsOfEntry(Entry e) =>
+      allMaps.where((m) => m.pins.any((x) => x.entryId == e.id) || m.realms.any((x) => x.entryId == e.id)).toList();
 
   // ---- Einträge ----
   List<Entry> get entries =>

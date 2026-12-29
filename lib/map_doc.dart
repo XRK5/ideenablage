@@ -833,6 +833,7 @@ class MapContent {
       _terrain = m.terrain,
       _legend = m.legend,
       _layers = m.layers,
+      _gridCols = m.gridCols,
       _pins = List.of(m.pins),
       _stamps = List.of(m.stamps),
       _lines = List.of(m.lines),
@@ -842,7 +843,7 @@ class MapContent {
   final MapKind _kind;
   final MapStyle? _style;
   final double _aspect, _rough;
-  final int _seed;
+  final int _seed, _gridCols;
   final bool _shoreLines;
   final LandMask? _land;
   final TerrainGrid? _terrain;
@@ -865,6 +866,7 @@ class MapContent {
     ..terrain = _terrain
     ..legend = _legend
     ..layers = _layers
+    ..gridCols = _gridCols
     ..pins = List.of(_pins)
     ..stamps = List.of(_stamps)
     ..lines = List.of(_lines)

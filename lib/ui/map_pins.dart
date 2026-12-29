@@ -172,9 +172,12 @@ class PinInfo {
     });
   }
 
+  /// Schriftart der App, von der Kartenfläche gesetzt (auf der Leinwand gibt es kein Theme).
+  static TextStyle font = const TextStyle();
+
   static void _text(String s, double size, FontWeight weight, Color color, void Function(TextPainter t) use, {double maxWidth = 200}) {
     final t = TextPainter(
-      text: TextSpan(text: s, style: TextStyle(fontSize: size, fontWeight: weight, color: color)),
+      text: TextSpan(text: s, style: TextStyle(fontFamily: font.fontFamily, fontFamilyFallback: font.fontFamilyFallback, fontSize: size, fontWeight: weight, color: color)),
       textDirection: TextDirection.ltr,
       maxLines: 1,
       ellipsis: '…',

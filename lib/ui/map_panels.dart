@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../i18n.dart';
 import '../map_assets.dart';
 import '../models.dart';
-import '../store.dart';
 import '../worldbuilding.dart';
 import 'map_art.dart';
 import 'map_editor.dart';
@@ -26,6 +25,38 @@ abstract interface class MapPanelHost implements MapToolHost {
 }
 
 enum PinChoice { place, idea, map }
+
+/// Symbol eines Werkzeugs. Den Pfeil für „Auswählen“ gibt es in der Symbolschrift nicht, er wird gezeichnet.
+class MapToolIcon extends StatelessWidget {
+  const MapToolIcon(this.tool, {super.key, this.size = 19, required this.color});
+  final MapTool tool;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => tool == MapTool.select
+      ? CustomPaint(size: Size.square(size), painter: _ArrowPainter(color))
+      : Icon(toolFace(tool).$1, size: size, color: color);
+}
+
+class _ArrowPainter extends CustomPainter {
+  _ArrowPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas c, Size s) {
+    final k = s.width / 24;
+    c.drawPath(
+      Path()..addPolygon([for (final (x, y) in const [(6.0, 3.0), (19.0, 13.2), (12.9, 13.9), (16.2, 20.6), (13.6, 21.8), (10.4, 15.1), (6.0, 19.2)]) Offset(x * k, y * k)], true),
+      Paint()
+        ..color = color
+        ..isAntiAlias = true,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ArrowPainter old) => old.color != color;
+}
 
 (IconData, String, String) toolFace(MapTool t) => switch (t) {
   MapTool.select => (Icons.near_me_outlined, tr('Auswählen'), tr('Antippen zum Auswählen, ziehen zum Verschieben. Mit Umschalt mehrere markieren.')),
@@ -308,14 +339,18 @@ class _StampPainter extends CustomPainter {
 // ---- Einstellungen je Werkzeug ----
 
 class MapPanel extends StatelessWidget {
-  const MapPanel({super.key, required this.ed, required this.host});
+  const MapPanel({super.key, required this.ed, required this.host, this.title = true});
   final MapEditor ed;
   final MapPanelHost host;
+
+  /// Überschrift mit anzeigen (am Handy steht sie schon im Kopf des Blatts).
+  final bool title;
+  Widget heading(BuildContext context) => _content(context).first;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: ed,
-    builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 11, children: _content(context)),
+    builder: (context, _) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 11, children: _content(context).skip(title ? 0 : 1).toList()),
   );
 
   MapSettings get _set => ed.set;
@@ -811,8 +846,9 @@ class _FieldState extends State<_Field> {
         contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       ),
       onChanged: widget.onChanged,
-      onTapOutside: (_) => _focus.unfocus(),
-      onSubmitted: (_) => _focus.unfocus(),
+      // Danach gelten wieder die Tasten der Karte.
+      onTapOutside: (_) => _focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild),
+      onSubmitted: (_) => _focus.unfocus(disposition: UnfocusDisposition.previouslyFocusedChild),
     ),
   );
 }

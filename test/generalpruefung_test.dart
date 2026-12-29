@@ -153,9 +153,12 @@ void main() {
     testWidgets('Zwei Finger zoomen, setzen aber keinen Stempel', (t) async {
       final m = await io(t, mapWithImage);
       await show(t, const WorldMapsPage(), settle: false);
-      await io(t, () => Future<void>.delayed(const Duration(milliseconds: 200)));
+      for (var i = 0; i < 6; i++) {
+        await io(t, () => Future<void>.delayed(const Duration(milliseconds: 60)));
+        await t.pump();
+      }
       await t.pumpAndSettle();
-      await t.tap(find.text('Stempel'));
+      await t.tap(find.text('Stempel').first);
       await t.pumpAndSettle();
       final a = await t.startGesture(const Offset(400, 500), pointer: 1);
       final b = await t.startGesture(const Offset(440, 500), pointer: 2);
