@@ -431,6 +431,9 @@ class MapScene {
     return Float64List.fromList([step, 0, 0, 0, 0, step, 0, 0, 0, 0, 1, 0, o, o, 0, 1]);
   }
 
+  /// Ändert sich genau dann, wenn der Untergrund anders aussieht.
+  Object get groundKey => (landPath, _sea.image, _land.image, look, background, MapPaper.image, map.shoreLines, _marks, _rings, _outline, size);
+
   /// Untergrund: Meer, Land, Gelände, Papier und Küste.
   void paintGround(Canvas c, {double pxPerUnit = 1}) {
     final sheet = Offset.zero & size, look = this.look;
@@ -552,13 +555,18 @@ class MapScene {
     }
   }
 
-  void paintLines(Canvas c, Rect area) {
+  void paintLines(Canvas c, Rect area) => paintLineList(c, [
+    for (final l in map.lines)
+      if (LineArt.of(l).bounds.overlaps(area)) LineArt.of(l),
+  ]);
+
+  void paintLineList(Canvas c, List<LineArt> all) {
     final land = landPath, look = this.look;
     // Flüsse zuerst, Wege laufen darüber.
     for (final rivers in [true, false]) {
       final show = [
-        for (final l in map.lines)
-          if ((l.kind == LineKind.river) == rivers && LineArt.of(l).bounds.overlaps(area)) LineArt.of(l),
+        for (final a in all)
+          if ((a.line.kind == LineKind.river) == rivers) a,
       ];
       if (show.isEmpty) continue;
       if (rivers) {
