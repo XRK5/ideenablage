@@ -142,7 +142,7 @@ void main() {
       CalEvent(id: 't1', title: 'Geburtstag, Oma', start: DateTime(2026, 12, 24), reminderMinutes: 60),
       CalEvent(id: 't2', title: 'Arzt', start: DateTime(2026, 12, 3, 14, 30), allDay: false, reminderMinutes: 15),
       CalEvent(id: 't3', title: 'weg', start: DateTime(2026, 1, 1), deleted: true),
-    ], now: DateTime.utc(2026, 12, 11));
+    ]);
     expect(ics, contains('BEGIN:VCALENDAR'));
     expect(ics, contains('DTSTART;VALUE=DATE:20261224'));
     expect(ics, contains('DTEND;VALUE=DATE:20261225'));

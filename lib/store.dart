@@ -157,6 +157,13 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Linux: eigene Termine in eine Datei schreiben, die der KDE-Kalender liest (siehe calendar_file.dart).
+  bool get calendarFile => prefs.getBool('calendarFile') ?? false;
+  set calendarFile(bool v) {
+    prefs.setBool('calendarFile', v);
+    notifyListeners();
+  }
+
   /// Woher die Feiertage kommen (siehe [HolidayRegion]). Ältere Versionen speicherten nur das Bundesland.
   HolidayRegion get holidayRegion {
     final s = prefs.getString('holidayRegion');

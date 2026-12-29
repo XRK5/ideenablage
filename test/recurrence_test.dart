@@ -104,7 +104,7 @@ void main() {
       repeat: Repeat(freq: RepeatFreq.weekly, weekdays: [2, 4], count: 10),
       exDates: ['2026-12-03'],
     );
-    final ics = eventsToIcs([ev], now: DateTime.utc(2026, 12, 1));
+    final ics = eventsToIcs([ev]);
     expect(ics, contains('RRULE:FREQ=WEEKLY;BYDAY=TU,TH;COUNT=10'));
     expect(ics, contains('LOCATION:Halle'));
     expect(ics, contains('EXDATE:'));

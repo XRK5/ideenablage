@@ -11,6 +11,7 @@ import '../models.dart';
 import '../store.dart';
 import '../sync/sync_service.dart' show SyncLogEntry;
 import 'package:url_launcher/url_launcher.dart';
+import '../calendar_file.dart';
 import '../desktop.dart';
 import '../linux_desktop.dart';
 import 'data_actions.dart';
@@ -128,6 +129,31 @@ class _SettingsPageState extends State<SettingsPage> {
               value: store.showIdeasInCalendar,
               onChanged: (v) => store.showIdeasInCalendar = v,
             ),
+            if (CalendarFile.offered(store))
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('Eigene Termine im KDE-Kalender')),
+                subtitle: Text(tr('Hält eine Kalenderdatei aktuell, die KDE mitliest. Nur zum Ansehen, ohne Erinnerungen.')),
+                value: store.calendarFile,
+                onChanged: (v) => store.calendarFile = v,
+              ),
+            if (CalendarFile.offered(store) && store.calendarFile) ...[
+              const SizedBox(height: 4),
+              Text(
+                tr('Einmal einrichten: in KOrganizer oder Merkuro einen Kalender hinzufügen, „ICal-Kalenderdatei“ wählen und diesen Pfad einfügen.'),
+                style: TextStyle(fontSize: 13, color: p.muted, height: 1.45),
+              ),
+              Row(
+                children: [
+                  Expanded(child: SelectableText(CalendarFile.of(store).path, style: TextStyle(fontSize: 13, color: p.ink))),
+                  IconButton(
+                    tooltip: tr('Pfad kopieren'),
+                    icon: const Icon(Icons.copy, size: 18),
+                    onPressed: () => Clipboard.setData(ClipboardData(text: CalendarFile.of(store).path)),
+                  ),
+                ],
+              ),
+            ],
           ]),
           section(tr('Abonnierte Kalender'), [
             Text(

@@ -1115,5 +1115,8 @@
   "Nicht lesbar: {0}": "Could not be read: {0}",
   "Ordner werden nicht übernommen.": "Folders are not added.",
   "Zu dieser Idee hinzufügen": "Add to this idea",
-  "Zu „{0}“ hinzufügen": "Add to “{0}”"
+  "Zu „{0}“ hinzufügen": "Add to “{0}”",
+  "Eigene Termine im KDE-Kalender": "Your events in the KDE calendar",
+  "Hält eine Kalenderdatei aktuell, die KDE mitliest. Nur zum Ansehen, ohne Erinnerungen.": "Keeps a calendar file up to date that KDE reads. View only, without reminders.",
+  "Einmal einrichten: in KOrganizer oder Merkuro einen Kalender hinzufügen, „ICal-Kalenderdatei“ wählen und diesen Pfad einfügen.": "Set up once: add a calendar in KOrganizer or Merkuro, choose “iCal Calendar File” and paste this path."
 }
